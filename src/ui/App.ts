@@ -27,7 +27,7 @@ import {
   formatBytes,
   type WorkspaceController,
 } from './components';
-import { iconSun, iconMoon, iconUpload, iconShare, iconKey, iconCamera } from './icons';
+import { iconSun, iconMoon, iconUpload } from './icons';
 import { openDocModal } from './legalModal';
 import { openOnboardingModal, shouldShowOnboardingOnStartup } from './onboardingModal';
 import { createInstallBanner } from '../lib/pwaInstaller';
@@ -102,7 +102,7 @@ const SIGNAL_URL = getSignalUrl();
 
 export class App {
   private root: HTMLElement;
-  private state: AppState = 'idle';
+  private state: AppState = 'creating';
   private peer: PeerManager | null = null;
   private dataChannel: RTCDataChannel | null = null;
   private roomCode: string = '';
@@ -139,8 +139,11 @@ export class App {
       new URLSearchParams(window.location.search).get('room') ||
       window.location.hash.includes('room=')
     );
-    if (!hasRoomInURL && shouldShowOnboardingOnStartup()) {
-      setTimeout(() => openOnboardingModal(), 350);
+    if (!hasRoomInURL) {
+      void this.handleCreateRoom();
+      if (shouldShowOnboardingOnStartup()) {
+        setTimeout(() => openOnboardingModal(), 350);
+      }
     }
   }
 
@@ -157,10 +160,10 @@ export class App {
     this.currentTheme = toggleTheme();
     const themeBtn = this.root.querySelector('.btn-theme-toggle');
     if (themeBtn) {
-      const themeIcon = this.currentTheme === 'dark' ? iconSun({ size: 14 }) : iconMoon({ size: 14 });
-      const themeLabel = this.currentTheme === 'dark' ? 'Light' : 'Dark';
-      themeBtn.innerHTML = `<span class="theme-icon">${themeIcon}</span> <span class="theme-label">${themeLabel}</span>`;
+      const themeIcon = this.currentTheme === 'dark' ? iconSun({ size: 16 }) : iconMoon({ size: 16 });
+      themeBtn.innerHTML = themeIcon;
       themeBtn.setAttribute('title', `Switch to ${this.currentTheme === 'dark' ? 'light' : 'dark'} mode`);
+      themeBtn.setAttribute('aria-label', `Switch to ${this.currentTheme === 'dark' ? 'light' : 'dark'} mode`);
     }
 
     if (this.state === 'creating') {
@@ -172,6 +175,7 @@ export class App {
   }
 
   private renderQRCodeIntoCanvas(canvas: HTMLCanvasElement): void {
+    if (!this.roomCode) return;
     try {
       const qrEngine = new QREngine();
       const qrPayload = this.getRoomJoinUrl();
@@ -180,8 +184,8 @@ export class App {
       qrCanvas.render(matrix, {
         moduleSize: 6,
         quietZone: 3,
-        darkColor: '#090A0F',
-        lightColor: '#FFFFFF',
+        darkColor: '#111317',
+        lightColor: this.currentTheme === 'dark' ? '#E6E8EC' : '#FFFFFF',
       });
     } catch (e) {
       console.warn('QR render error:', e);
@@ -218,9 +222,9 @@ export class App {
       this.currentTheme,
       () => this.handleToggleTheme(),
       () => {
-        if (this.state !== 'idle') {
+        if (this.state !== 'creating' || !this.roomCode) {
           this.cleanup();
-          this.transition('idle');
+          void this.handleCreateRoom();
         }
       },
       () => openOnboardingModal(),
@@ -285,11 +289,11 @@ export class App {
     const layout = document.createElement('div');
     layout.className = 'app-pairing-layout app-fluid-shell';
 
-    // PRIMARY CARD: Single Unified Apple/Linear-Grade Glass Surface
+    // PRIMARY CONTAINER: Unified Connect & Pre-Queue Sheet (Desktop 2-col / Mobile 1-col)
     const card = document.createElement('div');
     card.className = 'card pairing-card unified-pairing-system';
 
-    // 1. Unified Glass Header inside Card (System Indicator / Back Action on Left, Device Name on Right)
+    // 1. Unified Pairing Header (Status / Back on Left, Inline Editable Device Name on Right)
     const glassHeader = document.createElement('div');
     glassHeader.className = 'pairing-glass-header-row';
 
@@ -297,33 +301,38 @@ export class App {
       this.updateMyUsername(newName);
     });
 
-    if (this.state === 'idle') {
-      glassHeader.classList.add('is-idle-subheader');
-      glassHeader.append(userBar);
-    } else {
-      const leftHeader = document.createElement('div');
-      leftHeader.className = 'pairing-active-header-left';
+    const leftHeader = document.createElement('div');
+    leftHeader.className = 'pairing-active-header-left';
 
+    if (this.state === 'joining') {
       const backBtn = document.createElement('button');
       backBtn.className = 'btn-subtle-back btn-back-room';
       backBtn.type = 'button';
-      backBtn.title = 'Return to mode selection';
+      backBtn.title = 'Return to pairing view';
       backBtn.innerHTML = `<span>←</span> <span>Back</span>`;
       backBtn.addEventListener('click', () => {
         this.cleanup();
-        this.transition('idle');
+        void this.handleCreateRoom();
       });
 
       const modeBadge = document.createElement('div');
       modeBadge.className = 'ready-to-connect-badge';
       modeBadge.innerHTML = `
         <span class="ready-status-dot"></span>
-        <span>${this.state === 'creating' ? 'Send Files' : 'Receive Files'}</span>
+        <span>${this.roomCode ? `Connecting · ${this.roomCode}` : 'Scan QR / Enter Code'}</span>
       `;
-
       leftHeader.append(backBtn, modeBadge);
-      glassHeader.append(leftHeader, userBar);
+    } else {
+      const modeBadge = document.createElement('div');
+      modeBadge.className = 'ready-to-connect-badge';
+      modeBadge.innerHTML = `
+        <span class="ready-status-dot ${this.roomCode ? 'is-ready' : 'is-pending'}"></span>
+        <span>${this.roomCode ? 'Ready to Connect' : 'Initializing Room...'}</span>
+      `;
+      leftHeader.append(modeBadge);
     }
+
+    glassHeader.append(leftHeader, userBar);
     card.append(glassHeader);
 
     // Hidden backward-compatibility elements for automated DOM selectors
@@ -332,109 +341,68 @@ export class App {
     compatWrap.append(createOnboarding(1, () => {}, () => {}));
     card.append(compatWrap);
 
-    if (this.state === 'idle') {
-      const dualStation = document.createElement('div');
-      dualStation.className = 'desktop-dual-station pair-options fade-in';
+    if (this.state === 'joining') {
+      if (this.roomCode) {
+        const currentRoom = this.roomCode;
+        const radarView = createRadarCanvas({
+          myDeviceName: this.myUsername || 'Your Device',
+          targetName: this.peerUsername && this.peerUsername !== 'Other Device' ? this.peerUsername : undefined,
+          roomCode: currentRoom,
+          statusPrimary:
+            this.peerUsername && this.peerUsername !== 'Other Device'
+              ? `Searching for ${this.peerUsername}...`
+              : `Searching for Room ${currentRoom}...`,
+          statusSecondary: 'Opening P2P DataChannel...',
+          onRetryNow: () => {
+            this.cleanup();
+            void this.handleJoinRoom(currentRoom);
+          },
+          onReturnHome: () => {
+            this.cleanup();
+            void this.handleCreateRoom();
+          },
+        });
+        card.append(radarView);
+      } else {
+        const { element, backBtn } = createJoinInputWithBack((code) => {
+          this.handleJoinRoom(code);
+        });
+        backBtn.addEventListener('click', () => {
+          this.cleanup();
+          void this.handleCreateRoom();
+        });
+        const innerHeader = element.querySelector('.room-header-row') as HTMLElement | null;
+        if (innerHeader) innerHeader.style.display = 'none';
 
-      // Left Wing: Send Files Station (Has class .pair-option and data-mode="share")
-      const sendWing = document.createElement('div');
-      sendWing.className = 'dual-station-wing send-wing pair-option';
-      sendWing.setAttribute('data-mode', 'share');
-      sendWing.innerHTML = `
-        <div class="wing-header">
-          <div class="wing-icon-circle send-icon-circle">
-            ${iconShare({ size: 22 })}
-          </div>
-          <h3 class="wing-title font-semibold">Send Files Directly</h3>
-          <p class="wing-desc text-xs muted">Sent directly between devices. Never stored online.</p>
-        </div>
-      `;
+        const splitView = document.createElement('div');
+        splitView.className = 'pairing-split-view fade-in';
 
-      const sendBtn = document.createElement('button');
-      sendBtn.type = 'button';
-      sendBtn.className = 'btn btn-primary btn-lg w-full btn-start-send';
-      sendBtn.innerHTML = `${iconShare({ size: 17 })} <span>Start Sending Files →</span>`;
-      sendBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.handleCreateRoom();
-      });
+        const leftCol = document.createElement('div');
+        leftCol.className = 'split-col split-col-left';
+        leftCol.append(element);
 
-      sendWing.append(sendBtn);
-      sendWing.addEventListener('click', () => this.handleCreateRoom());
+        const rightCol = document.createElement('div');
+        rightCol.className = 'split-col split-col-right stack stack-md';
 
-      // Center Divider
-      const divider = document.createElement('div');
-      divider.className = 'dual-station-divider';
-      divider.innerHTML = `<div class="divider-line"></div><span class="divider-pill">or</span><div class="divider-line"></div>`;
+        const dropSurface = createDropZoneReadySurface({
+          onFilesSelected: (files) => this.handleQueueOrSendFiles(files),
+          onTogglePrivacy: (enabled) => {
+            this.privacyShieldEnabled = enabled;
+            showToast(enabled ? 'Location tags will be removed from photos' : 'Location details will be kept on photos');
+          },
+          privacyEnabled: this.privacyShieldEnabled,
+          queuedFiles: this.queuedFiles,
+          onRemoveQueuedFile: (idx) => {
+            this.queuedFiles.splice(idx, 1);
+            this.render();
+          },
+        });
 
-      // Right Wing: Receive Files Station (Has class .pair-option and data-mode="receive")
-      const receiveWing = document.createElement('div');
-      receiveWing.className = 'dual-station-wing receive-wing pair-option';
-      receiveWing.setAttribute('data-mode', 'receive');
-      receiveWing.innerHTML = `
-        <div class="wing-header">
-          <div class="wing-icon-circle receive-icon-circle">
-            ${iconKey({ size: 22 })}
-          </div>
-          <h3 class="wing-title font-semibold">Receive on this Device</h3>
-          <p class="wing-desc text-xs muted">Scan QR code or enter a 6-digit code</p>
-        </div>
-      `;
-
-      const receiveBtn = document.createElement('button');
-      receiveBtn.type = 'button';
-      receiveBtn.className = 'btn btn-secondary w-full btn-start-receive';
-      receiveBtn.innerHTML = `${iconCamera({ size: 16 })} <span>Scan QR Code with Camera</span>`;
-      receiveBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.transition('joining');
-      });
-
-      const quickJoinWrap = document.createElement('div');
-      quickJoinWrap.className = 'quick-join-row-wrap';
-      quickJoinWrap.innerHTML = `<div class="text-xs muted mb-xs">Or enter 6-digit code</div>`;
-      const inputGroup = document.createElement('div');
-      inputGroup.className = 'quick-join-input-group';
-      const quickInput = document.createElement('input');
-      quickInput.type = 'text';
-      quickInput.className = 'quick-join-input';
-      quickInput.placeholder = 'Enter 6-digit code';
-      quickInput.maxLength = 6;
-      quickInput.autocomplete = 'off';
-      quickInput.addEventListener('click', (e) => e.stopPropagation());
-
-      const quickBtn = document.createElement('button');
-      quickBtn.type = 'button';
-      quickBtn.className = 'btn btn-primary btn-sm btn-connect-room';
-      quickBtn.textContent = 'Join';
-
-      const submitQuick = () => {
-        const val = quickInput.value.trim().toUpperCase();
-        if (val.length === 6) {
-          this.handleJoinRoom(val);
-        }
-      };
-      quickBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        submitQuick();
-      });
-      quickInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') submitQuick();
-      });
-
-      inputGroup.append(quickInput, quickBtn);
-      quickJoinWrap.append(inputGroup);
-
-      receiveWing.append(receiveBtn, quickJoinWrap);
-      receiveWing.addEventListener('click', (e) => {
-        if ((e.target as HTMLElement).tagName !== 'INPUT' && (e.target as HTMLElement).tagName !== 'BUTTON') {
-          this.transition('joining');
-        }
-      });
-
-      dualStation.append(sendWing, divider, receiveWing);
-      card.append(dualStation);
-    } else if (this.state === 'creating') {
+        rightCol.append(dropSurface);
+        splitView.append(leftCol, rightCol);
+        card.append(splitView);
+      }
+    } else {
       const splitView = document.createElement('div');
       splitView.className = 'pairing-split-view fade-in';
 
@@ -442,12 +410,22 @@ export class App {
       leftCol.className = 'split-col split-col-left';
 
       const canvas = document.createElement('canvas');
-      canvas.width = 180;
-      canvas.height = 180;
-      setTimeout(() => this.renderQRCodeIntoCanvas(canvas), 10);
+      canvas.width = 168;
+      canvas.height = 168;
+      if (this.roomCode) {
+        setTimeout(() => this.renderQRCodeIntoCanvas(canvas), 10);
+      }
 
-      // Dedicated Room Connection Display (clean QR, PIN, and copy links without duplicate back row)
-      const roomDisplay = createRoomDisplay(this.roomCode, canvas, undefined, (code) => this.handleJoinRoom(code));
+      const roomDisplay = createRoomDisplay(
+        this.roomCode,
+        canvas,
+        undefined,
+        (code) => this.handleJoinRoom(code),
+        () => {
+          this.cleanup();
+          this.transition('joining');
+        }
+      );
       leftCol.append(roomDisplay);
 
       const rightCol = document.createElement('div');
@@ -470,68 +448,6 @@ export class App {
       rightCol.append(dropSurface);
       splitView.append(leftCol, rightCol);
       card.append(splitView);
-    } else if (this.state === 'joining') {
-      if (this.roomCode) {
-        const currentRoom = this.roomCode;
-        const radarView = createRadarCanvas({
-          myDeviceName: this.myUsername || 'Your Device',
-          targetName: this.peerUsername && this.peerUsername !== 'Other Device' ? this.peerUsername : undefined,
-          roomCode: currentRoom,
-          statusPrimary:
-            this.peerUsername && this.peerUsername !== 'Other Device'
-              ? `Searching for ${this.peerUsername}...`
-              : `Searching for Room ${currentRoom}...`,
-          statusSecondary: 'Opening P2P DataChannel...',
-          onRetryNow: () => {
-            this.cleanup();
-            void this.handleJoinRoom(currentRoom);
-          },
-          onReturnHome: () => {
-            this.cleanup();
-            this.transition('idle');
-          },
-        });
-        card.append(radarView);
-      } else {
-        const { element, backBtn } = createJoinInputWithBack((code) => {
-          this.handleJoinRoom(code);
-        });
-        backBtn.addEventListener('click', () => {
-          this.cleanup();
-          this.transition('idle');
-        });
-        // Hide duplicate inner header row since card header already has ← Back and mode badge
-        const innerHeader = element.querySelector('.room-header-row') as HTMLElement | null;
-        if (innerHeader) innerHeader.style.display = 'none';
-
-        const splitView = document.createElement('div');
-        splitView.className = 'pairing-split-view fade-in';
-
-        const leftCol = document.createElement('div');
-        leftCol.className = 'split-col split-col-left';
-        leftCol.append(element);
-
-        const rightCol = document.createElement('div');
-        rightCol.className = 'split-col split-col-right stack stack-md';
-
-        const securityBadge = document.createElement('div');
-        securityBadge.className = 'dual-station-wing receive-wing';
-        securityBadge.innerHTML = `
-          <div class="wing-header">
-            <h4 class="font-semibold" style="margin: 0; color: var(--text-bright);">Direct Memory Stream</h4>
-            <p class="text-xs muted" style="margin: 0; line-height: 1.5;">Sent directly between devices with end-to-end encryption.</p>
-          </div>
-          <div class="security-feature-list stack stack-xs mt-sm text-xs muted">
-            <div class="row-start gap-xs"><span>🔒</span> <span>Authenticated peer handshake</span></div>
-            <div class="row-start gap-xs"><span>⚡</span> <span>Multi-channel chunk pipeline</span></div>
-            <div class="row-start gap-xs"><span>🛡️</span> <span>Local SHA-256 integrity check</span></div>
-          </div>
-        `;
-
-        rightCol.append(securityBadge);
-        splitView.append(leftCol, rightCol);
-        card.append(splitView);
-      }
     }
 
     layout.append(card);
@@ -576,14 +492,23 @@ export class App {
   }
 
   private showGlobalDropScrim(): void {
+    const titleText =
+      this.state === 'connected'
+        ? `Drop to send to ${this.peerUsername || 'Peer'}`
+        : 'Drop to queue files for transfer';
+    const subText =
+      this.state === 'connected'
+        ? 'Direct end-to-end encrypted P2P transfer'
+        : 'Queued files start streaming automatically when connected';
+
     if (!this.dropScrimEl) {
       this.dropScrimEl = document.createElement('div');
       this.dropScrimEl.className = 'global-drop-scrim';
       this.dropScrimEl.innerHTML = `
         <div class="global-drop-box">
-          <div class="global-drop-icon">${iconUpload({ size: 48 })}</div>
-          <div class="global-drop-title">Release anywhere to stream to peer</div>
-          <div class="global-drop-subtitle">Photos, 4K videos, ZIP archives, or any file type — unlimited size, sent straight to peer.</div>
+          <div class="global-drop-icon">${iconUpload({ size: 28 })}</div>
+          <div class="global-drop-title"></div>
+          <div class="global-drop-subtitle"></div>
         </div>
       `;
       // Ensure dropping onto overlay itself forwards files directly
@@ -601,6 +526,12 @@ export class App {
       });
       document.body.append(this.dropScrimEl);
     }
+
+    const titleEl = this.dropScrimEl.querySelector('.global-drop-title');
+    const subEl = this.dropScrimEl.querySelector('.global-drop-subtitle');
+    if (titleEl) titleEl.textContent = titleText;
+    if (subEl) subEl.textContent = subText;
+
     requestAnimationFrame(() => {
       this.dropScrimEl?.classList.add('visible');
     });
@@ -680,7 +611,7 @@ export class App {
         },
         onDisconnect: () => {
           this.cleanup();
-          this.transition('idle');
+          void this.handleCreateRoom();
         },
       },
       false,
@@ -697,7 +628,6 @@ export class App {
       this.workspace?.setWakeLockActive(active);
     });
 
-    this.workspace.addSystemNotice('Direct peer-to-peer connection secured');
     return this.workspace.element;
   }
 
@@ -709,7 +639,7 @@ export class App {
       this.errorMessage,
       () => {
         this.cleanup();
-        this.transition('idle');
+        void this.handleCreateRoom();
       },
       () => {
         this.cleanup();
@@ -728,6 +658,9 @@ export class App {
   // ── WebRTC & DataChannel Setup ───────────────────
 
   private async handleCreateRoom(): Promise<void> {
+    if (this.state !== 'creating') {
+      this.transition('creating');
+    }
     try {
       const events: PeerEvents = {
         onConnected: () => {
@@ -771,6 +704,7 @@ export class App {
   }
 
   private async handleJoinRoom(code: string): Promise<void> {
+    this.cleanup();
     try {
       this.roomCode = code;
       this.lastConnectedRoomCode = code;
@@ -872,8 +806,9 @@ export class App {
           const peerRole = myRole === 'HOST' ? 'GUEST' : 'HOST';
           this.workspace?.setPeerName(peerName, peerRole);
           this.workspace?.addSystemNotice(`${peerName} connected`);
-          const headerPillName = document.querySelector('.peer-name');
-          if (headerPillName) headerPillName.textContent = peerName;
+          document.querySelectorAll('.peer-name').forEach((n) => {
+            n.textContent = peerName;
+          });
         } else if (msg.type === 'dc-ping') {
           this.sendJSON({ type: 'dc-pong' });
           return;
@@ -894,8 +829,9 @@ export class App {
           const peerRole = myRole === 'HOST' ? 'GUEST' : 'HOST';
           this.workspace?.setPeerName(newName, peerRole);
           this.workspace?.addSystemNotice(`${oldName} changed name to ${newName}`);
-          const headerPillName = document.querySelector('.peer-name');
-          if (headerPillName) headerPillName.textContent = newName;
+          document.querySelectorAll('.peer-name').forEach((n) => {
+            n.textContent = newName;
+          });
         }
       } catch {}
     });

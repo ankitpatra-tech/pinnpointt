@@ -51,6 +51,7 @@ import {
   iconVolumeX,
   iconLinkBroken,
   iconArrowLeft,
+  iconEdit,
 } from './icons';
 import { isSoundMuted, toggleSoundMuted, playCompleteSound } from '../lib/audioHaptics';
 import { startCameraQRScanner, extractRoomCode, type QRScannerSession } from '../lib/qrScanner';
@@ -224,23 +225,23 @@ export function createNavbar(
   onToggleTheme: () => void,
   onBrandClick?: () => void,
   onOpenGuide?: () => void,
-  peerInfo?: NavbarPeerInfo,
-  onSwitchView?: (view: 'files' | 'notes' | 'shield') => void
+  _peerInfo?: NavbarPeerInfo,
+  _onSwitchView?: (view: 'files' | 'notes' | 'shield') => void
 ): HTMLElement {
   const nav = el('header', { className: 'app-navbar pp-navbar', id: 'site-navbar' });
   const inner = el('div', { className: 'app-navbar-inner pp-nav-container' });
 
-  // Left Brand Area with Spring Rotation on Hover
+  // Left Brand Area: Logo + Wordmark + Subtle Plain-Text beta Label (No Border Box)
   const brand = el('a', {
     className: 'nav-brand pp-brand',
     href: '/',
     'aria-label': 'PinnPointt Home',
   });
   const logo = el('div', { className: 'nav-logo pp-logo-wrap' });
-  logo.innerHTML = iconLogo(26);
+  logo.innerHTML = iconLogo(22);
   const titleWrap = el('div', { className: 'nav-title-wrap' });
   const title = el('span', { className: 'nav-title pp-brand-name', textContent: 'PinnPointt' });
-  const badge = el('span', { className: 'nav-badge pp-version-pill', textContent: 'Beta' });
+  const badge = el('span', { className: 'nav-beta-plain', textContent: 'beta' });
   titleWrap.append(title, badge);
   brand.append(logo, titleWrap);
 
@@ -251,140 +252,116 @@ export function createNavbar(
     });
   }
 
-  // Center Area: Segmented switcher pill (Files | Live Notes & Links | Safety Shield)
-  const switcher = el('nav', {
-    className: 'app-nav-switcher pp-nav-links',
-    id: 'app-nav-switcher',
-  });
-  switcher.setAttribute('aria-label', 'App Navigation');
-
-  const highlight = el('span', {
-    className: 'nav-switcher-highlight pp-nav-highlight',
-    id: 'nav-switcher-indicator',
-  });
-  switcher.append(highlight);
-
-  const updateHighlight = (targetBtn: HTMLElement) => {
-    requestAnimationFrame(() => {
-      highlight.style.left = `${targetBtn.offsetLeft}px`;
-      highlight.style.top = `${targetBtn.offsetTop}px`;
-      highlight.style.width = `${targetBtn.offsetWidth}px`;
-      highlight.style.height = `${targetBtn.offsetHeight}px`;
-    });
-  };
-
-  const tabs: { id: 'files' | 'notes' | 'shield'; shortLabel: string; fullLabel: string; icon: string }[] = [
-    { id: 'files', shortLabel: 'Files', fullLabel: 'Files', icon: iconShare({ size: 14 }) },
-    { id: 'notes', shortLabel: 'Live Notes', fullLabel: 'Live Notes & Links', icon: iconFileText({ size: 14 }) },
-    { id: 'shield', shortLabel: 'Safety', fullLabel: 'Safety Shield', icon: iconShield({ size: 14 }) },
-  ];
-
-  tabs.forEach(({ id, shortLabel, fullLabel, icon }, idx) => {
-    const btn = el('button', {
-      type: 'button',
-      className: `nav-switcher-btn pp-nav-item ${idx === 0 ? 'active' : ''}`,
-    });
-    btn.setAttribute('data-view', id);
-    const extra = fullLabel.slice(shortLabel.length);
-    btn.innerHTML = `<span class="switcher-icon">${icon}</span> <span class="switcher-label"><span class="label-short">${shortLabel}</span><span class="label-desktop-extra">${extra}</span></span>`;
-    btn.addEventListener('click', () => {
-      switcher.querySelectorAll('.nav-switcher-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      updateHighlight(btn);
-      onSwitchView?.(id);
-    });
-    switcher.append(btn);
-  });
-
-  setTimeout(() => {
-    const activeBtn = switcher.querySelector<HTMLElement>('.nav-switcher-btn.active');
-    if (activeBtn) updateHighlight(activeBtn);
-  }, 50);
-
-  if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => {
-      const activeBtn = switcher.querySelector<HTMLElement>('.nav-switcher-btn.active');
-      if (activeBtn) updateHighlight(activeBtn);
-    });
-    ro.observe(switcher);
-  }
-
-  // Right Actions & Minimal Inline Connection Status
+  // Right: Borderless Ghost Icon Controls ONLY (Sound, Help '?' Menu, Theme)
   const actions = el('div', { className: 'nav-actions pp-nav-actions' });
 
-  if (peerInfo) {
-    const statusStrip = el('div', { className: 'nav-live-pill header-connected-pill workspace-peer-badge is-connected' });
-    statusStrip.innerHTML = `
-      <span class="header-peer-chip">
-        <span class="status-dot connected"></span>
-        <span class="peer-text"><strong class="peer-name">${peerInfo.name}</strong></span>
-      </span>
-      <span class="nav-inline-sep" aria-hidden="true">·</span>
-      <span class="workspace-e2e-badge text-xs">${iconLock({ size: 11 })} <span>Direct &amp; Private</span></span>
-    `;
-    actions.append(statusStrip);
-  } else {
-    const telemetry = el('div', { className: 'nav-live-pill header-dynamic-telemetry is-waiting' });
-    telemetry.innerHTML = `
-      <span class="nav-status-beacon status-beacon-dot waiting"></span>
-      <span class="telemetry-bold text-xs">Ready</span>
-      <span class="telemetry-sub text-xs muted">· Direct P2P</span>
-    `;
-    actions.append(telemetry);
-  }
-
-  // Discreet Sound / Mute Toggle Icon next to connection pill
   const isMuted = isSoundMuted();
   const soundBtn = el('button', {
     type: 'button',
-    className: `btn-sound-toggle pp-nav-icon-btn ${isMuted ? 'is-muted' : ''}`,
-    title: isMuted ? 'Sound effects muted (Click to enable)' : 'Sound effects enabled (Click to mute)',
-    'aria-label': isMuted ? 'Sound effects muted (Click to enable)' : 'Sound effects enabled (Click to mute)',
+    className: `nav-ghost-icon-btn btn-sound-toggle ${isMuted ? 'is-muted' : ''}`,
+    title: isMuted ? 'Unmute sound effects' : 'Mute sound effects',
+    'aria-label': isMuted ? 'Unmute sound effects' : 'Mute sound effects',
   });
-  soundBtn.innerHTML = isMuted ? iconVolumeX({ size: 14 }) : iconVolume({ size: 14 });
+  soundBtn.innerHTML = isMuted ? iconVolumeX({ size: 16 }) : iconVolume({ size: 16 });
   soundBtn.addEventListener('click', () => {
     const muted = toggleSoundMuted();
     soundBtn.classList.toggle('is-muted', muted);
-    soundBtn.title = muted ? 'Sound effects muted (Click to enable)' : 'Sound effects enabled (Click to mute)';
-    soundBtn.setAttribute('aria-label', muted ? 'Sound effects muted (Click to enable)' : 'Sound effects enabled (Click to mute)');
-    soundBtn.innerHTML = muted ? iconVolumeX({ size: 14 }) : iconVolume({ size: 14 });
+    soundBtn.title = muted ? 'Unmute sound effects' : 'Mute sound effects';
+    soundBtn.setAttribute('aria-label', muted ? 'Unmute sound effects' : 'Mute sound effects');
+    soundBtn.innerHTML = muted ? iconVolumeX({ size: 16 }) : iconVolume({ size: 16 });
     if (!muted) {
       playCompleteSound();
     }
   });
-  actions.append(soundBtn);
+
+  // Single '?' Dropdown Menu (Guide, Roadmap, Direct P2P Diagnostics)
+  const helpWrap = el('div', { className: 'nav-help-menu-wrap' });
+  const helpBtn = el('button', {
+    type: 'button',
+    className: 'nav-ghost-icon-btn btn-help-trigger',
+    title: 'Help, Roadmap & Diagnostics',
+    'aria-label': 'Help and resources',
+    'aria-expanded': 'false',
+    'aria-haspopup': 'menu',
+  });
+  helpBtn.innerHTML = iconHelpCircle({ size: 16 });
+
+  const dropdown = el('div', { className: 'nav-help-dropdown', role: 'menu' });
+  dropdown.style.display = 'none';
+
+  const closeMenu = () => {
+    dropdown.style.display = 'none';
+    helpBtn.setAttribute('aria-expanded', 'false');
+    helpBtn.classList.remove('active');
+  };
 
   if (onOpenGuide) {
-    const guideBtn = el('button', {
-      className: 'btn-nav-guide text-xs',
+    const guideItem = el('button', {
       type: 'button',
-      title: 'How to use PinnPointt',
+      className: 'nav-dropdown-item',
+      role: 'menuitem',
     });
-    guideBtn.innerHTML = `${iconHelpCircle({ size: 14 })} <span>Guide</span>`;
-    guideBtn.addEventListener('click', onOpenGuide);
-    actions.append(guideBtn);
+    guideItem.innerHTML = `${iconHelpCircle({ size: 14 })} <span>Guide</span>`;
+    guideItem.addEventListener('click', () => {
+      closeMenu();
+      onOpenGuide();
+    });
+    dropdown.append(guideItem);
   }
 
-  const aboutLink = el('a', {
-    className: 'nav-website-link text-xs',
+  const roadmapItem = el('a', {
+    className: 'nav-dropdown-item',
     href: '/',
-    textContent: 'Roadmap ↗',
-    title: 'Why PinnPointt, Features & Open Source Roadmap',
+    role: 'menuitem',
   });
+  roadmapItem.innerHTML = `${iconShare({ size: 14 })} <span>Roadmap ↗</span>`;
+  dropdown.append(roadmapItem);
+
+  const diagItem = el('button', {
+    type: 'button',
+    className: 'nav-dropdown-item',
+    role: 'menuitem',
+  });
+  diagItem.innerHTML = `${iconActivity({ size: 14 })} <span>Direct P2P Diagnostics</span>`;
+  diagItem.addEventListener('click', () => {
+    closeMenu();
+    const hasRtc = typeof RTCPeerConnection !== 'undefined';
+    const hasOpfs = typeof navigator !== 'undefined' && Boolean(navigator.storage?.getDirectory);
+    showToast(`Diagnostics: WebRTC ${hasRtc ? 'Ready' : 'Unavailable'} · OPFS ${hasOpfs ? 'Active' : 'Fallback'}`);
+  });
+  dropdown.append(diagItem);
+
+  helpBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = dropdown.style.display === 'flex';
+    if (isOpen) {
+      closeMenu();
+    } else {
+      dropdown.style.display = 'flex';
+      helpBtn.setAttribute('aria-expanded', 'true');
+      helpBtn.classList.add('active');
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!helpWrap.contains(e.target as Node)) {
+      closeMenu();
+    }
+  });
+
+  helpWrap.append(helpBtn, dropdown);
 
   const themeBtn = el('button', {
-    className: 'btn-theme-toggle',
+    className: 'nav-ghost-icon-btn btn-theme-toggle',
     type: 'button',
     title: `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`,
+    'aria-label': `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`,
   });
-
-  const themeIcon = theme === 'dark' ? iconSun({ size: 14 }) : iconMoon({ size: 14 });
-  const themeLabel = theme === 'dark' ? 'Light' : 'Dark';
-  themeBtn.innerHTML = `<span class="theme-icon">${themeIcon}</span> <span class="theme-label">${themeLabel}</span>`;
+  themeBtn.innerHTML = theme === 'dark' ? iconSun({ size: 16 }) : iconMoon({ size: 16 });
   themeBtn.addEventListener('click', onToggleTheme);
 
-  actions.append(aboutLink, themeBtn);
-  inner.append(brand, switcher, actions);
+  actions.append(soundBtn, themeBtn, helpWrap);
+  inner.append(brand, actions);
   nav.append(inner);
   return nav;
 }
@@ -508,10 +485,8 @@ export function createFooter(onOpenDocModal?: (tab: DocTab) => void): HTMLElemen
   credit.innerHTML = `Developed by <span>Ankit Patra</span> for the community`;
 
   const meta = el('div', { className: 'footer-meta' });
-  const subtitle = el('span', {
-    className: 'footer-subtitle',
-    textContent: 'Direct device-to-device transfers • Fast & private',
-  });
+  const subtitle = el('span', { className: 'footer-subtitle quiet-trust-line' });
+  subtitle.innerHTML = `${iconLock({ size: 12, className: 'trust-lock-icon' })} <span>Encrypted Direct P2P · Zero Server Storage</span>`;
   const version = el('span', {
     className: 'footer-version tabular-nums',
     textContent: 'v0.0.66-beta',
@@ -529,24 +504,23 @@ export function createFooter(onOpenDocModal?: (tab: DocTab) => void): HTMLElemen
 
 import { generateDefaultUsername } from '../lib/username';
 
-function getMonogram(name: string): string {
-  const parts = name.split(/[-_ ]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase() || 'ME';
-}
-
 export function createUsernameBar(
   username: string,
   onUpdate: (newName: string) => void
 ): HTMLElement {
   const card = el('div', { className: 'identity-card identity-chip' });
 
-  const labelTag = el('span', { className: 'identity-chip-label text-xs muted', textContent: 'Your device name:' });
-  const avatar = el('div', { className: 'avatar-monogram', textContent: getMonogram(username) });
+  const labelTag = el('span', { className: 'identity-chip-label text-xs muted', textContent: 'Device' });
 
   const inputWrap = el('div', { className: 'identity-input-wrap' });
+  const editIconBtn = el('button', {
+    type: 'button',
+    className: 'btn-edit-device-name',
+    title: 'Rename this device',
+    'aria-label': 'Rename this device',
+  });
+  editIconBtn.innerHTML = iconEdit({ size: 12 });
+
   const input = el('input', {
     className: 'identity-input username-input',
     type: 'text',
@@ -556,22 +530,23 @@ export function createUsernameBar(
     title: 'Click to edit your device name',
   }) as HTMLInputElement;
 
+  editIconBtn.addEventListener('click', () => {
+    input.focus();
+    input.select();
+  });
+
   const randBtn = el('button', {
     className: 'btn-randomize',
     type: 'button',
     title: 'Generate random name',
+    'aria-label': 'Generate random device name',
   });
   randBtn.innerHTML = iconRefresh({ size: 13 });
 
   randBtn.addEventListener('click', () => {
     const generated = generateDefaultUsername();
     input.value = generated;
-    avatar.textContent = getMonogram(generated);
     onUpdate(generated);
-  });
-
-  input.addEventListener('input', () => {
-    avatar.textContent = getMonogram(input.value.trim() || 'ME');
   });
 
   input.addEventListener('change', () => {
@@ -585,8 +560,8 @@ export function createUsernameBar(
     }
   });
 
-  inputWrap.append(input, randBtn);
-  card.append(labelTag, avatar, inputWrap);
+  inputWrap.append(editIconBtn, input, randBtn);
+  card.append(labelTag, inputWrap);
   return card;
 }
 
@@ -724,9 +699,10 @@ export function createRoomDisplay(
   roomCode: string,
   canvasElement: HTMLCanvasElement,
   onBack?: () => void,
-  onJoinCode?: (code: string) => void
+  onJoinCode?: (code: string) => void,
+  onScanQr?: () => void
 ): HTMLElement {
-  const container = el('div', { className: 'stack stack-md text-center fade-in pp-pairing-card' });
+  const container = el('div', { className: 'pairing-left-col fade-in pp-pairing-card' });
 
   if (onBack) {
     const headerRow = el('div', { className: 'room-header-row row-between' });
@@ -737,129 +713,139 @@ export function createRoomDisplay(
     });
     backBtn.innerHTML = `<span>←</span> <span>Back</span>`;
     backBtn.addEventListener('click', onBack);
-
-    const titleBadge = el('div', { className: 'ready-to-connect-badge' });
-    titleBadge.innerHTML = `<span class="ready-status-dot"></span> <span>Ready to Connect</span>`;
-    headerRow.append(backBtn, titleBadge);
+    headerRow.append(backBtn);
     container.append(headerRow);
   }
 
-  // Friendly Title & Subtitle
-  const titleWrap = el('div', { className: 'pairing-title-wrap stack stack-xs' });
-  const heading = el('h2', { className: 'pairing-card-heading', textContent: 'Connect another device' });
+  // Unified QR & Room Code Block (Collapsible on Mobile for 1-screen Join+Share density)
+  const myRoomSection = el('div', { className: 'my-room-section' });
+
+  const mobileQrBar = el('div', { className: 'mobile-qr-bar' });
+  const mobileQrTitle = el('span', { className: 'mobile-qr-bar-title', textContent: 'My Room Code & QR' });
+  const mobileQrToggleBtn = el('button', {
+    type: 'button',
+    className: 'btn-secondary btn-mobile-qr-toggle',
+    'aria-expanded': 'false',
+  });
+  mobileQrToggleBtn.innerHTML = `${iconQrCode({ size: 14 })} <span>Show QR</span>`;
+  mobileQrBar.append(mobileQrTitle, mobileQrToggleBtn);
+
+  const titleWrap = el('div', { className: 'pairing-title-wrap' });
+  const heading = el('h2', { className: 'pairing-card-heading', textContent: 'Pair Device' });
   const subtitle = el('p', {
     className: 'pairing-card-subtitle',
-    textContent: 'Scan to connect, or enter 6-digit PIN',
+    textContent: 'Scan QR or share room code to link another device',
   });
   titleWrap.append(heading, subtitle);
-  container.append(titleWrap);
 
-  // Tactile QR Code Frame with corner viewfinder ticks
   const qrWrap = el('div', { className: 'qr-container' });
-  const viewfinderFrame = el('div', { className: 'qr-viewfinder-frame' });
-
-  const tickTL = el('span', { className: 'qr-tick tick-tl' });
-  const tickTR = el('span', { className: 'qr-tick tick-tr' });
-  const tickBL = el('span', { className: 'qr-tick tick-bl' });
-  const tickBR = el('span', { className: 'qr-tick tick-br' });
-
-  const whiteBox = el('div', { className: 'qr-canvas-white-box qr-canvas-wrap' });
-  whiteBox.append(canvasElement);
-
-  viewfinderFrame.append(tickTL, tickTR, tickBL, tickBR, whiteBox);
-  qrWrap.append(viewfinderFrame);
-  container.append(qrWrap);
-
-  // One-Click Room Code & Share Strip
-  const codeWrap = el('div', { className: 'room-code-section stack stack-xs' });
-  const codeLabel = el('div', { className: 'room-code-label', textContent: 'Your Room Code' });
-
-  const codeDisplay = el('div', { className: 'room-code-display mono' });
-  codeDisplay.setAttribute('title', 'Click to copy room code');
-  codeDisplay.style.cursor = 'pointer';
-  codeDisplay.addEventListener('click', () => {
-    void copyTextToClipboard(roomCode).then(() => {
-      showToast(`Room code ${roomCode} copied!`);
-      copyCodeBtn.classList.add('btn-copied-morph');
-      copyCodeBtn.innerHTML = `${iconCheck({ size: 14 })} <span>Copied!</span>`;
-      setTimeout(() => {
-        copyCodeBtn.classList.remove('btn-copied-morph');
-        copyCodeBtn.innerHTML = `${iconCopy({ size: 14 })} <span>Copy Code</span>`;
-      }, 1500);
-    });
-  });
-  for (const ch of roomCode) {
-    const digit = el('span', { className: 'digit tabular-nums', textContent: ch });
-    codeDisplay.append(digit);
+  const qrMat = el('div', { className: 'qr-soft-mat qr-canvas-wrap' });
+  if (roomCode) {
+    qrMat.append(canvasElement);
+  } else {
+    qrMat.innerHTML = `<div class="qr-loading-placeholder mono">Generating QR...</div>`;
   }
+  qrWrap.append(qrMat);
 
-  const linkRow = el('div', { className: 'room-actions-row' });
-  const copyCodeBtn = el('button', {
-    className: 'btn btn-sm btn-secondary btn-copy-code',
-    type: 'button',
+  mobileQrToggleBtn.addEventListener('click', () => {
+    const isOpen = qrWrap.classList.toggle('is-open');
+    mobileQrToggleBtn.setAttribute('aria-expanded', String(isOpen));
+    mobileQrToggleBtn.innerHTML = `${iconQrCode({ size: 14 })} <span>${isOpen ? 'Hide QR' : 'Show QR'}</span>`;
   });
-  copyCodeBtn.innerHTML = `${iconCopy({ size: 14 })} <span>Copy Code</span>`;
-  copyCodeBtn.addEventListener('click', () => {
+
+  // Tabular Click-to-Copy Code Pill ("Y52 RW8") + Crisp Secondary Controls
+  const codeStrip = el('div', { className: 'room-code-strip' });
+
+  const codePill = el('button', {
+    type: 'button',
+    className: 'room-code-display room-code-pill mono',
+    title: 'Click to copy room code',
+  });
+
+  const grp1 = el('span', { className: 'code-group' });
+  const grp2 = el('span', { className: 'code-group' });
+  const displayChars = (roomCode || '······').split('');
+  displayChars.slice(0, 3).forEach((ch) => grp1.append(el('span', { className: 'digit tabular-nums', textContent: ch })));
+  displayChars.slice(3).forEach((ch) => grp2.append(el('span', { className: 'digit tabular-nums', textContent: ch })));
+  codePill.append(grp1, el('span', { className: 'code-group-gap', 'aria-hidden': 'true' }), grp2);
+
+  const inlineBtns = el('div', { className: 'room-code-inline-actions' });
+
+  const copyCodeBtn = el('button', {
+    className: 'ghost-icon-btn btn-copy-code',
+    type: 'button',
+    title: 'Copy code',
+    'aria-label': 'Copy code',
+  });
+  copyCodeBtn.innerHTML = iconCopy({ size: 15 });
+
+  const triggerCopyCode = () => {
+    if (!roomCode) return;
     void copyTextToClipboard(roomCode).then(() => {
-      showToast(`Room code ${roomCode} copied!`);
-      copyCodeBtn.classList.add('btn-copied-morph');
-      copyCodeBtn.innerHTML = `${iconCheck({ size: 14 })} <span>Copied!</span>`;
+      showToast(`Room code ${formatRoomCodeDisplay(roomCode)} copied`);
+      copyCodeBtn.innerHTML = iconCheck({ size: 15 });
+      copyCodeBtn.classList.add('is-copied');
       setTimeout(() => {
-        copyCodeBtn.classList.remove('btn-copied-morph');
-        copyCodeBtn.innerHTML = `${iconCopy({ size: 14 })} <span>Copy Code</span>`;
+        copyCodeBtn.innerHTML = iconCopy({ size: 15 });
+        copyCodeBtn.classList.remove('is-copied');
       }, 1500);
     });
-  });
+  };
+  codePill.addEventListener('click', triggerCopyCode);
+  copyCodeBtn.addEventListener('click', triggerCopyCode);
 
   const copyLinkBtn = el('button', {
-    className: 'btn btn-sm btn-secondary btn-copy-link',
+    className: 'btn-secondary btn-copy-link-chip btn-copy-link',
     type: 'button',
+    title: 'Copy direct link',
   });
-  copyLinkBtn.innerHTML = `${iconShare({ size: 14 })} <span>Copy Direct Link</span>`;
+  copyLinkBtn.innerHTML = `${iconShare({ size: 13 })} <span>Copy Link</span>`;
   copyLinkBtn.addEventListener('click', () => {
+    if (!roomCode) return;
     const joinUrl = `${window.location.origin}/app?room=${roomCode}`;
     void copyTextToClipboard(joinUrl).then(() => {
-      showToast('Direct connect link copied!');
-      copyLinkBtn.classList.add('btn-copied-morph');
-      copyLinkBtn.innerHTML = `${iconCheck({ size: 14 })} <span>Copied!</span>`;
+      showToast('Direct connect link copied');
+      copyLinkBtn.innerHTML = `${iconCheck({ size: 13 })} <span>Copied</span>`;
+      copyLinkBtn.classList.add('is-copied');
       setTimeout(() => {
-        copyLinkBtn.classList.remove('btn-copied-morph');
-        copyLinkBtn.innerHTML = `${iconShare({ size: 14 })} <span>Copy Direct Link</span>`;
+        copyLinkBtn.innerHTML = `${iconShare({ size: 13 })} <span>Copy Link</span>`;
+        copyLinkBtn.classList.remove('is-copied');
       }, 1500);
     });
   });
 
-  linkRow.append(copyCodeBtn, copyLinkBtn);
-  codeWrap.append(codeLabel, codeDisplay, linkRow);
-  container.append(codeWrap);
+  inlineBtns.append(copyCodeBtn, copyLinkBtn);
+  codeStrip.append(codePill, inlineBtns);
+  myRoomSection.append(mobileQrBar, titleWrap, qrWrap, codeStrip);
+  container.append(myRoomSection);
 
-  // Intuitive "Join a Room" Input Box
+  // Compact Join / Scan QR Bar (Bottom on Desktop, Top on Mobile via CSS order)
   if (onJoinCode) {
-    const joinSection = el('div', { className: 'room-join-section' });
-    const divider = el('div', { className: 'room-join-divider' });
-    divider.innerHTML = `<span class="divider-line"></span><span class="divider-text">OR ENTER CODE FROM ANOTHER DEVICE</span><span class="divider-line"></span>`;
+    const joinRow = el('div', { className: 'room-inline-join-row' });
+    const joinLabel = el('span', { className: 'room-inline-join-label', textContent: 'Join a room' });
 
     const inputGroup = el('div', { className: 'quick-join-input-group' });
     const quickInput = el('input', {
       type: 'text',
       className: 'quick-join-input mono',
-      placeholder: 'ENTER 6-DIGIT CODE',
+      placeholder: 'ABC 123',
       maxlength: '6',
       autocomplete: 'off',
+      'aria-label': 'Enter 6-character room code',
     }) as HTMLInputElement;
 
     const quickJoinBtn = el('button', {
       type: 'button',
-      className: 'btn btn-primary btn-connect-room',
-      textContent: 'Connect',
+      className: 'btn btn-primary btn-sm btn-connect-room',
+      textContent: 'Join',
     });
 
     const submitQuick = () => {
-      const val = quickInput.value.trim().toUpperCase();
+      const val = quickInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (val.length === 6) {
         onJoinCode(val);
       } else {
-        showToast('Please enter all 6 characters of the room code.');
+        showToast('Enter all 6 characters of the room code.');
       }
     };
 
@@ -869,11 +855,31 @@ export function createRoomDisplay(
     });
 
     inputGroup.append(quickInput, quickJoinBtn);
-    joinSection.append(divider, inputGroup);
-    container.append(joinSection);
+
+    if (onScanQr) {
+      const scanBtn = el('button', {
+        type: 'button',
+        className: 'btn-secondary btn-sm btn-scan-qr-inline',
+        title: 'Scan QR code with camera',
+      });
+      scanBtn.innerHTML = `${iconCamera({ size: 14 })} <span>Scan QR</span>`;
+      scanBtn.addEventListener('click', onScanQr);
+      inputGroup.append(scanBtn);
+    }
+
+    joinRow.append(joinLabel, inputGroup);
+    container.append(joinRow);
   }
 
   return container;
+}
+
+function formatRoomCodeDisplay(code: string): string {
+  const clean = (code || '').trim().toUpperCase();
+  if (clean.length === 6) {
+    return `${clean.slice(0, 3)} ${clean.slice(3)}`;
+  }
+  return clean || 'DIRECT';
 }
 
 // ─── Join Input View ────────────────────────────────
@@ -1099,15 +1105,15 @@ export function createDropZoneReadySurface(opts: DropSurfaceOptions): HTMLElemen
 
   canvas.append(fileInput, folderInput);
 
-  // Center Drag & Drop Prompt
+  // Clean Open Drop Surface (Standalone geometric icon, zero decorative circular medallion)
   const centerPrompt = el('div', { className: 'drop-canvas-prompt' });
-  const iconWrap = el('div', { className: 'drop-canvas-icon' });
-  iconWrap.innerHTML = iconUpload({ size: 36 });
+  const iconWrap = el('div', { className: 'drop-canvas-standalone-icon' });
+  iconWrap.innerHTML = iconUpload({ size: 20 });
 
-  const title = el('h3', { className: 'drop-canvas-title font-semibold', textContent: 'Drop files or folders here to send' });
+  const title = el('h3', { className: 'drop-canvas-title', textContent: 'Queue files before connecting' });
   const subtitle = el('p', {
     className: 'drop-canvas-sub text-xs muted',
-    textContent: 'Sent directly between devices. Never stored online.',
+    textContent: 'Drop anywhere here or browse. Transfers start automatically.',
   });
 
   const btnRow = el('div', { className: 'drop-canvas-actions' });
@@ -1115,7 +1121,7 @@ export function createDropZoneReadySurface(opts: DropSurfaceOptions): HTMLElemen
     type: 'button',
     className: 'btn btn-primary btn-sm btn-choose-files',
   });
-  browseFilesBtn.innerHTML = `${iconFile({ size: 14 })} <span>Choose Files</span>`;
+  browseFilesBtn.innerHTML = `${iconFile({ size: 14 })} <span>Select Files</span>`;
   browseFilesBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     fileInput.click();
@@ -1125,7 +1131,7 @@ export function createDropZoneReadySurface(opts: DropSurfaceOptions): HTMLElemen
     type: 'button',
     className: 'btn btn-secondary btn-sm btn-choose-folder',
   });
-  browseFolderBtn.innerHTML = `${iconFolder({ size: 14 })} <span>Choose Folder</span>`;
+  browseFolderBtn.innerHTML = `${iconFolder({ size: 14 })} <span>Select Folder</span>`;
   browseFolderBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     folderInput.click();
@@ -1141,7 +1147,7 @@ export function createDropZoneReadySurface(opts: DropSurfaceOptions): HTMLElemen
     const queueHead = el('div', { className: 'queued-files-head' });
     queueHead.innerHTML = `
       <span class="status-dot connected"></span>
-      <span class="font-semibold text-xs">${opts.queuedFiles.length} file(s) ready to stream upon connection</span>
+      <span class="font-semibold text-xs">${opts.queuedFiles.length} file(s) ready</span>
     `;
     queueCard.append(queueHead);
 
@@ -1151,7 +1157,7 @@ export function createDropZoneReadySurface(opts: DropSurfaceOptions): HTMLElemen
       item.innerHTML = `
         <div class="queued-file-info">
           <span class="queued-file-name font-semibold text-xs">${f.name}</span>
-          <span class="queued-file-size text-xs muted tabular-nums">• ${formatBytes(f.size)}</span>
+          <span class="queued-file-size text-xs muted tabular-nums">· ${formatBytes(f.size)}</span>
         </div>
       `;
       const removeBtn = el('button', {
@@ -1172,32 +1178,31 @@ export function createDropZoneReadySurface(opts: DropSurfaceOptions): HTMLElemen
     canvas.append(queueCard);
   }
 
-  // Bottom Toggle Pill: [✓] Remove location details from photos
-  const toggleWrap = el('div', { className: 'drop-canvas-footer' });
+  // Technical Strip GPS Chip cleanly at bottom of right column
+  const footerStrip = el('div', { className: 'drop-canvas-footer' });
   const toggleLabel = el('label', {
-    className: 'clean-toggle-pill',
-    title: 'Automatically remove camera and location metadata from photos',
+    className: `tech-toggle-chip stage-privacy-toggle ${opts.privacyEnabled ? 'is-active' : ''}`,
+    title: 'Remove camera and location metadata from photos',
   });
-
   const checkbox = el('input', {
     type: 'checkbox',
     id: 'toggle-privacy-shield',
-    className: 'toggle-checkbox',
+    className: 'sr-only toggle-checkbox',
   }) as HTMLInputElement;
   checkbox.checked = opts.privacyEnabled;
-
-  checkbox.addEventListener('change', () => {
+  checkbox.addEventListener('change', (e) => {
+    e.stopPropagation();
+    toggleLabel.classList.toggle('is-active', checkbox.checked);
     opts.onTogglePrivacy(checkbox.checked);
   });
-
+  const dot = el('span', { className: 'tech-chip-dot', 'aria-hidden': 'true' });
   const toggleText = el('span', { className: 'toggle-pill-label text-xs' });
-  toggleText.innerHTML = `${iconShield({ size: 13 })} <span>Strip photo GPS</span>`;
+  toggleText.innerHTML = `${iconShield({ size: 12 })} <span>Strip GPS</span>`;
+  toggleLabel.append(checkbox, dot, toggleText);
+  toggleLabel.addEventListener('click', (e) => e.stopPropagation());
+  footerStrip.append(toggleLabel);
+  canvas.append(footerStrip);
 
-  toggleLabel.append(checkbox, toggleText);
-  toggleWrap.append(toggleLabel);
-  canvas.append(toggleWrap);
-
-  // Drag events
   canvas.addEventListener('click', () => fileInput.click());
   canvas.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1438,24 +1443,6 @@ export function createConnectedWorkspace(
   const container = el('div', { className: 'app-connected-workspace fade-in' });
   container.setAttribute('data-mobile-view', 'transfers');
 
-  // Helper to copy room link with visual feedback
-  const handleCopyRoom = (btnEl: HTMLElement, isIconOnly = false) => {
-    if (!roomCode) return;
-    void copyTextToClipboard(`${window.location.origin}/app?room=${roomCode}`).then(() => {
-      showToast(`Room code ${roomCode} copied!`);
-      btnEl.innerHTML = isIconOnly
-        ? `${iconCheck({ size: 14 })}`
-        : `${iconCheck({ size: 12 })} <span>Copied</span>`;
-      btnEl.classList.add('copied');
-      setTimeout(() => {
-        btnEl.innerHTML = isIconOnly
-          ? `${iconCopy({ size: 14 })}`
-          : `${iconCopy({ size: 12 })} <span>Copy</span>`;
-        btnEl.classList.remove('copied');
-      }, 1500);
-    });
-  };
-
   // Helper to build a QR canvas container
   const createQrBox = (size = 152): HTMLElement | null => {
     if (!roomCode) return null;
@@ -1473,7 +1460,7 @@ export function createConnectedWorkspace(
     return drawerContent;
   };
 
-  // ── MOBILE-ONLY COMPACT 1-LINE CONNECTION & ROOM STRIP (Tab 1: Files) ──
+  // ── MOBILE-ONLY 44PX PEER BAR (Single Source of Truth on Mobile) ──
   const mobileConnStripWrap = el('div', { className: 'mobile-connection-strip-wrap' });
   const mobileConnStrip = el('div', { className: 'mobile-connection-strip' });
 
@@ -1486,183 +1473,215 @@ export function createConnectedWorkspace(
   mobPeerLeft.append(mobDot, mobPeerNameSpan);
 
   const mobStripRight = el('div', { className: 'mobile-strip-right' });
-  const mobRoomCode = el('span', {
-    className: 'mobile-room-code mono tabular-nums',
-    textContent: roomCode || 'DIRECT',
-  });
-
-  const mobCopyBtn = el('button', {
+  const mobRoomCodeBtn = el('button', {
     type: 'button',
-    className: 'mobile-strip-icon-btn btn-copy-mobile',
+    className: 'mobile-room-code mono tabular-nums',
+    textContent: formatRoomCodeDisplay(roomCode || 'DIRECT'),
     title: 'Copy room code',
-    'aria-label': 'Copy room code',
   });
-  mobCopyBtn.innerHTML = iconCopy({ size: 14 });
-  mobCopyBtn.addEventListener('click', () => handleCopyRoom(mobCopyBtn, true));
+  mobRoomCodeBtn.addEventListener('click', () => {
+    if (!roomCode) return;
+    void copyTextToClipboard(roomCode).then(() => showToast(`Room code ${formatRoomCodeDisplay(roomCode)} copied`));
+  });
 
   const mobQrBtn = el('button', {
     type: 'button',
-    className: 'mobile-strip-icon-btn btn-qr-mobile',
+    className: 'mobile-strip-icon-btn ghost-icon-btn btn-qr-mobile',
     title: 'Show QR code',
     'aria-label': 'Show QR code',
   });
-  mobQrBtn.innerHTML = iconQrCode({ size: 14 });
+  mobQrBtn.innerHTML = iconQrCode({ size: 15 });
 
   const mobDiscBtn = el('button', {
     type: 'button',
-    className: 'mobile-strip-icon-btn btn-disconnect-mobile',
+    className: 'mobile-strip-icon-btn ghost-icon-btn btn-disconnect-mobile',
     title: 'Disconnect session',
     'aria-label': 'Disconnect session',
   });
-  mobDiscBtn.innerHTML = iconX({ size: 14 });
+  mobDiscBtn.innerHTML = iconX({ size: 15 });
   mobDiscBtn.addEventListener('click', () => callbacks.onDisconnect());
 
-  mobStripRight.append(mobRoomCode, mobCopyBtn, mobQrBtn, mobDiscBtn);
+  mobStripRight.append(mobRoomCodeBtn, mobQrBtn, mobDiscBtn);
   mobileConnStrip.append(mobPeerLeft, mobStripRight);
+  mobileConnStripWrap.append(mobileConnStrip);
 
-  const mobQrPopover = el('div', { className: 'mobile-qr-popover' });
-  mobQrPopover.style.display = 'none';
-  const mobQrBox = createQrBox(148);
-  if (mobQrBox) mobQrPopover.append(mobQrBox);
-
-  let isMobQrOpen = false;
-  mobQrBtn.addEventListener('click', () => {
-    isMobQrOpen = !isMobQrOpen;
-    mobQrPopover.style.display = isMobQrOpen ? 'block' : 'none';
-    mobQrBtn.classList.toggle('active', isMobQrOpen);
-  });
-
-  mobileConnStripWrap.append(mobileConnStrip, mobQrPopover);
-
-  // ── LEFT SIDEBAR (Desktop Split-Pane + Mobile Tab 2: Live Notes) ──
+  // ── LEFT SIDEBAR (Desktop 320px Split-Pane + Mobile Tab 2: Live Notes) ──
   const leftStudio = el('aside', { className: 'workspace-left-studio studio-col-left' });
 
-  // 1. Sleek Combined Session Header Block (Peer + Room Code + QR + Connection Details Popover)
+  // 1. Single Source of Truth Peer Card (Desktop)
   const sidebarSessionHeader = el('div', { className: 'sidebar-session-header' });
 
   const sessionTopRow = el('div', { className: 'session-header-top row-between' });
   const sessionPeerLeft = el('div', { className: 'session-peer-identity' });
   const peerDot = el('span', { className: 'status-dot connected cdc-dot' });
+  const peerMeta = el('div', { className: 'session-peer-meta' });
   const peerNameSpan = el('strong', {
     className: 'peer-name font-semibold',
     textContent: initialPeerName || 'Peer Device',
   });
-  const latencyText = el('span', { className: 'peer-latency tabular-nums', textContent: '<1ms' });
-  sessionPeerLeft.append(peerDot, peerNameSpan, latencyText);
+  const latencyText = el('span', { className: 'peer-latency tabular-nums', textContent: '<1ms · Direct' });
+  peerMeta.append(peerNameSpan, latencyText);
+  sessionPeerLeft.append(peerDot, peerMeta);
 
   const sessionTopActions = el('div', { className: 'session-top-actions' });
   const detailsToggleBtn = el('button', {
     type: 'button',
-    className: 'sidebar-icon-btn btn-conn-details',
-    title: 'Connection Details & Storage Telemetry',
-    'aria-label': 'Connection Details',
+    className: 'ghost-icon-btn sidebar-icon-btn btn-conn-details',
+    title: 'Connection Diagnostics',
+    'aria-label': 'Connection Diagnostics',
     'aria-expanded': 'false',
   });
-  detailsToggleBtn.innerHTML = iconInfo({ size: 14 });
-
-  const disconnectBtn = el('button', {
-    type: 'button',
-    className: 'sidebar-icon-btn btn-disconnect-card',
-    title: 'Disconnect session',
-    'aria-label': 'Disconnect session',
-  });
-  disconnectBtn.innerHTML = `${iconX({ size: 14 })}`;
-  disconnectBtn.addEventListener('click', () => callbacks.onDisconnect());
-
-  sessionTopActions.append(detailsToggleBtn, disconnectBtn);
-  sessionTopRow.append(sessionPeerLeft, sessionTopActions);
-
-  // Second compact row: Room code + Copy + QR
-  const sessionRoomRow = el('div', { className: 'session-room-row row-between' });
-  const roomLeft = el('div', { className: 'session-room-left' });
-  const roomLabel = el('span', { className: 'sidebar-room-label', textContent: 'Room' });
-  const roomCodeChip = el('span', {
-    className: 'room-code-chip mono tabular-nums',
-    textContent: roomCode || 'DIRECT',
-  });
-  roomLeft.append(roomLabel, roomCodeChip);
-
-  const roomActions = el('div', { className: 'session-room-actions' });
-  const copyRoomBtn = el('button', {
-    type: 'button',
-    className: 'sidebar-ghost-btn btn-copy-chip',
-    title: 'Copy room link',
-  });
-  copyRoomBtn.innerHTML = `${iconCopy({ size: 12 })} <span>Copy</span>`;
-  copyRoomBtn.addEventListener('click', () => handleCopyRoom(copyRoomBtn, false));
+  detailsToggleBtn.innerHTML = iconInfo({ size: 15 });
 
   const toggleQrBtn = el('button', {
     type: 'button',
-    className: 'sidebar-ghost-btn btn-show-qr btn-toggle-compact-qr',
-    title: 'Toggle QR code',
+    className: 'ghost-icon-btn sidebar-icon-btn btn-show-qr btn-toggle-compact-qr',
+    title: 'Show QR code',
+    'aria-label': 'Show QR code',
   });
-  toggleQrBtn.innerHTML = `${iconQrCode({ size: 12 })} <span>QR</span>`;
+  toggleQrBtn.innerHTML = iconQrCode({ size: 15 });
 
-  roomActions.append(copyRoomBtn, toggleQrBtn);
-  sessionRoomRow.append(roomLeft, roomActions);
+  const disconnectBtn = el('button', {
+    type: 'button',
+    className: 'ghost-icon-btn sidebar-icon-btn btn-disconnect-card',
+    title: 'Disconnect session',
+    'aria-label': 'Disconnect session',
+  });
+  disconnectBtn.innerHTML = iconX({ size: 15 });
+  disconnectBtn.addEventListener('click', () => callbacks.onDisconnect());
 
-  // Collapsible Connection Details Accordion (Hidden by default to keep main view uncluttered)
-  const detailsAccordion = el('div', { className: 'connection-details-accordion' });
+  sessionTopActions.append(detailsToggleBtn, toggleQrBtn, disconnectBtn);
+  sessionTopRow.append(sessionPeerLeft, sessionTopActions);
+
+  // Click-to-copy Room Code Pill with subtle 14px Copy Icon
+  const sessionRoomRow = el('div', { className: 'session-room-row' });
+  const roomCodeBtn = el('button', {
+    type: 'button',
+    className: 'room-code-chip mono tabular-nums btn-copy-chip',
+    title: 'Copy room code',
+  });
+  const setRoomChipDefault = () => {
+    roomCodeBtn.innerHTML = `<span>${formatRoomCodeDisplay(roomCode || 'DIRECT')}</span> ${iconCopy({ size: 14, className: 'chip-copy-icon' })}`;
+    roomCodeBtn.classList.remove('is-copied');
+  };
+  setRoomChipDefault();
+  roomCodeBtn.addEventListener('click', () => {
+    if (!roomCode) return;
+    void copyTextToClipboard(roomCode).then(() => {
+      showToast(`Room code ${formatRoomCodeDisplay(roomCode)} copied`);
+      roomCodeBtn.innerHTML = `${iconCheck({ size: 14 })} <span>Copied</span>`;
+      roomCodeBtn.classList.add('is-copied');
+      setTimeout(setRoomChipDefault, 1400);
+    });
+  });
+
+  sessionRoomRow.append(roomCodeBtn);
+
+  // Crisp Floating Monospace Connection Diagnostics Popover
+  const detailsAccordion = el('div', { className: 'connection-details-popover', role: 'dialog', 'aria-label': 'Connection Diagnostics' });
   detailsAccordion.style.display = 'none';
   detailsAccordion.innerHTML = `
     <div class="conn-details-head row-between">
-      <span class="conn-details-title">Connection Details</span>
-      <span class="conn-details-opfs"><span class="status-dot connected"></span> OPFS Active</span>
+      <span class="conn-details-title">Diagnostics</span>
+      <span class="conn-details-opfs"><span class="status-dot connected"></span> Direct</span>
     </div>
-    <div class="storage-metrics-grid">
+    <div class="storage-metrics-grid mono">
       <div class="storage-metric-row">
-        <span class="metric-label">Available Storage</span>
-        <span class="storage-metric-val opfs-storage-val tabular-nums" id="opfs-storage-val">Estimating...</span>
+        <span class="metric-label">Route</span>
+        <span class="metric-val tabular-nums">Direct P2P (ICE)</span>
       </div>
       <div class="storage-metric-row">
-        <span class="metric-label">Active Buffer</span>
-        <span class="metric-val tabular-nums">64 KB Multi-Channel Chunks</span>
+        <span class="metric-label">RTT</span>
+        <span class="metric-val tabular-nums">&lt;1 ms</span>
       </div>
       <div class="storage-metric-row">
-        <span class="metric-label">Transport Protocol</span>
-        <span class="metric-val tabular-nums">WebRTC DTLS 1.3 · 0 Relays</span>
+        <span class="metric-label">Channels</span>
+        <span class="metric-val tabular-nums">4x Ordered DC</span>
+      </div>
+      <div class="storage-metric-row">
+        <span class="metric-label">DTLS</span>
+        <span class="metric-val tabular-nums">DTLS 1.3 · E2E</span>
+      </div>
+      <div class="storage-metric-row">
+        <span class="metric-label">OPFS</span>
+        <span class="storage-metric-val opfs-storage-val tabular-nums" id="opfs-storage-val">Active</span>
       </div>
     </div>
   `;
 
   let isDetailsOpen = false;
-  detailsToggleBtn.addEventListener('click', () => {
-    isDetailsOpen = !isDetailsOpen;
+  const setDetailsOpen = (open: boolean) => {
+    isDetailsOpen = open;
     detailsAccordion.style.display = isDetailsOpen ? 'block' : 'none';
     detailsToggleBtn.classList.toggle('active', isDetailsOpen);
     detailsToggleBtn.setAttribute('aria-expanded', String(isDetailsOpen));
+  };
+  detailsToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setDetailsOpen(!isDetailsOpen);
+  });
+  document.addEventListener('click', (e) => {
+    if (isDetailsOpen && !detailsAccordion.contains(e.target as Node) && !detailsToggleBtn.contains(e.target as Node)) {
+      setDetailsOpen(false);
+    }
   });
 
-  // Expandable QR drawer inside sidebar header
-  const qrDrawer = el('div', { className: 'cdc-expand-drawer' });
-  qrDrawer.style.display = 'none';
-  const desktopQrBox = createQrBox(152);
-  if (desktopQrBox) qrDrawer.append(desktopQrBox);
+  // Open crisp QR modal when QR trigger is clicked
+  const openQrModal = () => {
+    if (!roomCode) return;
+    const existing = document.querySelector('.qr-modal-backdrop');
+    if (existing) existing.remove();
 
-  let isQrExpanded = false;
-  toggleQrBtn.addEventListener('click', () => {
-    isQrExpanded = !isQrExpanded;
-    qrDrawer.style.display = isQrExpanded ? 'block' : 'none';
-    toggleQrBtn.classList.toggle('active', isQrExpanded);
-    toggleQrBtn.innerHTML = isQrExpanded
-      ? `${iconX({ size: 12 })} <span>Hide</span>`
-      : `${iconQrCode({ size: 12 })} <span>QR</span>`;
-  });
+    const backdrop = el('div', { className: 'qr-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Room QR Code' });
+    const modal = el('div', { className: 'qr-modal-card' });
 
-  sidebarSessionHeader.append(sessionTopRow, sessionRoomRow, detailsAccordion, qrDrawer);
+    const head = el('div', { className: 'qr-modal-head row-between' });
+    const title = el('span', { className: 'font-semibold text-sm', textContent: 'Connect another device' });
+    const closeBtn = el('button', { type: 'button', className: 'qr-modal-close', 'aria-label': 'Close QR modal' });
+    closeBtn.innerHTML = iconX({ size: 14 });
+    head.append(title, closeBtn);
 
-  // ── MAIN SHARING STAGE (Right Pane on Desktop; Tab 1 Files & Tab 3 Virtual Drive on Mobile) ──
+    const qrContent = createQrBox(176);
+    const codeRow = el('div', { className: 'qr-modal-code-row' });
+    codeRow.innerHTML = `<span class="text-xs muted">Room Code</span><span class="mono tabular-nums font-semibold">${roomCode}</span>`;
+
+    modal.append(head);
+    if (qrContent) modal.append(qrContent);
+    modal.append(codeRow);
+    backdrop.append(modal);
+    document.body.append(backdrop);
+
+    const closeModal = () => {
+      backdrop.remove();
+      document.removeEventListener('keydown', onKeyDown);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeModal();
+    };
+    closeBtn.addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+    document.addEventListener('keydown', onKeyDown);
+  };
+
+  mobQrBtn.addEventListener('click', openQrModal);
+  toggleQrBtn.addEventListener('click', openQrModal);
+
+  sidebarSessionHeader.append(sessionTopRow, sessionRoomRow, detailsAccordion);
+
+  // ── MAIN SHARING STAGE (Right Pane on Desktop; Tab 1 & Tab 3 on Mobile) ──
   const mainStage = el('div', { className: 'connected-main-stage' });
 
-  // Floating Acrylic Navigation Pill (Transfers & Activity | Shared Folder)
+  // Top Segmented Switcher (Transfers | Shared Folder)
   const tabBarOuter = el('div', { className: 'workspace-tab-bar-outer' });
-  const tabRow = el('div', { className: 'workspace-tab-row liquid-nav-pill' });
+  const tabRow = el('div', { className: 'workspace-tab-row segmented-pill-nav' });
   const activityTabBtn = el('button', {
     type: 'button',
     className: 'workspace-tab-btn active',
   });
   activityTabBtn.setAttribute('data-tab', 'activity');
-  activityTabBtn.innerHTML = `<span>Transfers &amp; Activity</span>`;
+  activityTabBtn.innerHTML = `<span>Transfers<span class="sr-only"> &amp; Activity</span></span>`;
 
   const driveTabBtn = el('button', {
     type: 'button',
@@ -1720,10 +1739,11 @@ export function createConnectedWorkspace(
 
   // Panels
   const activityPanel = el('div', { className: 'workspace-panel activity-panel' });
+  activityPanel.setAttribute('data-has-transfers', 'false');
   const drivePanel = el('div', { className: 'workspace-panel drive-panel' });
   drivePanel.style.display = 'none';
 
-  // Unified Mobile Bottom Navigation Bar (Files | Live Notes | Virtual Drive)
+  // Anchored Native Translucent Mobile Bottom Navigation Bar (Transfers | Live Notes | Shared Folder)
   const mobileBottomNav = el('nav', {
     className: 'mobile-bottom-nav',
     'aria-label': 'Workspace navigation',
@@ -1734,29 +1754,39 @@ export function createConnectedWorkspace(
     className: 'mobile-tab-btn active',
     'data-mobile-tab': 'transfers',
   });
-  mobTransfersBtn.innerHTML = `<span class="mobile-tab-icon">${iconShare({ size: 18 })}</span><span class="mobile-tab-label">Files</span>`;
+  const mobTransfersIcon = el('span', { className: 'mobile-tab-icon' });
+  mobTransfersIcon.innerHTML = iconShare({ size: 20, filled: true });
+  mobTransfersBtn.append(mobTransfersIcon, el('span', { className: 'mobile-tab-label', textContent: 'Transfers' }));
 
   const mobChatBtn = el('button', {
     type: 'button',
     className: 'mobile-tab-btn',
     'data-mobile-tab': 'chat',
   });
+  const mobChatIcon = el('span', { className: 'mobile-tab-icon' });
+  mobChatIcon.innerHTML = iconMessageSquare({ size: 20, filled: false });
   const mobNotesDot = el('span', { className: 'mobile-notes-dot', 'aria-hidden': 'true' });
   mobNotesDot.style.display = 'none';
-  mobChatBtn.innerHTML = `<span class="mobile-tab-icon">${iconMessageSquare({ size: 17 })}</span><span class="mobile-tab-label">Live Notes</span>`;
-  mobChatBtn.append(mobNotesDot);
+  mobChatBtn.append(mobChatIcon, el('span', { className: 'mobile-tab-label', textContent: 'Live Notes' }), mobNotesDot);
 
   const mobDriveBtn = el('button', {
     type: 'button',
     className: 'mobile-tab-btn',
     'data-mobile-tab': 'drive',
   });
+  const mobDriveIcon = el('span', { className: 'mobile-tab-icon' });
+  mobDriveIcon.innerHTML = iconHardDrive({ size: 20, filled: false });
   const mobDriveBadge = el('span', { className: 'mobile-tab-badge tabular-nums' });
   mobDriveBadge.style.display = 'none';
-  mobDriveBtn.innerHTML = `<span class="mobile-tab-icon">${iconHardDrive({ size: 18 })}</span><span class="mobile-tab-label">Shared Folder</span>`;
-  mobDriveBtn.append(mobDriveBadge);
+  mobDriveBtn.append(mobDriveIcon, el('span', { className: 'mobile-tab-label', textContent: 'Shared Folder' }), mobDriveBadge);
 
   mobileBottomNav.append(mobTransfersBtn, mobChatBtn, mobDriveBtn);
+
+  const updateMobileTabIcons = (view: 'transfers' | 'chat' | 'drive') => {
+    mobTransfersIcon.innerHTML = iconShare({ size: 20, filled: view === 'transfers' });
+    mobChatIcon.innerHTML = iconMessageSquare({ size: 20, filled: view === 'chat' });
+    mobDriveIcon.innerHTML = iconHardDrive({ size: 20, filled: view === 'drive' });
+  };
 
   const animateViewEnter = (target: HTMLElement) => {
     target.classList.remove('view-enter');
@@ -1768,6 +1798,7 @@ export function createConnectedWorkspace(
     mobTransfersBtn.classList.toggle('active', view === 'transfers');
     mobChatBtn.classList.toggle('active', view === 'chat');
     mobDriveBtn.classList.toggle('active', view === 'drive');
+    updateMobileTabIcons(view);
     container.setAttribute('data-mobile-view', view);
     if (view === 'transfers') {
       switchTab('activity', true);
@@ -1816,24 +1847,76 @@ export function createConnectedWorkspace(
   activityTabBtn.addEventListener('click', () => switchTab('activity'));
   driveTabBtn.addEventListener('click', () => switchTab('drive'));
 
-  // ── ACTIVITY PANEL CONTENT (Proportioned Dropzone + Recent Transfers) ──
+  // ── ACTIVITY PANEL CONTENT (Open Full-Canvas Drop Target + Crisp Transfer List) ──
   const activityInner = el('div', { className: 'stage-content-inner' });
 
-  const dropzone = el('div', { className: 'stage-dropzone magnetic-dropzone' });
+  const dropToggles = el('div', { className: 'stage-dropzone-toggles row-center gap-md' });
+
+  const privacyPill = el('label', {
+    className: 'tech-toggle-chip stage-privacy-toggle is-active',
+    title: 'Remove camera and location metadata from photos before sending',
+  });
+  const privacyCheckbox = el('input', {
+    type: 'checkbox',
+    id: 'toggle-privacy-shield',
+    className: 'sr-only toggle-checkbox',
+  }) as HTMLInputElement;
+  privacyCheckbox.checked = true;
+  privacyCheckbox.addEventListener('change', (e) => {
+    e.stopPropagation();
+    privacyShieldChecked = privacyCheckbox.checked;
+    privacyPill.classList.toggle('is-active', privacyCheckbox.checked);
+  });
+  const privacyDot = el('span', { className: 'tech-chip-dot', 'aria-hidden': 'true' });
+  const privacyLabel = el('span', { className: 'toggle-pill-label text-xs' });
+  privacyLabel.innerHTML = `${iconShield({ size: 12 })} <span>Strip GPS</span>`;
+  privacyPill.append(privacyCheckbox, privacyDot, privacyLabel);
+  privacyPill.addEventListener('click', (e) => e.stopPropagation());
+
+  const zeroTracePill = el('label', {
+    className: 'tech-toggle-chip stage-zero-trace-toggle',
+    title: 'Ephemeral view-only mode: preview directly in memory without saving to disk',
+  });
+  const zeroTraceCheckbox = el('input', {
+    type: 'checkbox',
+    id: 'toggle-zero-trace',
+    className: 'sr-only toggle-checkbox',
+  }) as HTMLInputElement;
+  zeroTraceCheckbox.checked = false;
+  zeroTraceCheckbox.addEventListener('change', (e) => {
+    e.stopPropagation();
+    zeroTracePill.classList.toggle('is-active', zeroTraceCheckbox.checked);
+  });
+  const zeroTraceDot = el('span', { className: 'tech-chip-dot', 'aria-hidden': 'true' });
+  const zeroTraceLabel = el('span', { className: 'toggle-pill-label text-xs' });
+  zeroTraceLabel.innerHTML = `${iconEye({ size: 12 })} <span>Auto-clear</span>`;
+  zeroTracePill.append(zeroTraceCheckbox, zeroTraceDot, zeroTraceLabel);
+  zeroTracePill.addEventListener('click', (e) => e.stopPropagation());
+
+  dropToggles.append(privacyPill, zeroTracePill);
+
+  // Top sub-header: Segmented Tabs (Transfers | Shared Folder)
+  const topSubHeader = el('div', { className: 'workspace-top-subbar' });
+  topSubHeader.append(tabRow);
+  tabBarOuter.append(topSubHeader);
+
+  const dropzone = el('div', { className: 'stage-dropzone' });
   dropzone.innerHTML = `
-    <div class="stage-dropzone-icon">${iconUpload({ size: 22 })}</div>
-    <div class="stage-dropzone-text">
-      <div class="stage-dropzone-title font-semibold">Drop files or folders here to send</div>
-      <div class="stage-dropzone-sub text-xs muted">Sent directly between devices. Never stored online.</div>
+    <div class="stage-dropzone-lead">
+      <div class="stage-dropzone-standalone-icon">${iconUpload({ size: 20 })}</div>
+      <div class="stage-dropzone-text">
+        <div class="stage-dropzone-title">Drop files or folders anywhere</div>
+        <div class="stage-dropzone-sub text-xs muted">or press <kbd>Ctrl+V</kbd> to paste</div>
+      </div>
     </div>
   `;
 
-  const dropActions = el('div', { className: 'stage-dropzone-actions row-center gap-sm' });
+  const dropActions = el('div', { className: 'stage-dropzone-actions' });
   const browseFilesBtn = el('button', {
     type: 'button',
     className: 'btn btn-primary btn-sm stage-dropzone-btn btn-choose-files',
   });
-  browseFilesBtn.innerHTML = `${iconFile({ size: 14 })} <span>Choose Files</span>`;
+  browseFilesBtn.innerHTML = `${iconFile({ size: 14 })} <span>Select Files</span>`;
   browseFilesBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     isMountMode = false;
@@ -1844,7 +1927,7 @@ export function createConnectedWorkspace(
     type: 'button',
     className: 'btn btn-secondary btn-sm btn-choose-folder',
   });
-  browseFolderBtn.innerHTML = `${iconFolder({ size: 14 })} <span>Choose Folder</span>`;
+  browseFolderBtn.innerHTML = `${iconFolder({ size: 14 })} <span class="label-full">Select Folder</span><span class="label-compact-mobile">Folder</span>`;
   browseFolderBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     isMountMode = false;
@@ -1852,89 +1935,64 @@ export function createConnectedWorkspace(
   });
 
   dropActions.append(browseFilesBtn, browseFolderBtn);
-
-  // Clean Inline Privacy Checkboxes Below Buttons
-  const dropToggles = el('div', { className: 'stage-dropzone-toggles row-center gap-md' });
-
-  const privacyPill = el('label', {
-    className: 'clean-toggle-pill stage-privacy-toggle',
-    title: 'Remove camera and location metadata from photos before sending',
-  });
-  const privacyCheckbox = el('input', {
-    type: 'checkbox',
-    id: 'toggle-privacy-shield',
-    className: 'toggle-checkbox',
-  }) as HTMLInputElement;
-  privacyCheckbox.checked = true;
-  privacyCheckbox.addEventListener('change', (e) => {
-    e.stopPropagation();
-    privacyShieldChecked = privacyCheckbox.checked;
-  });
-  const privacyLabel = el('span', { className: 'toggle-pill-label text-xs' });
-  privacyLabel.innerHTML = `${iconShield({ size: 12 })} <span>Strip GPS</span>`;
-  privacyPill.append(privacyCheckbox, privacyLabel);
-  privacyPill.addEventListener('click', (e) => e.stopPropagation());
-
-  const zeroTracePill = el('label', {
-    className: 'clean-toggle-pill stage-zero-trace-toggle',
-    title: 'Ephemeral view-only mode: preview directly in memory without saving to disk',
-  });
-  const zeroTraceCheckbox = el('input', {
-    type: 'checkbox',
-    id: 'toggle-zero-trace',
-    className: 'toggle-checkbox',
-  }) as HTMLInputElement;
-  zeroTraceCheckbox.checked = false;
-  zeroTraceCheckbox.addEventListener('change', (e) => {
-    e.stopPropagation();
-  });
-  const zeroTraceLabel = el('span', { className: 'toggle-pill-label text-xs' });
-  zeroTraceLabel.innerHTML = `${iconEye({ size: 12 })} <span>Auto-clear</span>`;
-  zeroTracePill.append(zeroTraceCheckbox, zeroTraceLabel);
-  zeroTracePill.addEventListener('click', (e) => e.stopPropagation());
-
-  dropToggles.append(privacyPill, zeroTracePill);
-  dropzone.append(dropActions, dropToggles);
+  dropzone.append(dropActions);
 
   dropzone.addEventListener('click', () => fileInput.click());
-  dropzone.addEventListener('dragover', (e) => {
+
+  // Make entire open main canvas act as a smooth drop surface
+  let panelDragCount = 0;
+  activityPanel.addEventListener('dragenter', (e) => {
     e.preventDefault();
+    panelDragCount++;
+    activityPanel.classList.add('dragover');
     dropzone.classList.add('dragover');
   });
-  dropzone.addEventListener('dragleave', () => {
-    dropzone.classList.remove('dragover');
-  });
-  dropzone.addEventListener('drop', (e) => {
+  activityPanel.addEventListener('dragover', (e) => {
     e.preventDefault();
+    activityPanel.classList.add('dragover');
+    dropzone.classList.add('dragover');
+  });
+  activityPanel.addEventListener('dragleave', () => {
+    panelDragCount = Math.max(0, panelDragCount - 1);
+    if (panelDragCount === 0) {
+      activityPanel.classList.remove('dragover');
+      dropzone.classList.remove('dragover');
+    }
+  });
+  activityPanel.addEventListener('drop', (e) => {
+    e.preventDefault();
+    panelDragCount = 0;
+    activityPanel.classList.remove('dragover');
     dropzone.classList.remove('dragover');
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       handleIncomingFiles(e.dataTransfer.files);
     }
   });
 
-  // Recent Transfers & Activity Section (Balances Desktop Right Pane)
+  // Transfer Progress Table (Hidden when empty)
   const transfersSection = el('div', { className: 'transfers-section' });
+  transfersSection.style.display = 'none';
+
   const transfersHeader = el('div', { className: 'transfers-section-header row-between' });
-  const transfersTitle = el('span', { className: 'transfers-section-title', textContent: 'RECENT TRANSFERS' });
+  const transfersTitle = el('span', { className: 'transfers-section-title', textContent: 'Transfers' });
+  const transfersHeaderRight = el('div', { className: 'transfers-header-right' });
   const transfersCountEl = el('span', { className: 'transfers-section-count tabular-nums', textContent: '0 items' });
-  transfersHeader.append(transfersTitle, transfersCountEl);
+  const completedDownloads: Array<() => void> = [];
+  const saveAllBtn = el('button', {
+    type: 'button',
+    className: 'btn-secondary btn-save-all text-xs',
+    textContent: 'Save All',
+  });
+  saveAllBtn.style.display = 'none';
+  saveAllBtn.addEventListener('click', () => {
+    completedDownloads.forEach((fn, idx) => {
+      setTimeout(() => fn(), idx * 140);
+    });
+  });
+  transfersHeaderRight.append(transfersCountEl, saveAllBtn);
+  transfersHeader.append(transfersTitle, transfersHeaderRight);
 
-  const transfersEmptyState = el('div', { className: 'transfers-empty-state' });
-  transfersEmptyState.innerHTML = `
-    <div class="transfers-empty-main">
-      <div class="transfers-empty-title">No transfers yet</div>
-      <div class="transfers-empty-desc">Files and folders you drop, paste, or pull from Shared Folder appear here with bit-exact verification.</div>
-    </div>
-    <div class="transfers-empty-hints">
-      <span class="hint-item">Drop anywhere on window</span>
-      <span class="hint-sep">·</span>
-      <span class="hint-item"><kbd>Ctrl+V</kbd> to paste files</span>
-      <span class="hint-sep">·</span>
-      <span class="hint-item">Zero cloud relays</span>
-    </div>
-  `;
-
-  // Transfer Queue Table Column Headers (Desktop 4-column workstation table)
+  const transfersTableSurface = el('div', { className: 'transfers-table-surface' });
   const transferQueueHeader = el('div', { className: 'transfer-queue-header', 'aria-hidden': 'true' });
   transferQueueHeader.innerHTML = `
     <span class="tq-col tq-col-name">Name</span>
@@ -1943,7 +2001,6 @@ export function createConnectedWorkspace(
     <span class="tq-col tq-col-status">Status</span>
   `;
 
-  // File Transfer List Feed
   let transferCount = 0;
   const fileFeed = el('div', { className: 'transfer-feed stack stack-sm' });
   const scrollToBottom = () => {
@@ -1952,9 +2009,10 @@ export function createConnectedWorkspace(
     });
   };
 
-  transfersSection.append(transfersHeader, transferQueueHeader, transfersEmptyState, fileFeed);
-  activityInner.append(dropzone, transfersSection);
-  activityPanel.append(mobileConnStripWrap, activityInner);
+  transfersTableSurface.append(transferQueueHeader, fileFeed);
+  transfersSection.append(transfersHeader, transfersTableSurface);
+  activityInner.append(dropzone, dropToggles, transfersSection);
+  activityPanel.append(activityInner);
 
   // ── VIRTUAL DRIVE PANEL LAYOUT (Tab 3 on Mobile + Desktop Tab) ──
   const driveInner = el('div', { className: 'stage-content-inner' });
@@ -2060,20 +2118,16 @@ export function createConnectedWorkspace(
   mobileBackBtn.addEventListener('click', () => setMobileView('transfers'));
 
   const drawerTitleGroup = el('div', { className: 'drawer-title-group' });
-  const drawerTitle = el('div', { className: 'drawer-title font-semibold text-sm', textContent: 'Live Notes & Links' });
-  const drawerSubtitle = el('div', {
-    className: 'drawer-subtitle text-xs muted',
-    textContent: 'Send text or links instantly',
-  });
-  drawerTitleGroup.append(drawerTitle, drawerSubtitle);
+  const drawerTitle = el('div', { className: 'drawer-title font-semibold text-sm', textContent: 'Live Notes' });
+  drawerTitleGroup.append(drawerTitle);
   drawerHeaderLeft.append(mobileBackBtn, drawerTitleGroup);
 
   const clipboardBtn = el('button', {
     type: 'button',
-    className: 'btn btn-secondary btn-sm btn-clipboard-sync text-xs',
-    title: 'Share clipboard content with other device',
+    className: 'ghost-text-btn btn-clipboard-sync text-xs',
+    title: 'Share clipboard content with peer',
+    textContent: 'Sync Clipboard',
   });
-  clipboardBtn.innerHTML = `${iconCopy({ size: 12 })} <span>Sync Clipboard</span>`;
   clipboardBtn.addEventListener('click', () => {
     callbacks.onSendClipboard?.();
   });
@@ -2086,13 +2140,13 @@ export function createConnectedWorkspace(
     });
   };
 
-  // Two-Row Linear-Style Composer: Full-width input above, clean utility toolbar below
+  // Linear-Style Anchored Bottom Console Composer
   const inputRow = el('div', { className: 'chat-input-row chat-composer' });
 
   const textInput = el('input', {
     type: 'text',
     className: 'chat-input',
-    placeholder: 'Type a message or paste a link...',
+    placeholder: 'Write a note or paste a link...',
     autocomplete: 'off',
   }) as HTMLInputElement;
 
@@ -2131,7 +2185,7 @@ export function createConnectedWorkspace(
 
   const sendBtn = el('button', {
     className: 'btn btn-primary chat-send-btn',
-    textContent: 'Send Note',
+    textContent: 'Send',
     type: 'button',
   });
 
@@ -2155,12 +2209,16 @@ export function createConnectedWorkspace(
   inputRow.append(textInput, composerToolbar);
   rightDrawer.append(drawerHeader, chatFeed, inputRow);
 
-  leftStudio.append(sidebarSessionHeader, rightDrawer);
+  // Quiet Trust Status Line pinned cleanly at sidebar footer
+  const sidebarTrustFooter = el('div', { className: 'sidebar-trust-footer' });
+  sidebarTrustFooter.innerHTML = `<span class="workspace-e2e-badge">${iconLock({ size: 11 })} <span>Encrypted Direct P2P</span></span>`;
+
+  leftStudio.append(sidebarSessionHeader, rightDrawer, sidebarTrustFooter);
 
   const rightStudio = el('main', { className: 'workspace-right-studio studio-col-right' });
   rightStudio.append(mainStage);
 
-  container.append(leftStudio, rightStudio, mobileBottomNav);
+  container.append(mobileConnStripWrap, leftStudio, rightStudio, mobileBottomNav);
 
   let localVfsList: VfsFileEntry[] = [];
   let remoteVfsList: VfsFileEntry[] = [];
@@ -2387,7 +2445,16 @@ export function createConnectedWorkspace(
         tagsRow.append(badge);
       }
       tagsRow.append(privacyBadge, zeroTraceBadge);
-      titleWrap.append(nameLine, tagsRow);
+
+      // Mobile-only compact 2nd-line summary: "10.0 MB · 5.7 MB/s · ✓ Verified"
+      const mobInlineMeta = el('div', { className: 'mob-inline-meta tabular-nums' });
+      const mobSizeSpan = el('span', { className: 'mob-meta-size', textContent: formatBytes(opts.fileSize) });
+      const mobSpeedSpan = el('span', { className: 'mob-meta-speed', textContent: '0 B/s' });
+      const mobStatusSpan = el('span', { className: 'mob-meta-status' });
+      mobStatusSpan.style.display = 'none';
+      mobInlineMeta.append(mobSizeSpan, el('span', { className: 'mob-meta-sep', textContent: '·' }), mobSpeedSpan, mobStatusSpan);
+
+      titleWrap.append(nameLine, mobInlineMeta, tagsRow);
       colName.append(iconBox, titleWrap);
 
       // Col 2: Size
@@ -2474,7 +2541,9 @@ export function createConnectedWorkspace(
 
       fileFeed.append(row);
       transferCount += 1;
-      transfersEmptyState.style.display = 'none';
+      activityPanel.setAttribute('data-has-transfers', 'true');
+      dropzone.classList.add('is-compact');
+      transfersSection.style.display = 'flex';
       transfersCountEl.textContent = transferCount === 1 ? '1 item' : `${transferCount} items`;
 
       return {
@@ -2485,7 +2554,9 @@ export function createConnectedWorkspace(
           sweep.style.width = `${pct}%`;
           bottomBar.style.width = `${pct}%`;
           percentEl.textContent = `${roundedPct}%`;
-          speedEl.textContent = formatSpeed(p.speedBps);
+          const speedFormatted = formatSpeed(p.speedBps);
+          speedEl.textContent = speedFormatted;
+          mobSpeedSpan.textContent = speedFormatted;
           etaEl.textContent = formatETA(p.etaSeconds);
         },
         setMetadataStripped(stripped: boolean) {
@@ -2593,12 +2664,16 @@ export function createConnectedWorkspace(
           } else {
             const verified = el('div', {
               className: 'feed-file-verified text-xs',
-              title: opts.isMine
-                ? 'Verified Bit-Exact SHA-256 • 0 Cloud Server Requests'
-                : 'Verified Bit-Exact SHA-256 • Direct Stream',
+              title: 'Bit-exact SHA-256 checksum matched',
             });
-            verified.innerHTML = `${iconCheck({ size: 13 })} <span>Verified SHA-256</span>`;
+            verified.innerHTML = `${iconCheck({ size: 12 })} <span>Verified</span>`;
             doneRow.append(verified);
+
+            mobStatusSpan.style.display = 'inline-flex';
+            mobStatusSpan.innerHTML = `<span class="mob-meta-sep">·</span> <span class="mob-verified-check" aria-label="Verified" title="Bit-exact SHA-256 checksum matched">✓</span>`;
+            if (mobSpeedSpan.textContent === '0 B/s') {
+              mobSpeedSpan.textContent = speedEl.textContent || 'Direct P2P';
+            }
 
             const doneActions = el('div', { className: 'feed-file-done-actions row-end gap-xs' });
 
@@ -2627,6 +2702,10 @@ export function createConnectedWorkspace(
                 });
                 dlBtn.addEventListener('click', info.onDownload);
                 doneActions.append(dlBtn);
+                completedDownloads.push(info.onDownload);
+                if (completedDownloads.length >= 2) {
+                  saveAllBtn.style.display = 'inline-flex';
+                }
               }
             }
 

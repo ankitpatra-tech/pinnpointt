@@ -1,415 +1,630 @@
 /**
- * PinnPointt Design System — Apple & Google Human Interface Iconography
- * Consistent 1.75px optical weight, rounded caps & joins, human proportions.
+ * PinnPointt Design System — Bespoke Phosphor-Modeled Vector Iconography
+ * Refined 1.6px optical strokes, clean geometric terminals, duotone wells,
+ * and active-weight solid fills for navigation states. Zero external deps.
  */
 
-interface IconOptions {
+export interface IconOptions {
   size?: number;
   className?: string;
+  duotone?: boolean;
+  filled?: boolean;
 }
 
-function svg(paths: string, size = 16, className = 'svg-icon'): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="${className}">${paths}</svg>`;
+function pSvg(paths: string, size = 16, className = 'svg-icon', viewBox = '0 0 256 256'): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${viewBox}" fill="none" class="${className}">${paths}</svg>`;
 }
 
 export function iconLogo(size = 28): string {
   return `<svg class="pp-logo-svg pinnpointt-logo svg-icon brand-mark" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="PinnPointt Logo">
-    <circle cx="16" cy="16" r="13" stroke="currentColor" stroke-opacity="0.16" stroke-width="1.2"/>
+    <circle cx="16" cy="16" r="13" stroke="currentColor" stroke-opacity="0.16" stroke-width="1.25"/>
     <path class="pp-arc-a logo-arc-a" d="M7 16C7 11.0294 11.0294 7 16 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
     <path class="pp-arc-b logo-arc-b" d="M25 16C25 20.9706 20.9706 25 16 25" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-    <circle class="pp-core-dot logo-core" cx="16" cy="16" r="3.4" fill="#38BDF8"/>
+    <circle class="pp-core-dot logo-core" cx="16" cy="16" r="3.4" fill="#10B981"/>
   </svg>`;
 }
 
-export function iconKey(opts?: IconOptions): string {
-  return svg(
-    `<circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 7.65-7.65a1.5 1.5 0 0 1 2.12 0l.88.88a1.5 1.5 0 0 1 0 2.12l-1 1"/><path d="m15.5 7.5 2 2"/>`,
-    opts?.size,
+export function iconDownloadReceive(opts?: IconOptions): string {
+  const s = opts?.size ?? 20;
+  const duotone = opts?.duotone
+    ? `<rect x="40" y="144" width="176" height="64" rx="12" fill="currentColor" fill-opacity="0.12"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+    <path d="M128,32V144" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline points="88 104 128 144 168 104" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M216,144v48a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V144" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
+export function iconKey(opts?: IconOptions): string {
+  return iconDownloadReceive(opts);
+}
+
 export function iconQrCode(opts?: IconOptions): string {
-  return svg(
-    `<rect width="5" height="5" x="3" y="3" rx="1.5"/><rect width="5" height="5" x="16" y="3" rx="1.5"/><rect width="5" height="5" x="3" y="16" rx="1.5"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16h.01"/><path d="M16 12h1"/><path d="M21 12h.01"/><path d="M12 21v-1"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  const duotone = opts?.duotone
+    ? `<rect x="48" y="48" width="64" height="64" rx="8" fill="currentColor" fill-opacity="0.14"/>
+       <rect x="48" y="144" width="64" height="64" rx="8" fill="currentColor" fill-opacity="0.14"/>
+       <rect x="144" y="48" width="64" height="64" rx="8" fill="currentColor" fill-opacity="0.14"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+    <rect x="48" y="48" width="64" height="64" rx="10" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="48" y="144" width="64" height="64" rx="10" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="144" y="48" width="64" height="64" rx="10" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="144" y1="144" x2="144" y2="176" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+    <polyline points="144 208 176 208 176 144" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="176" y1="160" x2="208" y2="160" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+    <line x1="208" y1="192" x2="208" y2="208" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconRefresh(opts?: IconOptions): string {
-  return svg(
-    `<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M197.67,186.37a88.16,88.16,0,0,1-147.23-29.51" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M58.33,69.63a88.16,88.16,0,0,1,147.23,29.51" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="176 96 208 96 208 64" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="80 160 48 160 48 192" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconGlobe(opts?: IconOptions): string {
-  return svg(
-    `<circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<circle cx="128" cy="128" r="96" stroke="currentColor" stroke-width="16"/>
+     <line x1="37.46" y1="96" x2="218.54" y2="96" stroke="currentColor" stroke-width="16"/>
+     <line x1="37.46" y1="160" x2="218.54" y2="160" stroke="currentColor" stroke-width="16"/>
+     <ellipse cx="128" cy="128" rx="40" ry="93.42" stroke="currentColor" stroke-width="16"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconCamera(opts?: IconOptions): string {
-  return svg(
-    `<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M208,208H48a16,16,0,0,1-16-16V80A16,16,0,0,1,48,64H80L96,40h64l16,24h32a16,16,0,0,1,16,16V192A16,16,0,0,1,208,208Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <circle cx="128" cy="132" r="36" stroke="currentColor" stroke-width="16"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconRocket(opts?: IconOptions): string {
-  return svg(
-    `<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M137.45,187.45l-24,24a8,8,0,0,1-11.31,0L44.55,153.86a8,8,0,0,1,0-11.31l24-24C108.3,78.8,176.29,48.13,205.51,50.49,207.87,79.71,177.2,147.7,137.45,187.45Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <circle cx="152" cy="104" r="14" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconZap(opts?: IconOptions): string {
-  return svg(
-    `<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<polygon points="160 16 144 96 208 120 96 240 112 160 48 136 160 16" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconShield(opts?: IconOptions): string {
-  return svg(
-    `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  const duotone = opts?.duotone
+    ? `<path d="M216,112V56a8,8,0,0,0-8-8H48a8,8,0,0,0-8,8v56c0,96,88,120,88,120S216,208,216,112Z" fill="currentColor" fill-opacity="0.14"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <path d="M216,112V56a8,8,0,0,0-8-8H48a8,8,0,0,0-8,8v56c0,96,88,120,88,120S216,208,216,112Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconLock(opts?: IconOptions): string {
-  return svg(
-    `<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  const duotone = opts?.duotone
+    ? `<rect x="40" y="88" width="176" height="128" rx="12" fill="currentColor" fill-opacity="0.14"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <rect x="40" y="88" width="176" height="128" rx="12" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M88,88V56a40,40,0,0,1,80,0V88" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconFolder(opts?: IconOptions): string {
-  return svg(
-    `<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  if (opts?.filled) {
+    return pSvg(
+      `<path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V88A16,16,0,0,0,216,72Z" fill="currentColor"/>`,
+      s,
+      opts?.className
+    );
+  }
+  const duotone = opts?.duotone
+    ? `<path d="M98.34,50.34,128,80H32V56a8,8,0,0,1,8-8H92.69A8,8,0,0,1,98.34,50.34Z" fill="currentColor" fill-opacity="0.14"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <path d="M216.89,208H39.38A7.4,7.4,0,0,1,32,200.62V56a8,8,0,0,1,8-8H92.69a8,8,0,0,1,5.65,2.34L128,80h88a8,8,0,0,1,8,8V200.89A7.11,7.11,0,0,1,216.89,208Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconHardDrive(opts?: IconOptions): string {
-  return svg(
-    `<line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  if (opts?.filled) {
+    return pSvg(
+      `<path d="M224,64H32A16,16,0,0,0,16,80v96a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64Zm-40,76a12,12,0,1,1,12-12A12,12,0,0,1,184,140Z" fill="currentColor"/>`,
+      s,
+      opts?.className
+    );
+  }
+  return pSvg(
+    `<rect x="24" y="64" width="208" height="128" rx="14" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <circle cx="184" cy="128" r="12" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconWifi(opts?: IconOptions): string {
-  return svg(
-    `<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M107.31,166.12a32,32,0,0,1,41.38,0" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M68.69,130.69a84,84,0,0,1,118.62,0" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M30.06,95.27a136,136,0,0,1,195.88,0" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <circle cx="128" cy="200" r="12" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconCheck(opts?: IconOptions): string {
-  return svg(
-    `<polyline points="20 6 9 17 4 12"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<polyline points="40 144 96 200 224 72" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconX(opts?: IconOptions): string {
-  return svg(
-    `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<line x1="200" y1="56" x2="56" y2="200" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="200" y1="200" x2="56" y2="56" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconPause(opts?: IconOptions): string {
-  return svg(
-    `<rect x="6" y="4" width="4" height="16" rx="1.5"/><rect x="14" y="4" width="4" height="16" rx="1.5"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<rect x="156" y="40" width="44" height="176" rx="10" stroke="currentColor" stroke-width="16"/>
+     <rect x="56" y="40" width="44" height="176" rx="10" stroke="currentColor" stroke-width="16"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconPlay(opts?: IconOptions): string {
-  return svg(
-    `<polygon points="6 3 20 12 6 21 6 3"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconCopy(opts?: IconOptions): string {
-  return svg(
-    `<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<rect x="40" y="88" width="128" height="128" rx="12" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M88,88V48a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8V160a8,8,0,0,1-8,8H168" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconSun(opts?: IconOptions): string {
-  return svg(
-    `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<circle cx="128" cy="128" r="52" stroke="currentColor" stroke-width="16"/>
+     <line x1="128" y1="36" x2="128" y2="20" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="128" y1="220" x2="128" y2="236" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="63" y1="63" x2="51.6" y2="51.6" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="193" y1="193" x2="204.4" y2="204.4" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="36" y1="128" x2="20" y2="128" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="220" y1="128" x2="236" y2="128" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="63" y1="193" x2="51.6" y2="204.4" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="193" y1="63" x2="204.4" y2="51.6" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconMoon(opts?: IconOptions): string {
-  return svg(
-    `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M108.11,28.11A96.09,96.09,0,0,0,227.89,147.89,96,96,0,1,1,108.11,28.11Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconPaperclip(opts?: IconOptions): string {
-  return svg(
-    `<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M198.63,115.31,108.28,205.66a48,48,0,0,1-67.88-67.88L142.06,36.12a32,32,0,0,1,45.25,45.25L85.66,183a16,16,0,0,1-22.63-22.63L153.37,70" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconSend(opts?: IconOptions): string {
-  return svg(
-    `<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M227.32,28.68a16,16,0,0,0-15.66-4.08l-192,56a16,16,0,0,0-2.49,29.8l85.07,42.53,42.53,85.07a16,16,0,0,0,29.8-2.49l56-192A16,16,0,0,0,227.32,28.68Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="156" y1="100" x2="102.24" y2="153.76" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconUsers(opts?: IconOptions): string {
-  return svg(
-    `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<circle cx="88" cy="108" r="52" stroke="currentColor" stroke-width="16"/>
+     <path d="M155.4,57.9A54.44,54.44,0,0,1,168,56a52,52,0,0,1,0,104,54.44,54.44,0,0,1-12.6-1.9" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M16,197.4a88,88,0,0,1,144,0" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M168,160a87.89,87.89,0,0,1,72,37.4" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconTerminal(opts?: IconOptions): string {
-  return svg(
-    `<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<polyline points="40 64 112 128 40 192" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="120" y1="192" x2="216" y2="192" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconArrowRight(opts?: IconOptions): string {
-  return svg(
-    `<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<line x1="40" y1="128" x2="216" y2="128" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="144 56 216 128 144 200" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconEye(opts?: IconOptions): string {
-  return svg(
-    `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M128,56C48,56,16,128,16,128s32,72,112,72,112-72,112-72S208,56,128,56Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <circle cx="128" cy="128" r="36" stroke="currentColor" stroke-width="16"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconEyeOff(opts?: IconOptions): string {
-  return svg(
-    `<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<line x1="48" y1="40" x2="208" y2="216" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M154.91,157.6A40,40,0,0,1,101.09,98.4" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M208,172.81c19.55-18.67,32-44.81,32-44.81S208,56,128,56a126,126,0,0,0-20.68,1.68" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M74,68.6C33.23,89.24,16,128,16,128s32,72,112,72a118.05,118.05,0,0,0,54-12.6" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconDownload(opts?: IconOptions): string {
-  return svg(
-    `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`,
-    opts?.size,
-    opts?.className
-  );
+  return iconDownloadReceive(opts);
 }
 
 export function iconFileText(opts?: IconOptions): string {
-  return svg(
-    `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  const duotone = opts?.duotone
+    ? `<polygon points="152 32 152 88 208 88 152 32" fill="currentColor" fill-opacity="0.16"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <path d="M200,224H56a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h96l56,56V216A8,8,0,0,1,200,224Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="152 32 152 88 208 88" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="96" y1="136" x2="160" y2="136" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="96" y1="168" x2="160" y2="168" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconFile(opts?: IconOptions): string {
-  return svg(
-    `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  const duotone = opts?.duotone
+    ? `<polygon points="152 32 152 88 208 88 152 32" fill="currentColor" fill-opacity="0.16"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <path d="M200,224H56a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h96l56,56V216A8,8,0,0,1,200,224Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="152 32 152 88 208 88" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconAlertTriangle(opts?: IconOptions): string {
-  return svg(
-    `<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="1" fill="currentColor"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M114.15,39.89l-88,152A16,16,0,0,0,40,216H216a16,16,0,0,0,13.85-24l-88-152A16,16,0,0,0,114.15,39.89Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="128" y1="104" x2="128" y2="144" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <circle cx="128" cy="180" r="10" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconAlertCircle(opts?: IconOptions): string {
-  return svg(
-    `<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><circle cx="12" cy="16" r="1" fill="currentColor"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<circle cx="128" cy="128" r="96" stroke="currentColor" stroke-width="16"/>
+     <line x1="128" y1="80" x2="128" y2="136" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <circle cx="128" cy="172" r="10" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconHelpCircle(opts?: IconOptions): string {
-  return svg(
-    `<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><circle cx="12" cy="17" r="1" fill="currentColor"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<circle cx="128" cy="128" r="96" stroke="currentColor" stroke-width="16"/>
+     <path d="M128,144v-8a28,28,0,1,0-28-28" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <circle cx="128" cy="180" r="10" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconInfo(opts?: IconOptions): string {
-  return svg(
-    `<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><circle cx="12" cy="8" r="1" fill="currentColor"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<circle cx="128" cy="128" r="96" stroke="currentColor" stroke-width="16"/>
+     <polyline points="120 120 128 120 128 176 136 176" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <circle cx="128" cy="84" r="10" fill="currentColor"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconSparkles(opts?: IconOptions): string {
-  return svg(
-    `<path d="m12 3 1.912 4.908L18.82 9.82 13.912 11.73 12 16.64l-1.912-4.91L5.18 9.82l4.908-1.912L12 3z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M128,24,148.5,87.5,212,108,148.5,128.5,128,192,107.5,128.5,44,108,107.5,87.5Z" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>
+     <line x1="196" y1="168" x2="196" y2="216" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="172" y1="192" x2="220" y2="192" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconSmartphone(opts?: IconOptions): string {
-  return svg(
-    `<rect x="5" y="2" width="14" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<rect x="64" y="24" width="128" height="208" rx="16" stroke="currentColor" stroke-width="16"/>
+     <line x1="112" y1="56" x2="144" y2="56" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconMonitor(opts?: IconOptions): string {
-  return svg(
-    `<rect x="2" y="3" width="20" height="14" rx="3"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<rect x="32" y="48" width="192" height="144" rx="16" stroke="currentColor" stroke-width="16"/>
+     <line x1="160" y1="224" x2="96" y2="224" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconCloud(opts?: IconOptions): string {
-  return svg(
-    `<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M80,128A80,80,0,1,1,160,208H72A56,56,0,1,1,85.92,97.74" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconShare(opts?: IconOptions): string {
-  // Apple AirDrop / iOS system share icon: upward arrow from curved tray
-  return svg(
-    `<path d="M4 12v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  if (opts?.filled) {
+    return pSvg(
+      `<path d="M208,112v88a16,16,0,0,1-16,16H64a16,16,0,0,1-16-16V112a16,16,0,0,1,16-16H88v48a8,8,0,0,0,16,0V96h48v48a8,8,0,0,0,16,0V96h24A16,16,0,0,1,208,112Z" fill="currentColor" fill-opacity="0.22"/>
+       <path d="M176,104h24a8,8,0,0,1,8,8v96a8,8,0,0,1-8,8H56a8,8,0,0,1-8-8V112a8,8,0,0,1,8-8H80" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+       <polyline points="88 64 128 24 168 64" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+       <line x1="128" y1="24" x2="128" y2="144" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>`,
+      s,
+      opts?.className
+    );
+  }
+  const duotone = opts?.duotone
+    ? `<rect x="40" y="144" width="176" height="64" rx="12" fill="currentColor" fill-opacity="0.10"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <path d="M176,104h24a8,8,0,0,1,8,8v96a8,8,0,0,1-8,8H56a8,8,0,0,1-8-8V112a8,8,0,0,1,8-8H80" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="88 64 128 24 168 64" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="128" y1="24" x2="128" y2="144" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
+    opts?.className
+  );
+}
+
+export function iconEdit(opts?: IconOptions): string {
+  const s = opts?.size ?? 14;
+  return pSvg(
+    `<path d="M92.69,216H48a8,8,0,0,1-8-8V163.31a8,8,0,0,1,2.34-5.65L165.66,34.34a8,8,0,0,1,11.31,0L221.66,79a8,8,0,0,1,0,11.31L98.34,213.66A8,8,0,0,1,92.69,216Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="136" y1="64" x2="192" y2="120" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconScale(opts?: IconOptions): string {
-  return svg(
-    `<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<line x1="128" y1="40" x2="128" y2="216" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="104" y1="216" x2="152" y2="216" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="56" y1="88" x2="200" y2="56" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M24,168c0,17.67,20,24,32,24s32-6.33,32-24L56,88Z" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>
+     <path d="M168,136c0,17.67,20,24,32,24s32-6.33,32-24L200,56Z" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconMail(opts?: IconOptions): string {
-  return svg(
-    `<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<rect x="32" y="56" width="192" height="144" rx="12" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="224 56 128 144 32 56" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconMessageSquare(opts?: IconOptions): string {
-  return svg(
-    `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  if (opts?.filled) {
+    return pSvg(
+      `<path d="M216,48H40A16,16,0,0,0,24,64V224a15.84,15.84,0,0,0,9.25,14.5A16.05,16.05,0,0,0,40,240a15.89,15.89,0,0,0,10.25-3.78L82.78,208H216a16,16,0,0,0,16-16V64A16,16,0,0,0,216,48Z" fill="currentColor"/>`,
+      s,
+      opts?.className
+    );
+  }
+  return pSvg(
+    `<path d="M45.15,230.11A8,8,0,0,1,32,224V64a8,8,0,0,1,8-8H216a8,8,0,0,1,8,8V192a8,8,0,0,1-8,8H80Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconCpu(opts?: IconOptions): string {
-  return svg(
-    `<rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<rect x="48" y="48" width="160" height="160" rx="12" stroke="currentColor" stroke-width="16"/>
+     <rect x="96" y="96" width="64" height="64" rx="4" stroke="currentColor" stroke-width="16"/>
+     <line x1="104" y1="24" x2="104" y2="48" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="152" y1="24" x2="152" y2="48" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="104" y1="208" x2="104" y2="232" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="152" y1="208" x2="152" y2="232" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="208" y1="104" x2="232" y2="104" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="208" y1="152" x2="232" y2="152" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="24" y1="104" x2="48" y2="104" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="24" y1="152" x2="48" y2="152" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconActivity(opts?: IconOptions): string {
-  return svg(
-    `<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<polyline points="24 128 56 128 96 40 160 208 200 128 232 128" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconUpload(opts?: IconOptions): string {
-  return svg(
-    `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  const duotone = opts?.duotone
+    ? `<rect x="40" y="144" width="176" height="64" rx="12" fill="currentColor" fill-opacity="0.12"/>`
+    : '';
+  return pSvg(
+    `${duotone}
+     <polyline points="88 88 128 48 168 88" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="128" y1="48" x2="128" y2="152" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M216,152v48a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V152" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconChevronDown(opts?: IconOptions): string {
-  return svg(
-    `<polyline points="6 9 12 15 18 9"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<polyline points="48 96 128 176 208 96" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconVolume(opts?: IconOptions): string {
-  return svg(
-    `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M80,168H32a8,8,0,0,1-8-8V96a8,8,0,0,1,8-8H80l72-56V224Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M190.63,105.37a32,32,0,0,1,0,45.26" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <path d="M213.25,82.75a64,64,0,0,1,0,90.5" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconVolumeX(opts?: IconOptions): string {
-  return svg(
-    `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<path d="M80,168H32a8,8,0,0,1-8-8V96a8,8,0,0,1,8-8H80l72-56V224Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="232" y1="104" x2="184" y2="152" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="232" y1="152" x2="184" y2="104" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconLinkBroken(opts?: IconOptions): string {
-  return svg(
-    `<path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/>`,
-    opts?.size,
+  const s = opts?.size ?? 24;
+  return pSvg(
+    `<path d="M140.14,173.49l-14.63,14.63a44,44,0,0,1-62.22-62.23L80.22,109" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <path d="M115.86,82.51l14.63-14.63a44,44,0,0,1,62.22,62.23L175.78,147" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+     <line x1="192" y1="208" x2="192" y2="184" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="216" y1="184" x2="192" y2="184" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="64" y1="48" x2="64" y2="72" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+     <line x1="40" y1="72" x2="64" y2="72" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>`,
+    s,
     opts?.className
   );
 }
 
 export function iconArrowLeft(opts?: IconOptions): string {
-  return svg(
-    `<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>`,
-    opts?.size,
+  const s = opts?.size ?? 16;
+  return pSvg(
+    `<line x1="216" y1="128" x2="40" y2="128" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+     <polyline points="112 56 40 128 112 200" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>`,
+    s,
     opts?.className
   );
 }

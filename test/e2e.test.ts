@@ -410,8 +410,8 @@ async function run(): Promise<void> {
       const step2 = document.querySelectorAll('.onboarding-step')[1] as HTMLElement;
       step2.click();
     });
-    const pairOptionsVisible = await pageSender.$eval('.pair-options', (el) => !!el);
-    console.log(`✓ Step 2 interactive click navigated to pairing options: ${pairOptionsVisible}`);
+    const pairingSheetVisible = await pageSender.$eval('.pairing-split-view', (el) => !!el);
+    console.log(`✓ Step 2 interactive check confirmed unified Connect & Pre-Queue sheet: ${pairingSheetVisible}`);
 
     // Check theme toggle (Light / Dark mode)
     const initialTheme = await pageSender.evaluate(() => document.documentElement.getAttribute('data-theme'));
@@ -442,37 +442,37 @@ async function run(): Promise<void> {
 
     try {
       await pageSender.setViewport({ width: 1280, height: 800 });
+      await pageSender.bringToFront();
+      await pageSender.waitForFunction(
+        () => {
+          const digits = Array.from(document.querySelectorAll('.room-code-display .digit'));
+          const text = digits.map((d) => d.textContent?.trim() || '').join('');
+          return text.length === 6 && !text.includes('\u00B7');
+        },
+        { timeout: 10000, polling: 100 }
+      );
       await pageSender.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'app_polish_pairing_desktop.png') });
     } catch {}
 
-    // Host clicks "Create Room"
-    console.log('Host clicking Create Room...');
+    // Test Scan QR toggle and Back button returning to unified Connect & Pre-Queue view
+    console.log('Testing Scan QR & Back button on unified Connect & Pre-Queue screen...');
+    await pageSender.waitForSelector('.btn-scan-qr-inline', { timeout: 5000 });
     await pageSender.evaluate(() => {
-      const btn = document.querySelectorAll('.pair-option')[0] as HTMLElement;
-      btn.click();
+      (document.querySelector('.btn-scan-qr-inline') as HTMLElement | null)?.click();
     });
-
-    // Wait for room display & Back button
-    console.log('Waiting for .room-code-display and Back button...');
-    await pageSender.waitForSelector('.room-code-display', { timeout: 10000 });
     await pageSender.waitForSelector('.btn-back-room', { timeout: 5000 });
-
-    // Test Back button in Create Room
-    console.log('Testing Back button in Create Room...');
     await pageSender.evaluate(() => {
-      const backBtn = document.querySelector('.btn-back-room') as HTMLElement;
-      backBtn?.click();
+      (document.querySelector('.btn-back-room') as HTMLElement | null)?.click();
     });
-    await pageSender.waitForSelector('.pair-options', { timeout: 5000 });
-    console.log('✓ Successfully navigated back from Create Room to Pairing Options using Back button!');
-
-    // Now re-enter Create Room
-    console.log('Host re-entering Create Room...');
-    await pageSender.evaluate(() => {
-      const btn = document.querySelectorAll('.pair-option')[0] as HTMLElement;
-      btn.click();
-    });
-    await pageSender.waitForSelector('.room-code-display', { timeout: 10000 });
+    await pageSender.waitForFunction(
+      () => {
+        const digits = Array.from(document.querySelectorAll('.room-code-display .digit'));
+        const text = digits.map((d) => d.textContent?.trim() || '').join('');
+        return /^[A-Z0-9]{6}$/.test(text);
+      },
+      { timeout: 10000, polling: 100 }
+    );
+    console.log('✓ Successfully toggled Scan QR and returned to unified Connect & Pre-Queue view!');
 
     const artifactDir = 'C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb';
     try {
@@ -487,19 +487,18 @@ async function run(): Promise<void> {
       throw new Error(`Expected 6-digit room code, got: "${digits}"`);
     }
 
-    // 5. Guest (Receiver) loads page, sets username, and joins room
+    // 5. Guest (Receiver) loads page, sets username, and joins room via inline Join input
     console.log(`Step B: Guest joins room ${digits} with custom username...`);
-    await pageReceiver.goto('http://127.0.0.1:5174/app', { waitUntil: 'networkidle0' });
-    await pageReceiver.waitForSelector('.username-input');
+    await pageReceiver.bringToFront();
+    await pageReceiver.goto('http://127.0.0.1:5174/app', { waitUntil: 'domcontentloaded' });
+    await pageReceiver.waitForSelector('.username-input', { timeout: 10000 });
 
     // Dismiss onboarding modal if present on guest
-    try {
-      const modalBtn = await pageReceiver.$('.onboarding-cta-btn');
-      if (modalBtn) {
-        await modalBtn.click();
-        await pageReceiver.waitForSelector('.onboarding-modal-card', { hidden: true, timeout: 2000 });
-      }
-    } catch {}
+    await new Promise((r) => setTimeout(r, 450));
+    await pageReceiver.evaluate(() => {
+      const modalBtn = document.querySelector('.onboarding-cta-btn') as HTMLElement | null;
+      modalBtn?.click();
+    });
 
     await pageReceiver.evaluate(() => {
       const inp = document.querySelector('.username-input') as HTMLInputElement;
@@ -507,28 +506,19 @@ async function run(): Promise<void> {
       inp.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    // Guest clicks "Join Room"
-    console.log('Guest clicking Join Room...');
-    await pageReceiver.evaluate(() => {
-      const btn = document.querySelectorAll('.pair-option')[1] as HTMLElement;
-      btn.click();
-    });
-
-    // Type 6-digit code into input boxes
-    console.log(`Entering 6-digit code ${digits}...`);
-    await pageReceiver.waitForSelector('.room-code-input input');
+    // Type 6-digit code into inline Join input on unified Connect & Pre-Queue view
+    console.log(`Entering 6-digit code ${digits} into inline Join input...`);
+    await pageReceiver.waitForSelector('.quick-join-input', { timeout: 5000 });
     await pageReceiver.evaluate((code: string) => {
-      const inps = document.querySelectorAll('.room-code-input input') as NodeListOf<HTMLInputElement>;
-      for (let i = 0; i < 6; i++) {
-        inps[i].value = code[i];
-        inps[i].dispatchEvent(new Event('input', { bubbles: true }));
-      }
+      const inp = document.querySelector('.quick-join-input') as HTMLInputElement;
+      inp.value = code;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
     }, digits);
 
-    // Click Connect button
-    console.log('Clicking Connect button...');
+    // Click Join button
+    console.log('Clicking Join button...');
     await pageReceiver.evaluate(() => {
-      const submitBtn = (document.querySelector('.btn-connect-room') || document.querySelector('.card button.btn-primary')) as HTMLElement;
+      const submitBtn = document.querySelector('.btn-connect-room') as HTMLElement;
       submitBtn?.click();
     });
 
@@ -594,14 +584,14 @@ async function run(): Promise<void> {
     // Alice sends chat message
     await pageSender.evaluate(() => {
       const inp = document.querySelector('.chat-input') as HTMLInputElement;
-      inp.value = 'Greetings from the Bauhaus host!';
+      inp.value = 'Hello from host device';
       const sendBtn = document.querySelector('.chat-send-btn') as HTMLElement;
       sendBtn?.click();
     });
 
     // Bob receives chat message
     await pageReceiver.waitForFunction(
-      () => document.body.textContent?.includes('Greetings from the Bauhaus host!'),
+      () => document.body.textContent?.includes('Hello from host device'),
       { timeout: 10000 }
     );
     console.log('✓ Bob received message from Alice!');
@@ -609,14 +599,14 @@ async function run(): Promise<void> {
     // Bob replies
     await pageReceiver.evaluate(() => {
       const inp = document.querySelector('.chat-input') as HTMLInputElement;
-      inp.value = 'Acknowledged. Ready for binary payload transfer.';
+      inp.value = 'Ready for direct payload transfer.';
       const sendBtn = document.querySelector('.chat-send-btn') as HTMLElement;
       sendBtn?.click();
     });
 
     // Alice receives reply
     await pageSender.waitForFunction(
-      () => document.body.textContent?.includes('Acknowledged. Ready for binary payload transfer.'),
+      () => document.body.textContent?.includes('Ready for direct payload transfer.'),
       { timeout: 10000 }
     );
     console.log('✓ Alice received reply from Bob!');
@@ -624,7 +614,7 @@ async function run(): Promise<void> {
     // Alice sends a link note to test URL auto-highlighting & copy note button
     await pageSender.evaluate(() => {
       const inp = document.querySelector('.chat-input') as HTMLInputElement;
-      inp.value = 'Check documentation at https://pinnpointt.app/specs';
+      inp.value = 'Check notes at https://example.com/specs';
       const sendBtn = document.querySelector('.chat-send-btn') as HTMLElement;
       sendBtn?.click();
     });
