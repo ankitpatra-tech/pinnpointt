@@ -1596,7 +1596,7 @@ export function createConnectedWorkspace(
       </div>
       <div class="storage-metric-row">
         <span class="metric-label">Channels</span>
-        <span class="metric-val tabular-nums">4x Ordered DC</span>
+        <span class="metric-val tabular-nums">Control + File</span>
       </div>
       <div class="storage-metric-row">
         <span class="metric-label">DTLS</span>
@@ -1693,7 +1693,7 @@ export function createConnectedWorkspace(
   driveTabBadge.style.display = 'none';
   driveTabBtn.append(driveTabTitle, driveTabBadge);
 
-  tabRow.append(activityTabBtn, driveTabBtn);
+  tabRow.append(activityTabBtn);
   tabBarOuter.append(tabRow);
   mainStage.append(tabBarOuter);
 
@@ -1756,7 +1756,7 @@ export function createConnectedWorkspace(
   });
   const mobTransfersIcon = el('span', { className: 'mobile-tab-icon' });
   mobTransfersIcon.innerHTML = iconShare({ size: 20, filled: true });
-  mobTransfersBtn.append(mobTransfersIcon, el('span', { className: 'mobile-tab-label', textContent: 'Transfers' }));
+  mobTransfersBtn.append(mobTransfersIcon, el('span', { className: 'mobile-tab-label', textContent: 'Files' }));
 
   const mobChatBtn = el('button', {
     type: 'button',
@@ -1767,7 +1767,7 @@ export function createConnectedWorkspace(
   mobChatIcon.innerHTML = iconMessageSquare({ size: 20, filled: false });
   const mobNotesDot = el('span', { className: 'mobile-notes-dot', 'aria-hidden': 'true' });
   mobNotesDot.style.display = 'none';
-  mobChatBtn.append(mobChatIcon, el('span', { className: 'mobile-tab-label', textContent: 'Live Notes' }), mobNotesDot);
+  mobChatBtn.append(mobChatIcon, el('span', { className: 'mobile-tab-label', textContent: 'Messages' }), mobNotesDot);
 
   const mobDriveBtn = el('button', {
     type: 'button',
@@ -1780,7 +1780,7 @@ export function createConnectedWorkspace(
   mobDriveBadge.style.display = 'none';
   mobDriveBtn.append(mobDriveIcon, el('span', { className: 'mobile-tab-label', textContent: 'Shared Folder' }), mobDriveBadge);
 
-  mobileBottomNav.append(mobTransfersBtn, mobChatBtn, mobDriveBtn);
+  mobileBottomNav.append(mobTransfersBtn, mobChatBtn);
 
   const updateMobileTabIcons = (view: 'transfers' | 'chat' | 'drive') => {
     mobTransfersIcon.innerHTML = iconShare({ size: 20, filled: view === 'transfers' });
@@ -2011,7 +2011,7 @@ export function createConnectedWorkspace(
 
   transfersTableSurface.append(transferQueueHeader, fileFeed);
   transfersSection.append(transfersHeader, transfersTableSurface);
-  activityInner.append(dropzone, dropToggles, transfersSection);
+  activityInner.append(dropzone, transfersSection);
   activityPanel.append(activityInner);
 
   // ── VIRTUAL DRIVE PANEL LAYOUT (Tab 3 on Mobile + Desktop Tab) ──
@@ -2209,11 +2209,7 @@ export function createConnectedWorkspace(
   inputRow.append(textInput, composerToolbar);
   rightDrawer.append(drawerHeader, chatFeed, inputRow);
 
-  // Quiet Trust Status Line pinned cleanly at sidebar footer
-  const sidebarTrustFooter = el('div', { className: 'sidebar-trust-footer' });
-  sidebarTrustFooter.innerHTML = `<span class="workspace-e2e-badge">${iconLock({ size: 11 })} <span>Encrypted Direct P2P</span></span>`;
-
-  leftStudio.append(sidebarSessionHeader, rightDrawer, sidebarTrustFooter);
+  leftStudio.append(sidebarSessionHeader, rightDrawer);
 
   const rightStudio = el('main', { className: 'workspace-right-studio studio-col-right' });
   rightStudio.append(mainStage);
@@ -2331,10 +2327,10 @@ export function createConnectedWorkspace(
       scrollToChatBottom();
     },
     getPrivacyShieldEnabled() {
-      return privacyShieldChecked;
+      return false;
     },
     getZeroTraceEnabled() {
-      return zeroTraceCheckbox.checked;
+      return false;
     },
     addClipboardItem(item: ClipboardItemData, isMine: boolean) {
       const row = el('div', { className: `chat-msg ${isMine ? 'mine' : 'peer'}` });
@@ -2446,13 +2442,22 @@ export function createConnectedWorkspace(
       }
       tagsRow.append(privacyBadge, zeroTraceBadge);
 
-      // Mobile-only compact 2nd-line summary: "10.0 MB · 5.7 MB/s · ✓ Verified"
+      // Mobile-only compact 2nd-line summary: "125.9 MB · 18.4 MB/s · 42%" (or "✓" on complete)
       const mobInlineMeta = el('div', { className: 'mob-inline-meta tabular-nums' });
       const mobSizeSpan = el('span', { className: 'mob-meta-size', textContent: formatBytes(opts.fileSize) });
       const mobSpeedSpan = el('span', { className: 'mob-meta-speed', textContent: '0 B/s' });
+      const mobPctSep = el('span', { className: 'mob-meta-sep', textContent: '·' });
+      const mobPctSpan = el('span', { className: 'mob-meta-pct', textContent: '0%' });
       const mobStatusSpan = el('span', { className: 'mob-meta-status' });
       mobStatusSpan.style.display = 'none';
-      mobInlineMeta.append(mobSizeSpan, el('span', { className: 'mob-meta-sep', textContent: '·' }), mobSpeedSpan, mobStatusSpan);
+      mobInlineMeta.append(
+        mobSizeSpan,
+        el('span', { className: 'mob-meta-sep', textContent: '·' }),
+        mobSpeedSpan,
+        mobPctSep,
+        mobPctSpan,
+        mobStatusSpan,
+      );
 
       titleWrap.append(nameLine, mobInlineMeta, tagsRow);
       colName.append(iconBox, titleWrap);
@@ -2556,8 +2561,9 @@ export function createConnectedWorkspace(
           percentEl.textContent = `${roundedPct}%`;
           const speedFormatted = formatSpeed(p.speedBps);
           speedEl.textContent = speedFormatted;
+          etaEl.textContent = `${roundedPct}% · ${formatETA(p.etaSeconds)}`;
           mobSpeedSpan.textContent = speedFormatted;
-          etaEl.textContent = formatETA(p.etaSeconds);
+          mobPctSpan.textContent = `${roundedPct}%`;
         },
         setMetadataStripped(stripped: boolean) {
           isMetadataStripped = stripped;
@@ -2577,9 +2583,9 @@ export function createConnectedWorkspace(
               pausedBy === 'you' ||
               (opts.isMine && pausedBy === 'sender') ||
               (!opts.isMine && pausedBy === 'receiver');
-            statusBadge.textContent = isYou ? 'Paused by you' : 'Paused by other device';
+            statusBadge.textContent = isYou ? 'Paused by you' : 'Paused by peer';
             speedEl.textContent = 'Paused';
-            etaEl.textContent = 'Paused';
+            mobSpeedSpan.textContent = 'Paused';
           } else {
             btnPause.style.display = 'inline-flex';
             btnResume.style.display = 'none';
@@ -2593,6 +2599,9 @@ export function createConnectedWorkspace(
           doneRow.style.display = 'flex';
           speedEl.textContent = '—';
           etaEl.textContent = 'Cancelled';
+          mobSpeedSpan.textContent = 'Cancelled';
+          mobPctSep.style.display = 'none';
+          mobPctSpan.style.display = 'none';
           const cancelBadge = el('div', {
             className: 'text-xs muted feed-file-cancelled-badge',
             style: 'display: flex; align-items: center; gap: 6px;',
@@ -2619,6 +2628,8 @@ export function createConnectedWorkspace(
           directionBadge.textContent = opts.isMine ? 'Sent' : 'Received';
           if (speedEl.textContent === '0 B/s') speedEl.textContent = 'Direct P2P';
           etaEl.textContent = '100%';
+          mobPctSep.style.display = 'none';
+          mobPctSpan.style.display = 'none';
 
           if (info.isMetadataStripped) {
             isMetadataStripped = true;
@@ -2750,99 +2761,33 @@ export interface RadarCanvasOptions {
 }
 
 export function createRadarCanvas(opts: RadarCanvasOptions): HTMLElement {
-  const stage = el('div', { className: `radar-canvas-stage fade-in ${opts.isError ? 'is-interrupted' : ''}` });
+  const stage = el('div', {
+    className: `radar-canvas-stage radar-connecting-card fade-in ${opts.isError ? 'is-interrupted' : ''}`,
+  });
 
-  // Ambient drifting glowing particles layer
-  const particles = el('div', { className: 'radar-particles', 'aria-hidden': 'true' });
-  particles.innerHTML = `
-    <span class="radar-particle p1"></span>
-    <span class="radar-particle p2"></span>
-    <span class="radar-particle p3"></span>
-    <span class="radar-particle p4"></span>
-    <span class="radar-particle p5"></span>
-    <span class="radar-particle p6"></span>
-  `;
+  const peerLabel = opts.roomCode
+    ? formatRoomCodeDisplay(opts.roomCode)
+    : opts.targetName || 'Peer Device';
+  const deviceLabel = opts.myDeviceName || 'This Device';
 
-  const inner = el('div', { className: 'radar-canvas-inner' });
+  const endpointRow = el('div', { className: 'radar-endpoint-row' });
 
-  // Centered Connection Visualizer: Two Circular Glass Nodes + Concentric Waves + Glowing SVG Beam
-  const visualizer = el('div', { className: 'radar-visualizer' });
+  const localEndpoint = el('div', { className: 'radar-endpoint-chip' });
+  localEndpoint.innerHTML = `${iconMonitor({ size: 15 })} <span class="radar-endpoint-label">${deviceLabel}</span>`;
 
-  const waves = el('div', { className: 'radar-waves', 'aria-hidden': 'true' });
-  waves.innerHTML = `
-    <span class="radar-wave-ring r1"></span>
-    <span class="radar-wave-ring r2"></span>
-    <span class="radar-wave-ring r3"></span>
-  `;
+  const dotsBridge = el('div', { className: 'radar-dots-bridge', 'aria-hidden': 'true' });
+  dotsBridge.innerHTML = `<span class="radar-dot"></span><span class="radar-dot"></span><span class="radar-dot"></span>`;
 
-  // Left Node: Your Device ("This Device")
-  const localNode = el('div', { className: 'radar-node radar-node-local' });
-  const localOrb = el('div', { className: 'radar-node-orb' });
-  localOrb.innerHTML = iconMonitor({ size: 26 });
-  const localTitle = el('div', { className: 'radar-node-title', textContent: opts.myDeviceName || 'Your Device' });
-  const localSub = el('div', { className: 'radar-node-sub', textContent: 'This Device' });
-  localNode.append(localOrb, localTitle, localSub);
+  const targetEndpoint = el('div', { className: 'radar-endpoint-chip radar-endpoint-target' });
+  targetEndpoint.innerHTML = `${iconSmartphone({ size: 15 })} <span class="radar-endpoint-label mono tabular-nums">${peerLabel}</span>`;
 
-  // Center Animated Glowing SVG Beam
-  const beamWrap = el('div', { className: 'radar-beam-wrap', 'aria-hidden': 'true' });
-  beamWrap.innerHTML = `
-    <svg class="radar-beam-svg" viewBox="0 0 180 40" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="radarBeamGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.15"/>
-          <stop offset="50%" stop-color="#818CF8" stop-opacity="1"/>
-          <stop offset="100%" stop-color="#C084FC" stop-opacity="0.25"/>
-        </linearGradient>
-      </defs>
-      <path d="M4 20 H176" stroke="rgba(255,255,255,0.12)" stroke-width="1.5" stroke-dasharray="4 6" stroke-linecap="round"/>
-      <path class="radar-beam-pulse" d="M4 20 H176" stroke="url(#radarBeamGrad)" stroke-width="2.5" stroke-linecap="round"/>
-    </svg>
-  `;
+  endpointRow.append(localEndpoint, dotsBridge, targetEndpoint);
 
-  // Right Node: Target Room / Peer with Rotating Loading Spinner
-  const targetTitleText = opts.targetName || (opts.roomCode ? `Room ${opts.roomCode}` : 'Peer Device');
-  const targetSubText = opts.roomCode ? `Room ${opts.roomCode}` : 'Peer Node';
-
-  const targetNode = el('div', { className: 'radar-node radar-node-target' });
-  const targetOrbWrap = el('div', { className: 'radar-target-orb-wrap' });
-  const spinnerRing = el('span', { className: 'radar-target-spinner', 'aria-hidden': 'true' });
-  const targetOrb = el('div', { className: 'radar-node-orb radar-node-orb-target' });
-  targetOrb.innerHTML = iconSmartphone({ size: 26 });
-  targetOrbWrap.append(spinnerRing, targetOrb);
-
-  const targetTitle = el('div', { className: 'radar-node-title', textContent: targetTitleText });
-  const targetSub = el('div', { className: 'radar-node-sub mono tabular-nums', textContent: targetSubText });
-  targetNode.append(targetOrbWrap, targetTitle, targetSub);
-
-  visualizer.append(waves, localNode, beamWrap, targetNode);
-
-  // Handshake Sequence Status Text
   const statusWrap = el('div', { className: 'radar-status-wrap' });
-  const primaryText =
-    opts.statusPrimary ||
-    (opts.targetName
-      ? `Searching for ${opts.targetName}...`
-      : opts.roomCode
-        ? `Searching for Room ${opts.roomCode}...`
-        : 'Searching for peer...');
-  const secondaryText = opts.statusSecondary || 'Opening P2P DataChannel...';
+  const primaryText = opts.statusPrimary || 'Connecting...';
 
   const statusLine = el('div', { className: 'radar-status-text' });
-  statusLine.innerHTML = `<span class="status-dot ${opts.isError ? '' : 'connected'}"></span> <span class="radar-status-label">${primaryText}</span>`;
-
-  if (!opts.isError) {
-    const labelSpan = statusLine.querySelector('.radar-status-label');
-    setTimeout(() => {
-      if (labelSpan && document.body.contains(labelSpan)) {
-        labelSpan.classList.add('is-swapping');
-        setTimeout(() => {
-          labelSpan.textContent = secondaryText;
-          labelSpan.classList.remove('is-swapping');
-        }, 160);
-      }
-    }, 1350);
-  }
-
+  statusLine.innerHTML = `<span class="radar-pulse-dot ${opts.isError ? 'is-error' : ''}" aria-hidden="true"></span><span class="radar-status-label">${primaryText}</span>`;
   statusWrap.append(statusLine);
 
   if (opts.subMessage) {
@@ -2850,35 +2795,27 @@ export function createRadarCanvas(opts: RadarCanvasOptions): HTMLElement {
     statusWrap.append(subMsg);
   }
 
-  if (opts.roomCode) {
-    const codeBadge = el('div', { className: 'room-code-display radar-room-pill mono tabular-nums' });
-    codeBadge.innerHTML = `<span class="digit">${opts.roomCode}</span>`;
-    statusWrap.append(codeBadge);
-  }
-
-  // Pill-Shaped Translucent Reconnect & Return Buttons
   const actions = el('div', { className: 'radar-actions' });
 
   if (opts.onRetryNow) {
     const retryBtn = el('button', {
       type: 'button',
-      className: 'btn radar-btn-retry btn-reconnect',
+      className: 'btn btn-primary btn-sm radar-btn-retry btn-reconnect',
     });
-    retryBtn.innerHTML = `${iconRefresh({ size: 15 })} <span>Retry Now</span>`;
+    retryBtn.innerHTML = `${iconRefresh({ size: 14 })} <span>Retry</span>`;
     retryBtn.addEventListener('click', () => opts.onRetryNow?.());
     actions.append(retryBtn);
   }
 
   const returnBtn = el('button', {
     type: 'button',
-    className: 'btn radar-btn-home btn-back-room btn-return-home',
-    textContent: 'Return Home',
+    className: 'btn btn-secondary btn-sm radar-btn-home btn-back-room btn-return-home',
+    textContent: 'Back',
   });
   returnBtn.addEventListener('click', () => opts.onReturnHome());
   actions.append(returnBtn);
 
-  inner.append(visualizer, statusWrap, actions);
-  stage.append(particles, inner);
+  stage.append(endpointRow, statusWrap, actions);
   return stage;
 }
 

@@ -16,7 +16,6 @@ import {
   type SignalingMode,
   HybridSignalingAdapter,
 } from './signalingAdapter';
-import { ParallelChannelPool } from './parallelChannelPool';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,7 +52,8 @@ const ICE_SERVERS: RTCIceServer[] = [
   },
 ];
 
-const DATA_CHANNEL_LABEL = 'pinnpointt-transfer';
+const CONTROL_CHANNEL_LABEL = 'control';
+const FILE_CHANNEL_LABEL = 'file';
 
 // ---------------------------------------------------------------------------
 // PeerManager
@@ -65,11 +65,13 @@ export class PeerManager {
 
   private adapter: SignalingAdapter | null = null;
   private pc: RTCPeerConnection | null = null;
-  private dataChannel: RTCDataChannel | null = null;
-  public readonly channelPool: ParallelChannelPool = new ParallelChannelPool();
+  private controlChannel: RTCDataChannel | null = null;
+  private fileChannel: RTCDataChannel | null = null;
   public role: PeerRole | null = null;
 
   private dataChannelCallback: ((channel: RTCDataChannel) => void) | null = null;
+  private channelsReadyCallback: ((control: RTCDataChannel, file: RTCDataChannel) => void) | null = null;
+  private hasNotifiedChannels = false;
   private events: PeerEvents = {};
 
   /** Queues ICE candidates that arrive before the remote description is set. */
@@ -102,22 +104,42 @@ export class PeerManager {
     return this.adapter?.mode ?? null;
   }
 
-  /** Register a handler for when the data channel is established. */
+  /** Register a handler for when the control channel is established (legacy compat). */
   onDataChannel(callback: (channel: RTCDataChannel) => void): void {
     this.dataChannelCallback = callback;
-    if (this.dataChannel && this.dataChannel.readyState === 'open') {
-      callback(this.dataChannel);
+    if (this.controlChannel && this.controlChannel.readyState === 'open') {
+      callback(this.controlChannel);
     }
   }
 
-  /** Returns the active data channel, or null if not yet established. */
-  getDataChannel(): RTCDataChannel | null {
-    return this.dataChannel;
+  /** Register a handler for when both dedicated control and file channels are open. */
+  onChannelsReady(callback: (control: RTCDataChannel, file: RTCDataChannel) => void): void {
+    this.channelsReadyCallback = callback;
+    if (
+      this.controlChannel &&
+      this.controlChannel.readyState === 'open' &&
+      this.fileChannel &&
+      this.fileChannel.readyState === 'open'
+    ) {
+      callback(this.controlChannel, this.fileChannel);
+    }
   }
 
-  /** Returns the parallel multi-channel pool for high-throughput binary transfers. */
-  getChannelPool(): ParallelChannelPool {
-    return this.channelPool;
+  /** Returns the control JSON DataChannel, or null if not yet established. */
+  getDataChannel(): RTCDataChannel | null {
+    return this.controlChannel;
+  }
+
+  getControlChannel(): RTCDataChannel | null {
+    return this.controlChannel;
+  }
+
+  getFileChannel(): RTCDataChannel | null {
+    return this.fileChannel;
+  }
+
+  getPeerConnection(): RTCPeerConnection | null {
+    return this.pc;
   }
 
   /** Returns the current room code. */
@@ -165,10 +187,16 @@ export class PeerManager {
       this.disconnectGraceTimer = null;
     }
 
-    this.channelPool.close();
+    try {
+      this.controlChannel?.close();
+    } catch {}
+    this.controlChannel = null;
 
-    this.dataChannel?.close();
-    this.dataChannel = null;
+    try {
+      this.fileChannel?.close();
+    } catch {}
+    this.fileChannel = null;
+    this.hasNotifiedChannels = false;
 
     this.pc?.close();
     this.pc = null;
@@ -199,7 +227,7 @@ export class PeerManager {
           this.handleSignalingMessage(msg, onRoomReady, onFail);
         },
         onError: (err: Error) => {
-          if (this.dataChannel && this.dataChannel.readyState === 'open') {
+          if (this.controlChannel && this.controlChannel.readyState === 'open') {
             console.log('[PeerConnection] Signaling error, but P2P WebRTC DataChannel is active.');
             return;
           }
@@ -273,7 +301,7 @@ export class PeerManager {
         break;
 
       case 'peer-left':
-        if (this.dataChannel && this.dataChannel.readyState === 'open') {
+        if (this.controlChannel && this.controlChannel.readyState === 'open') {
           console.log('[PeerConnection] Signaling peer-left received, but P2P WebRTC DataChannel is still active.');
           return;
         }
@@ -321,9 +349,7 @@ export class PeerManager {
             clearTimeout(this.disconnectGraceTimer);
             this.disconnectGraceTimer = null;
           }
-          if (this.dataChannel && this.dataChannel.readyState === 'open') {
-            this.events.onConnected?.();
-          }
+          this.maybeNotifyConnected();
           break;
         case 'disconnected':
           // Disconnected is transient in WebRTC during heavy bandwidth saturation or ICE re-checks.
@@ -371,27 +397,22 @@ export class PeerManager {
       }
     });
 
-    // Initialize 4 negotiated binary data channels (pinnpointt-data-0..3)
-    this.channelPool.initNegotiated(pc);
-
-    // Also register any incoming data channel that matches the parallel pool prefix
-    pc.addEventListener('datachannel', (event) => {
-      if (event.channel.label.startsWith('pinnpointt-data-')) {
-        this.channelPool.registerChannel(event.channel);
-      }
-    });
-
     this.pc = pc;
     return pc;
   }
 
-  /** Offerer: create data channel → create offer → send via signaling. */
+  /** Offerer: create dedicated control (ordered) & file (unordered reliable) channels -> create offer. */
   private async startAsOfferer(): Promise<void> {
+    this.hasNotifiedChannels = false;
     const pc = this.createPeerConnection();
 
-    // Create the data channel (reliable, ordered).
-    const dc = pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true });
-    this.setupDataChannel(dc);
+    // Lane 1: Control channel (ordered JSON only — chat, offers, pause/resume/cancel, done)
+    const controlDc = pc.createDataChannel(CONTROL_CHANNEL_LABEL, { ordered: true });
+    this.setupControlChannel(controlDc);
+
+    // Lane 2: File channel (reliable unordered binary chunks — do NOT set maxRetransmits/maxPacketLifeTime)
+    const fileDc = pc.createDataChannel(FILE_CHANNEL_LABEL, { ordered: false });
+    this.setupFileChannel(fileDc);
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -399,18 +420,20 @@ export class PeerManager {
     this.send({ type: 'offer', sdp: pc.localDescription!.sdp });
   }
 
-  /** Answerer: receive offer → set remote desc → create answer → send. */
+  /** Answerer: receive offer -> attach incoming control & file channels -> send answer. */
   private async handleOffer(
     sdp: string,
     onReady: (code: string) => void,
   ): Promise<void> {
+    this.hasNotifiedChannels = false;
     const pc = this.createPeerConnection();
 
-    // Listen for the primary data channel the offerer created.
     pc.addEventListener('datachannel', (event) => {
-      if (event.channel.label === DATA_CHANNEL_LABEL) {
-        this.setupDataChannel(event.channel);
+      if (event.channel.label === CONTROL_CHANNEL_LABEL) {
+        this.setupControlChannel(event.channel);
         onReady(this.roomCode);
+      } else if (event.channel.label === FILE_CHANNEL_LABEL) {
+        this.setupFileChannel(event.channel);
       }
     });
 
@@ -454,16 +477,31 @@ export class PeerManager {
   }
 
   // -----------------------------------------------------------------------
-  // Data channel
+  // Dedicated Control & File DataChannels
   // -----------------------------------------------------------------------
 
-  private setupDataChannel(dc: RTCDataChannel): void {
+  private maybeNotifyConnected(): void {
+    if (this.hasNotifiedChannels) return;
+    if (
+      this.controlChannel &&
+      this.controlChannel.readyState === 'open' &&
+      this.fileChannel &&
+      this.fileChannel.readyState === 'open'
+    ) {
+      this.hasNotifiedChannels = true;
+      this.events.onConnected?.();
+      this.dataChannelCallback?.(this.controlChannel);
+      this.channelsReadyCallback?.(this.controlChannel, this.fileChannel);
+    }
+  }
+
+  private setupControlChannel(dc: RTCDataChannel): void {
     dc.binaryType = 'arraybuffer';
+    this.controlChannel = dc;
 
     const onOpen = () => {
-      this.dataChannel = dc;
-      this.events.onConnected?.();
-      this.dataChannelCallback?.(dc);
+      this.controlChannel = dc;
+      this.maybeNotifyConnected();
     };
 
     if (dc.readyState === 'open') {
@@ -473,8 +511,10 @@ export class PeerManager {
     }
 
     dc.addEventListener('close', () => {
-      console.log('[PeerConnection] RTCDataChannel closed');
-      this.dataChannel = null;
+      console.log('[PeerConnection] Control DataChannel closed');
+      if (this.controlChannel === dc) {
+        this.controlChannel = null;
+      }
       if (!this.isClosedManually) {
         this.events.onDisconnected?.();
       }
@@ -482,11 +522,47 @@ export class PeerManager {
 
     dc.addEventListener('error', (event) => {
       const errorEvent = event as RTCErrorEvent;
-      console.warn('[PeerConnection] RTCDataChannel error:', errorEvent.error || event);
+      console.warn('[PeerConnection] Control DataChannel error:', errorEvent.error || event);
       this.events.onError?.(
         errorEvent.error instanceof Error
           ? errorEvent.error
-          : new Error('Data channel error'),
+          : new Error('Control channel error'),
+      );
+    });
+  }
+
+  private setupFileChannel(dc: RTCDataChannel): void {
+    dc.binaryType = 'arraybuffer';
+    this.fileChannel = dc;
+
+    const onOpen = () => {
+      this.fileChannel = dc;
+      this.maybeNotifyConnected();
+    };
+
+    if (dc.readyState === 'open') {
+      setTimeout(onOpen, 0);
+    } else {
+      dc.addEventListener('open', onOpen);
+    }
+
+    dc.addEventListener('close', () => {
+      console.log('[PeerConnection] File DataChannel closed');
+      if (this.fileChannel === dc) {
+        this.fileChannel = null;
+      }
+      if (!this.isClosedManually) {
+        this.events.onDisconnected?.();
+      }
+    });
+
+    dc.addEventListener('error', (event) => {
+      const errorEvent = event as RTCErrorEvent;
+      console.warn('[PeerConnection] File DataChannel error:', errorEvent.error || event);
+      this.events.onError?.(
+        errorEvent.error instanceof Error
+          ? errorEvent.error
+          : new Error('File channel error'),
       );
     });
   }

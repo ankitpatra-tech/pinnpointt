@@ -530,10 +530,10 @@ async function run(): Promise<void> {
     ]);
     console.log('P2P WebRTC RTCDataChannel connected successfully on both peers!');
 
-    // Verify E2E encrypted badge in header
-    await pageSender.waitForSelector('.workspace-e2e-badge');
-    const e2eText = await pageSender.$eval('.workspace-e2e-badge', (el) => el.textContent || '');
-    console.log(`✓ Verified E2E encryption header indicator: "${e2eText.trim()}"`);
+    // Verify connected workspace sidebar header loaded
+    await pageSender.waitForSelector('.sidebar-session-header');
+    const peerHeader = await pageSender.$eval('.sidebar-session-header .peer-name', (el) => el.textContent || '');
+    console.log(`✓ Verified connected workspace header peer: "${peerHeader.trim()}"`);
 
     // Verify mobile True Tab View Switching & chat Send button alignment on narrow viewport (375px mobile phone)
     await pageSender.setViewport({ width: 375, height: 667 });
@@ -667,6 +667,8 @@ async function run(): Promise<void> {
     console.log('✓ Receiver download button confirmed ready in activity stream.');
 
     try {
+      await pageSender.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+      await pageReceiver.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
       await pageSender.screenshot({ path: path.join(artifactDir, 'app_phase3_connected_workspace_sender.png') });
       await pageReceiver.screenshot({ path: path.join(artifactDir, 'app_phase3_connected_workspace_receiver.png') });
       await pageReceiver.setViewport({ width: 375, height: 812, deviceScaleFactor: 2 });
@@ -682,88 +684,42 @@ async function run(): Promise<void> {
       console.warn('Screenshot capture error:', err);
     }
 
-    // 9. Test P2P Virtual Drive (Live Remote Mount & Byte-Slice Preview)
-    console.log('Step F: Testing P2P Virtual Drive (Live Remote Mount & Byte-Slice Preview)...');
-    const VFS_TEST_PATH = path.resolve('test/vfs-sample.md');
-    fs.writeFileSync(VFS_TEST_PATH, '# Virtual Drive Specification\n\nLive on-demand byte-slice preview and selective pull.\n');
-
-    // Alice switches to Shared Folder (Virtual Drive) tab and mounts vfs-sample.md
-    console.log('Alice mounting file to Virtual Drive...');
-    await pageSender.evaluate(() => {
-      const driveTab = document.querySelector('.workspace-tab-btn[data-tab="drive"]') as HTMLElement | null;
-      driveTab?.click();
+    // 9. Verify Demo UI Cleanup & Two-Lane Architecture Invariants
+    console.log('Step F: Verifying demo UI cleanup, 2-tab mobile nav, and chat wrapping...');
+    const uiCheck = await pageSender.evaluate(() => {
+      const hasSharedFolderTab = Array.from(document.querySelectorAll('.workspace-tab-btn, .mobile-tab-btn')).some((el) =>
+        el.textContent?.includes('Shared Folder')
+      );
+      const hasStripGps = document.body.textContent?.includes('Strip GPS') || false;
+      const hasAutoClear = document.body.textContent?.includes('Auto-clear') || false;
+      const hasEncryptedFooter = document.body.textContent?.includes('Encrypted Direct P2P') || false;
+      const mobileLabels = Array.from(document.querySelectorAll('.mobile-tab-btn .mobile-tab-label')).map((el) => el.textContent?.trim());
+      const bubble = document.querySelector('.chat-bubble-body') as HTMLElement | null;
+      const bubbleStyle = bubble ? getComputedStyle(bubble) : null;
+      return {
+        hasSharedFolderTab,
+        hasStripGps,
+        hasAutoClear,
+        hasEncryptedFooter,
+        mobileLabels,
+        wordBreak: bubbleStyle?.wordBreak || '',
+        overflowWrap: bubbleStyle?.overflowWrap || '',
+      };
     });
 
-    const vfsFileInput = await pageSender.$('.vfs-mount-actions input[type="file"]');
-    if (!vfsFileInput) throw new Error('VFS file input not found');
-    await vfsFileInput.uploadFile(VFS_TEST_PATH);
-
-    // Verify Alice sees local mounted card
-    await pageSender.waitForSelector('.vfs-local-badge');
-    console.log('✓ Alice successfully mounted local file in Virtual Drive.');
-
-    // Bob switches to Shared Folder (Virtual Drive) tab and sees remote mounted table
-    console.log('Bob switching to Virtual Drive tab to inspect remote mount...');
-    await pageReceiver.evaluate(() => {
-      const driveTab = document.querySelector('.workspace-tab-btn[data-tab="drive"]') as HTMLElement | null;
-      driveTab?.click();
-    });
-
-    await pageReceiver.waitForSelector('.vfs-table');
-    const tableText = await pageReceiver.$eval('.vfs-table', (el) => el.textContent || '');
-    if (!tableText.includes('vfs-sample.md')) {
-      throw new Error(`Remote Virtual Drive table missing vfs-sample.md: ${tableText}`);
+    if (uiCheck.hasSharedFolderTab || uiCheck.hasStripGps || uiCheck.hasAutoClear || uiCheck.hasEncryptedFooter) {
+      throw new Error(`Removed UI clutter still present: ${JSON.stringify(uiCheck)}`);
     }
-    console.log('✓ Bob sees Alice\'s mounted vfs-sample.md in remote drive table.');
-
-    // Bob clicks [Preview] button to request byte slice
-    console.log('Bob requesting live byte slice preview...');
-    const previewBtn = await pageReceiver.$('.vfs-btn-preview');
-    if (!previewBtn) throw new Error('Preview button not found in remote VFS table');
-    await previewBtn.click();
-
-    // Verify preview modal opens and renders sliced content
-    await pageReceiver.waitForSelector('.vfs-preview-modal', { timeout: 10000 });
-    await pageReceiver.waitForFunction(
-      () => document.querySelector('.vfs-preview-code')?.textContent?.includes('Virtual Drive Specification'),
-      { timeout: 10000 }
-    );
-    console.log('✓ On-demand byte-slice preview verified in modal (zero local disk allocation)!');
-
-    // Bob clicks [Pull Full File] in preview modal
-    console.log('Bob pulling full file from preview modal...');
-    const pullModalBtn = await pageReceiver.$('.vfs-preview-footer .btn-primary');
-    if (!pullModalBtn) throw new Error('Pull button in preview modal not found');
-    await pullModalBtn.click();
-
-    // Verify Bob received the pulled file in activity stream and verified
-    await pageReceiver.waitForFunction(
-      () => {
-        const files = Array.from(document.querySelectorAll('.feed-file'));
-        const target = files.find((f) => f.textContent?.includes('vfs-sample.md'));
-        return target && target.querySelector('.feed-file-verified') !== null;
-      },
-      { timeout: 20000 }
-    );
-    console.log('✓ On-demand selective file pull completed and verified!');
-
-    if (fs.existsSync(VFS_TEST_PATH)) fs.unlinkSync(VFS_TEST_PATH);
+    if (uiCheck.mobileLabels.length !== 2 || uiCheck.mobileLabels[0] !== 'Files' || uiCheck.mobileLabels[1] !== 'Messages') {
+      throw new Error(`Expected 2 mobile tabs ['Files', 'Messages'], got ${JSON.stringify(uiCheck.mobileLabels)}`);
+    }
+    if (uiCheck.wordBreak !== 'normal' || uiCheck.overflowWrap !== 'break-word') {
+      throw new Error(`Unexpected chat wrapping CSS: ${uiCheck.wordBreak} / ${uiCheck.overflowWrap}`);
+    }
+    console.log('✓ Demo UI cleanup, 2-tab mobile nav, and natural chat wrapping verified.');
 
     // 10. Test Instant Universal Clipboard Sync
     console.log('Step G: Testing Instant Universal Clipboard Sync...');
-    // Both switch to Activity tab
-    await pageSender.evaluate(`
-      (() => {
-        const actTab = Array.from(document.querySelectorAll('.workspace-tab-btn')).find((b) => b.textContent && b.textContent.includes('Activity'));
-        if (actTab) actTab.click();
-      })()
-    `);
-    await pageReceiver.evaluate(`
-      (() => {
-        const actTab = Array.from(document.querySelectorAll('.workspace-tab-btn')).find((b) => b.textContent && b.textContent.includes('Activity'));
-        if (actTab) actTab.click();
-      })()
-    `);
 
     // Alice dispatches clipboard sync event (simulating paste of a code snippet)
     await pageSender.evaluate(`
@@ -795,82 +751,55 @@ async function run(): Promise<void> {
     const toastMsg = await pageReceiver.$eval('.pinnpointt-toast', (el) => el.textContent || '');
     console.log(`✓ Toast confirmed on copy: "${toastMsg}"`);
 
-    // 11. Test Privacy Shield (EXIF Strip) & Ephemeral Zero-Trace View Mode
-    console.log('Step H: Testing In-Flight Privacy Shield & Ephemeral Zero-Trace View Mode...');
-    const TEST_IMG_PATH = path.resolve('test/test-image.png');
-    // Write 1x1 transparent PNG
-    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-    fs.writeFileSync(TEST_IMG_PATH, Buffer.from(pngBase64, 'base64'));
+    // 11. Test Concurrent Chat Delivery During Second Binary File Transfer (Control vs File Lane Isolation)
+    console.log('Step H: Testing concurrent Live Notes chat during active binary file transfer...');
+    const concurrentInput = await pageSender.$('input.file-hidden-input');
+    if (!concurrentInput) throw new Error('File input not found for concurrent transfer test');
+    await concurrentInput.uploadFile(TEST_FILE_PATH);
 
-    // Alice enables Zero-Trace mode toggle
-    await pageSender.evaluate(`
-      (() => {
-        const zt = document.querySelector('#toggle-zero-trace');
-        if (zt && !zt.checked) {
-          zt.click();
-        }
-      })()
-    `);
-
-    // Alice uploads image
-    const imgInputs = await pageSender.$$('input.file-hidden-input');
-    const imgInput = imgInputs[imgInputs.length - 1];
-    if (!imgInput) throw new Error('File input not found for image test');
-    await imgInput.uploadFile(TEST_IMG_PATH);
-
-    // Wait for transfer to complete on receiver
-    await pageReceiver.waitForFunction(
-      () => {
-        const files = Array.from(document.querySelectorAll('.feed-file'));
-        const target = files.find((f) => f.textContent?.includes('test-image.png'));
-        return (
-          target &&
-          target.querySelector('.file-badge-zero-trace') !== null &&
-          target.querySelector('.file-badge-privacy-shield') !== null
-        );
-      },
-      { timeout: 15000 }
-    );
-    console.log('✓ Privacy Shield badge and Zero-Trace badge confirmed on file card.');
-
-    // Verify Download button is blocked and View (Zero-Trace) button is present
-    await pageReceiver.waitForSelector('.btn-zero-trace-view', { timeout: 10000 });
-    console.log('✓ Receiver download button replaced with [View (Zero-Trace)] button.');
-
-    // Bob clicks [View (Zero-Trace)]
-    await pageReceiver.click('.btn-zero-trace-view');
-    await pageReceiver.waitForSelector('.zero-trace-modal', { timeout: 10000 });
-    await pageReceiver.waitForSelector('.zero-trace-canvas', { timeout: 10000 });
-    console.log('✓ Zero-Trace ephemeral canvas modal opened with direct memory rendering.');
-
-    // Bob clicks "Close & Wipe Memory"
-    await pageReceiver.evaluate(`
-      (() => {
-        const closeBtn = document.querySelector('.zero-trace-footer .btn-secondary');
-        if (closeBtn) closeBtn.click();
-      })()
-    `);
+    const concurrentNote = `Concurrent check ${Date.now()} supercalifragilisticexpialidocious long-paragraph wrapping verification`;
+    await pageSender.evaluate((txt) => {
+      const inp = document.querySelector('.chat-input') as HTMLInputElement;
+      inp.value = txt;
+      const sendBtn = document.querySelector('.chat-send-btn') as HTMLElement;
+      sendBtn?.click();
+    }, concurrentNote);
 
     await pageReceiver.waitForFunction(
-      () => document.querySelector('.zero-trace-backdrop') === null,
-      { timeout: 5000 }
+      (txt: string) => document.body.innerText.includes(txt),
+      { timeout: 5000 },
+      concurrentNote
     );
-    console.log('✓ Ephemeral viewer dismissed and canvas memory buffers wiped.');
+    console.log('✓ Live Notes message delivered cleanly while file lane active!');
 
-    if (fs.existsSync(TEST_IMG_PATH)) fs.unlinkSync(TEST_IMG_PATH);
+    try {
+      await Promise.all([
+        pageSender.waitForFunction(() => document.querySelectorAll('.feed-file-verified').length >= 2, { polling: 200, timeout: 15000 }),
+        pageReceiver.waitForFunction(() => document.querySelectorAll('.feed-file-verified').length >= 2, { polling: 200, timeout: 15000 }),
+      ]);
+    } catch (err) {
+      const sDiag = await pageSender.evaluate(() => ({
+        verified: document.querySelectorAll('.feed-file-verified').length,
+        rows: document.querySelectorAll('.feed-file-row').length,
+        fails: Array.from(document.querySelectorAll('.feed-file-done')).map((el) => el.textContent),
+      }));
+      const rDiag = await pageReceiver.evaluate(() => ({
+        verified: document.querySelectorAll('.feed-file-verified').length,
+        rows: document.querySelectorAll('.feed-file-row').length,
+        fails: Array.from(document.querySelectorAll('.feed-file-done')).map((el) => el.textContent),
+      }));
+      throw new Error(`Second transfer check failed: sender=${JSON.stringify(sDiag)} receiver=${JSON.stringify(rDiag)} err=${String(err)}`);
+    }
+    console.log('✓ Second 10 MB binary file completed & verified with zero stalls.');
 
     console.log('\n======================================================');
     console.log('✓ ALL TESTS PASSED:');
     console.log('  1. Custom usernames successfully set & exchanged.');
-    console.log('  2. Bi-directional real-time chat over DataChannel.');
+    console.log('  2. Two-lane control + file DataChannel communication.');
     console.log('  3. 10 MB binary streaming with 100% SHA-256 verification.');
-    console.log('  4. Single-canvas feed displays chat & files seamlessly.');
-    console.log('  5. P2P Virtual Drive live remote mount & table explorer.');
-    console.log('  6. On-demand byte-slice preview (zero local disk storage).');
-    console.log('  7. Selective on-demand file pull via WebRTC stream.');
-    console.log('  8. Instant Universal Clipboard sync & copy confirmation.');
-    console.log('  9. In-Flight Privacy Shield EXIF/GPS metadata stripping.');
-    console.log(' 10. Ephemeral Zero-Trace View mode via canvas memory.');
+    console.log('  4. Concurrent Live Notes delivery during active binary transfer.');
+    console.log('  5. Instant Universal Clipboard sync & copy confirmation.');
+    console.log('  6. Clean desktop & 2-tab mobile UI with zero clutter.');
     console.log('======================================================\n');
   } finally {
     if (browser) await browser.close();

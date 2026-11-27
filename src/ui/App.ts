@@ -42,7 +42,7 @@ import { QRCanvas } from '../lib/qr/QRCanvas';
 import { PeerManager, type PeerEvents } from '../lib/webrtc/PeerConnection';
 import {
   sendFile,
-  receiveFile,
+  registerIncomingFileReceiver,
   downloadFile,
   type TransferProgress,
   type ReceivedFile,
@@ -105,6 +105,8 @@ export class App {
   private state: AppState = 'creating';
   private peer: PeerManager | null = null;
   private dataChannel: RTCDataChannel | null = null;
+  private fileChannel: RTCDataChannel | null = null;
+  private disposeFileReceiver: (() => void) | null = null;
   private roomCode: string = '';
   private lastConnectedRoomCode: string | null = null;
   private myUsername: string = getSavedUsername();
@@ -118,7 +120,7 @@ export class App {
   private pendingFileCleanups: Array<() => Promise<void>> = [];
   private virtualDrive: VirtualDriveManager | null = null;
   private transferManager: TransferManager = new TransferManager();
-  private privacyShieldEnabled: boolean = true;
+  private privacyShieldEnabled: boolean = false;
   private queuedFiles: File[] = [];
   private dropScrimEl: HTMLElement | null = null;
   private dragCounter: number = 0;
@@ -692,8 +694,8 @@ export class App {
       this.roomCode = await this.peer.createRoom();
       this.lastConnectedRoomCode = this.roomCode;
 
-      this.peer.onDataChannel((channel: RTCDataChannel) => {
-        this.attachDataChannel(channel);
+      this.peer.onChannelsReady((controlChannel: RTCDataChannel, fileChannel: RTCDataChannel) => {
+        this.attachDataChannel(controlChannel, fileChannel);
       });
 
       this.transition('creating');
@@ -737,8 +739,8 @@ export class App {
       };
 
       this.peer = new PeerManager(SIGNAL_URL, events);
-      this.peer.onDataChannel((channel: RTCDataChannel) => {
-        this.attachDataChannel(channel);
+      this.peer.onChannelsReady((controlChannel: RTCDataChannel, fileChannel: RTCDataChannel) => {
+        this.attachDataChannel(controlChannel, fileChannel);
       });
 
       await this.peer.joinRoom(code);
@@ -749,8 +751,9 @@ export class App {
     }
   }
 
-  private attachDataChannel(channel: RTCDataChannel): void {
+  private attachDataChannel(channel: RTCDataChannel, fileChannel?: RTCDataChannel): void {
     this.dataChannel = channel;
+    this.fileChannel = fileChannel || this.peer?.getFileChannel() || null;
     this.transition('connected');
     playConnectSound();
 
@@ -838,13 +841,12 @@ export class App {
 
     if (this.dcKeepaliveTimer) clearInterval(this.dcKeepaliveTimer);
     this.dcKeepaliveTimer = setInterval(() => {
-      if (this.isSendingFile) return;
       if (this.dataChannel && this.dataChannel.readyState === 'open') {
         this.sendJSON({ type: 'dc-ping' });
       }
     }, 15_000);
 
-    this.listenForIncomingFiles(channel);
+    this.listenForIncomingFiles(channel, this.fileChannel);
   }
 
   // ── Chat Messaging ───────────────────────────────
@@ -1062,13 +1064,16 @@ export class App {
           onCancel: () => controller.cancel(true),
         });
 
+        let wasPaused = false;
         controller.onStateChange((state, details) => {
           if (state === 'paused_by_sender' || state === 'paused_by_receiver') {
+            wasPaused = true;
             card?.setPaused?.(true, details?.by);
             this.workspace?.addSystemNotice(
               `Transfer paused by ${details?.by === 'sender' ? 'you' : this.peerUsername}`
             );
-          } else if (state === 'transferring' || state === 'resuming') {
+          } else if (state === 'resuming' || (state === 'transferring' && wasPaused)) {
+            wasPaused = false;
             card?.setPaused?.(false);
             this.workspace?.addSystemNotice(`Transfer resumed`);
           } else if (state === 'cancelled') {
@@ -1087,8 +1092,9 @@ export class App {
               card?.updateProgress(progress);
             },
             { isMetadataStripped, isZeroTrace, fileId, controller },
-            this.peer?.getChannelPool(),
+            this.fileChannel || this.peer?.getFileChannel() || null,
             controller,
+            this.peer?.getPeerConnection() || null,
           );
           card?.complete({
             sha256: result.sha256,
@@ -1139,13 +1145,16 @@ export class App {
       onCancel: () => controller.cancel(true),
     });
 
+    let wasPaused = false;
     controller.onStateChange((state, details) => {
       if (state === 'paused_by_sender' || state === 'paused_by_receiver') {
+        wasPaused = true;
         card?.setPaused?.(true, details?.by);
         this.workspace?.addSystemNotice(
           `Transfer paused by ${details?.by === 'sender' ? 'you' : this.peerUsername}`
         );
-      } else if (state === 'transferring' || state === 'resuming') {
+      } else if (state === 'resuming' || (state === 'transferring' && wasPaused)) {
+        wasPaused = false;
         card?.setPaused?.(false);
         this.workspace?.addSystemNotice(`Transfer resumed`);
       } else if (state === 'cancelled') {
@@ -1165,8 +1174,9 @@ export class App {
           card?.updateProgress(progress);
         },
         { isMetadataStripped, isZeroTrace, fileId, controller },
-        this.peer?.getChannelPool(),
+        this.fileChannel || this.peer?.getFileChannel() || null,
         controller,
+        this.peer?.getPeerConnection() || null,
       );
       card?.complete({
         sha256: result.sha256,
@@ -1186,54 +1196,52 @@ export class App {
     }
   }
 
-  private listenForIncomingFiles(channel: RTCDataChannel): void {
-    const listenNext = () => {
-      if (channel.readyState !== 'open') return;
+  private listenForIncomingFiles(
+    controlChannel: RTCDataChannel,
+    fileChannel: RTCDataChannel | null,
+  ): void {
+    this.disposeFileReceiver?.();
+    const cardsByFileId = new Map<
+      string,
+      ReturnType<NonNullable<typeof this.workspace>['addFileTransfer']>
+    >();
 
-      let card: ReturnType<NonNullable<typeof this.workspace>['addFileTransfer']> | null = null;
-
-      receiveFile(
-        channel,
-        (progress: TransferProgress) => {
-          if (!card && this.workspace) {
-            card = this.workspace.addFileTransfer({
-              fileName: 'Receiving file...',
-              fileSize: progress.bytesTotal,
-              isMine: false,
-            });
-          }
-          card?.updateProgress(progress);
-        },
-        (meta) => {
+    this.disposeFileReceiver = registerIncomingFileReceiver(
+      controlChannel,
+      fileChannel,
+      {
+        onMeta: (meta) => {
           void wakeLock.acquire('transfer');
-          if (meta.controller) {
-            this.transferManager.register(meta.controller);
-          }
+          this.transferManager.register(meta.controller);
 
-          if (!card && this.workspace) {
-            card = this.workspace.addFileTransfer({
+          if (this.workspace) {
+            const card = this.workspace.addFileTransfer({
               fileId: meta.fileId,
               fileName: meta.name,
               fileSize: meta.size,
               isMine: false,
               isMetadataStripped: meta.isMetadataStripped,
               isZeroTrace: meta.isZeroTrace,
-              onPause: () => meta.controller?.pause(true),
-              onResume: () => meta.controller?.resume(true),
-              onCancel: () => meta.controller?.cancel(true),
+              onPause: () => meta.controller.pause(true),
+              onResume: () => meta.controller.resume(true),
+              onCancel: () => meta.controller.cancel(true),
             });
+            cardsByFileId.set(meta.fileId, card);
 
-            meta.controller?.onStateChange((state, details) => {
+            let wasPaused = false;
+            meta.controller.onStateChange((state, details) => {
               if (state === 'paused_by_sender' || state === 'paused_by_receiver') {
-                card?.setPaused?.(true, details?.by);
+                wasPaused = true;
+                card.setPaused?.(true, details?.by);
                 this.workspace?.addSystemNotice(
                   `Incoming file paused by ${details?.by === 'receiver' ? 'you' : this.peerUsername}`
                 );
-              } else if (state === 'transferring' || state === 'resuming') {
-                card?.setPaused?.(false);
+              } else if (state === 'resuming' || (state === 'transferring' && wasPaused)) {
+                wasPaused = false;
+                card.setPaused?.(false);
                 this.workspace?.addSystemNotice(`Incoming file resumed`);
               } else if (state === 'cancelled') {
-                card?.setCancelled?.(details?.by === 'sender' ? 'peer' : 'you');
+                card.setCancelled?.(details?.by === 'sender' ? 'peer' : 'you');
                 this.workspace?.addSystemNotice(
                   `Incoming file cancelled by ${details?.by === 'sender' ? this.peerUsername : 'you'}`
                 );
@@ -1241,11 +1249,15 @@ export class App {
             });
           }
         },
-        undefined,
-        this.peer?.getChannelPool(),
-      )
-        .then((received: ReceivedFile) => {
+        onProgress: (fileId, progress: TransferProgress) => {
+          cardsByFileId.get(fileId)?.updateProgress(progress);
+        },
+        onComplete: (fileId, received: ReceivedFile) => {
           void wakeLock.release('transfer');
+          let card = cardsByFileId.get(fileId);
+          cardsByFileId.delete(fileId);
+          this.transferManager.remove(fileId);
+
           if (!card && this.workspace) {
             card = this.workspace.addFileTransfer({
               fileName: received.name,
@@ -1294,19 +1306,20 @@ export class App {
             });
             playCompleteSound();
           }
-          listenNext();
-        })
-        .catch((err) => {
+        },
+        onError: (fileId, err) => {
           void wakeLock.release('transfer');
-          console.warn('File transfer completed or interrupted:', err);
-          card?.fail(err instanceof Error ? err.message : 'Receive failed');
-          if (channel.readyState === 'open') {
-            listenNext();
+          const card = cardsByFileId.get(fileId);
+          cardsByFileId.delete(fileId);
+          this.transferManager.remove(fileId);
+          console.warn('File transfer interrupted:', err);
+          if (!err.message.toLowerCase().includes('cancel')) {
+            card?.fail(err.message || 'Receive failed');
           }
-        });
-    };
-
-    listenNext();
+        },
+      },
+      this.peer?.getPeerConnection() || null,
+    );
   }
 
   private sendJSON(data: object): void {
@@ -1318,6 +1331,10 @@ export class App {
   // ── Session Disconnect & Cleanup ─────────────────
 
   private cleanup(): void {
+    if (this.disposeFileReceiver) {
+      this.disposeFileReceiver();
+      this.disposeFileReceiver = null;
+    }
     if (this.wakeLockUnsub) {
       this.wakeLockUnsub();
       this.wakeLockUnsub = null;
@@ -1338,6 +1355,7 @@ export class App {
       this.peer = null;
     }
     this.dataChannel = null;
+    this.fileChannel = null;
     this.workspace = null;
     this.roomCode = '';
     this.isSendingFile = false;

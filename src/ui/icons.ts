@@ -20,7 +20,7 @@ export function iconLogo(size = 28): string {
     <circle cx="16" cy="16" r="13" stroke="currentColor" stroke-opacity="0.16" stroke-width="1.25"/>
     <path class="pp-arc-a logo-arc-a" d="M7 16C7 11.0294 11.0294 7 16 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
     <path class="pp-arc-b logo-arc-b" d="M25 16C25 20.9706 20.9706 25 16 25" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-    <circle class="pp-core-dot logo-core" cx="16" cy="16" r="3.4" fill="#10B981"/>
+    <circle class="pp-core-dot logo-core" cx="16" cy="16" r="3.4" fill="currentColor"/>
   </svg>`;
 }
 

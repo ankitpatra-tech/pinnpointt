@@ -1,32 +1,32 @@
 /**
- * Zero-RAM Disk Streaming & High-Throughput Parallel WebRTC Binary File Transfer.
+ * Two-Lane Zero-Stall WebRTC Binary File Transfer Engine.
  *
- * Protocol:
- *   1. Sender transmits JSON metadata message (string):
- *      { type: 'file-meta', name, size, totalChunks, sha256, fileIdHash, chunkSize }
- *   2. Sender transmits 64 KB binary chunks across a 4-channel parallel pool
- *      (pinnpointt-data-0..3) with 12-byte binary framing:
- *        Bytes 0–3  → numeric fileIdHash       (uint32 big-endian)
- *        Bytes 4–7  → chunk index              (uint32 big-endian)
- *        Bytes 8–11 → payload byte length      (uint32 big-endian)
- *        Bytes 12+  → raw binary payload (<= 64 KB)
- *   3. Receiver streams chunks directly into disk storage via random-access offset writes:
- *      writable.write({ type: 'write', position: chunkIndex * 65536, data: payload })
- *      (Tier A: Direct FileSystemAccess, Tier B: OPFS, Tier C: Memory fallback).
+ * Architecture:
+ *   - `control` DataChannel (ordered: true): JSON metadata, chat, pause/resume/cancel, done.
+ *   - `file` DataChannel (ordered: false, reliable): Raw 64 KB binary frames only.
+ *     Relies on WebRTC's native DTLS transport encryption with zero JS re-encryption overhead.
  *
- * Backpressure:
- *   - Pool: 512 KB low / 2 MB high watermark per channel with lowest-buffered distribution.
- *   - Single channel fallback: 64 KB low / 256 KB high watermark.
- *   - Live speed gauge uses a rolling 1.5-second moving average for rock-steady MB/s & ETA.
+ * Binary Frame Format (16-byte DataView header + <= 65,520 byte payload):
+ *   Bytes  0..3  -> transferId    (uint32 big-endian)
+ *   Bytes  4..11 -> byteOffset    (BigUint64 big-endian)
+ *   Bytes 12..15 -> payloadLength (uint32 big-endian)
+ *   Bytes 16+    -> raw slice bytes
+ *
+ * Sender Backpressure (Deadlock-Proof):
+ *   - HIGH_WATER_MARK = 512 KB, bufferedAmountLowThreshold = 128 KB.
+ *   - Re-checks bufferedAmount before awaiting and races bufferedamountlow against a 30ms
+ *     safety timeout so a missed browser event can never hang the send loop.
+ *   - Never auto-pauses on backpressure, buffer depth, or tab visibility.
+ *
+ * Receiver Storage:
+ *   - <= 50 MB (or Zero-Trace): Pre-allocated Uint8Array(fileSize), direct offset writes,
+ *     single Blob constructed at 100%.
+ *   - > 50 MB: Zero-copy ArrayBuffer transfer to Dedicated OPFS Worker (`opfsReceiver.worker.ts`)
+ *     using synchronous `FileSystemSyncAccessHandle.write(payload, { at: byteOffset })`.
  */
 
 import { computeSHA256 } from '../crypto';
-import {
-  createDiskWriter,
-  type DiskWriter,
-  type CreateWriterOptions,
-  type FileMetadata,
-} from './diskStreamer';
+import { wakeLock } from '../wakeLock';
 import {
   FAST_CHUNK_SIZE,
   BINARY_HEADER_SIZE,
@@ -35,43 +35,70 @@ import {
   computeNumericFileIdHash,
   RollingSpeedEstimator,
 } from './fastChunker';
-import { ParallelChannelPool } from './parallelChannelPool';
 import { TransferController } from './transferController';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Length of the binary header prepended to each chunk (12 bytes). */
+/** Length of the binary header prepended to each chunk (16 bytes). */
 export const HEADER_SIZE = BINARY_HEADER_SIZE;
 
-/** Default chunk payload size (65,536 bytes / 64 KB). */
+/** Default chunk payload size (65,520 bytes so header + payload = 65,536 bytes). */
 export const CHUNK_SIZE = FAST_CHUNK_SIZE;
 
-/** Single channel fallback high watermark: pause when bufferedAmount > 256 KB. */
-export const BUFFERED_AMOUNT_HIGH = 262_144; // 256 KB
+/** Backpressure pause watermark: wait when bufferedAmount >= 512 KB. */
+export const HIGH_WATER_MARK = 512 * 1024; // 512 KB
 
-/** Single channel fallback low watermark: resume when bufferedAmount <= 64 KB. */
-export const BUFFERED_AMOUNT_LOW = 65_536; // 64 KB
+/** Backpressure low threshold: fire bufferedamountlow at 128 KB. */
+export const BUFFERED_AMOUNT_LOW = 128 * 1024; // 128 KB
+export const BUFFERED_AMOUNT_HIGH = HIGH_WATER_MARK;
+export const BUFFERED_AMOUNT_THRESHOLD = HIGH_WATER_MARK;
 
-/** Legacy compatibility alias */
-export const BUFFERED_AMOUNT_THRESHOLD = BUFFERED_AMOUNT_HIGH;
+/** Safety race timeout so a missed bufferedamountlow event never deadlocks. */
+const BACKPRESSURE_SAFETY_MS = 30;
 
-/** Files larger than 32 MB use streaming validation to avoid browser OOM. */
+/** Files <= 50 MB assemble directly in a pre-allocated Uint8Array; > 50 MB stream to OPFS worker. */
+export const OPFS_WORKER_THRESHOLD = 50 * 1024 * 1024; // 50 MB
+
+/** SHA-256 verification limit (avoid hashing multi-hundred-MB buffers on main thread). */
 export const STREAM_VERIFY_THRESHOLD = 32 * 1024 * 1024; // 32 MB
 
+/** Throttle UI progress callbacks to avoid main-thread layout thrash during high-speed transfers. */
+const UI_PROGRESS_THROTTLE_MS = 200;
+
 // ---------------------------------------------------------------------------
-// Public types
+// Public Types
 // ---------------------------------------------------------------------------
+
+export interface FileMetadata {
+  type: 'file-meta';
+  fileId?: string;
+  transferId?: number;
+  fileIdHash?: number;
+  name: string;
+  size: number;
+  totalChunks: number;
+  chunkSize?: number;
+  sha256: string;
+  isMetadataStripped?: boolean;
+  isZeroTrace?: boolean;
+}
+
+export interface FileDoneMessage {
+  type: 'file-done';
+  fileId?: string;
+  transferId?: number;
+  bytesTransferred: number;
+  sha256?: string;
+}
 
 export interface TransferProgress {
   bytesSent: number;
   bytesTotal: number;
   chunksComplete: number;
   chunksTotal: number;
-  /** Instantaneous / smoothed speed in bytes per second. */
   speedBps: number;
-  /** Estimated time remaining in seconds. */
   etaSeconds: number;
 }
 
@@ -93,7 +120,6 @@ export interface ReceivedFile {
   cleanup?: () => Promise<void>;
 }
 
-/** Options for sending a file over DataChannel */
 export interface SendFileOptions {
   fileId?: string;
   isMetadataStripped?: boolean;
@@ -101,30 +127,158 @@ export interface SendFileOptions {
   controller?: TransferController;
 }
 
+export interface ReceiveSessionOptions {
+  forceMemory?: boolean;
+}
+
+export interface IncomingTransferCallbacks {
+  onMeta?: (meta: {
+    fileId: string;
+    transferId: number;
+    name: string;
+    size: number;
+    isMetadataStripped?: boolean;
+    isZeroTrace?: boolean;
+    controller: TransferController;
+  }) => void;
+  onProgress?: (fileId: string, progress: TransferProgress) => void;
+  onComplete?: (fileId: string, received: ReceivedFile) => void;
+  onError?: (fileId: string, error: Error) => void;
+  options?: ReceiveSessionOptions;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers: Diagnostics & Formatting
+// ---------------------------------------------------------------------------
+
+function formatBytesLog(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+async function detectIceRoute(pc?: RTCPeerConnection | null): Promise<string> {
+  if (!pc || typeof pc.getStats !== 'function') return 'unknown';
+  try {
+    const stats = await pc.getStats();
+    let nominatedPair: Record<string, unknown> | null = null;
+    const candidates = new Map<string, Record<string, unknown>>();
+
+    stats.forEach((report: Record<string, unknown>) => {
+      if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+        candidates.set(String(report.id), report);
+      } else if (
+        report.type === 'candidate-pair' &&
+        (report.nominated === true || report.state === 'succeeded')
+      ) {
+        if (!nominatedPair || report.nominated === true) {
+          nominatedPair = report;
+        }
+      }
+    });
+
+    if (!nominatedPair) return 'unknown';
+    const pair = nominatedPair as Record<string, unknown>;
+    const localCand = candidates.get(String(pair.localCandidateId || ''));
+    const remoteCand = candidates.get(String(pair.remoteCandidateId || ''));
+    const localType = String(localCand?.candidateType || 'unknown');
+    const remoteType = String(remoteCand?.candidateType || '');
+    return remoteType && remoteType !== localType ? `${localType}/${remoteType}` : localType;
+  } catch {
+    return 'unknown';
+  }
+}
+
+function logTransferSummary(
+  bytes: number,
+  startedAtMs: number,
+  pc?: RTCPeerConnection | null,
+): void {
+  const elapsedSec = Math.max(0.001, (performance.now() - startedAtMs) / 1000);
+  const avgMBs = bytes / (1024 * 1024) / elapsedSec;
+  void detectIceRoute(pc).then((route) => {
+    console.log(
+      `[PinnPointt] ${formatBytesLog(bytes)} | ${elapsedSec.toFixed(2)}s | ${avgMBs.toFixed(2)} MB/s | ICE Route (${route})`,
+    );
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Backpressure Helper (Deadlock-Proof)
+// ---------------------------------------------------------------------------
+
+function waitOnceForDrainOrTimeout(channel: RTCDataChannel, timeoutMs: number): Promise<void> {
+  if (channel.readyState !== 'open' || channel.bufferedAmount < HIGH_WATER_MARK) {
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (typeof channel.removeEventListener === 'function') {
+        channel.removeEventListener('bufferedamountlow', finish);
+        channel.removeEventListener('close', finish);
+      }
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    if (typeof channel.addEventListener === 'function') {
+      channel.addEventListener('bufferedamountlow', finish, { once: true });
+      channel.addEventListener('close', finish, { once: true });
+    }
+
+    timer = setTimeout(finish, timeoutMs);
+
+    // Re-check immediately after attaching listener in case buffer drained in between.
+    if (channel.readyState !== 'open' || channel.bufferedAmount < HIGH_WATER_MARK) {
+      finish();
+    }
+  });
+}
+
+async function waitForBufferDrain(channel: RTCDataChannel): Promise<void> {
+  while (channel.readyState === 'open' && channel.bufferedAmount >= HIGH_WATER_MARK) {
+    await waitOnceForDrainOrTimeout(channel, BACKPRESSURE_SAFETY_MS);
+  }
+  if (channel.readyState !== 'open') {
+    throw new Error('DataChannel closed while waiting for buffer drain');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Sending
 // ---------------------------------------------------------------------------
 
 /**
- * Sends a file over WebRTC using chunked 64 KB binary transfer with parallel pool striping
- * and strict backpressure.
- *
- * @param channel    - Primary reliable RTCDataChannel for control/metadata.
- * @param file       - The File object to transmit.
- * @param onProgress - Optional progress callback.
- * @param options    - Optional privacy shield / zero-trace options.
- * @param pool       - Optional parallel multi-channel pool for 30-80+ MB/s throughput.
- * @returns A promise that resolves when the entire file has been transmitted.
+ * Sends a file over the dedicated unordered `file` DataChannel while emitting
+ * metadata, manual pause/resume/cancel, and completion signals on `controlChannel`.
  */
 export async function sendFile(
-  channel: RTCDataChannel,
+  controlChannel: RTCDataChannel,
   file: File,
   onProgress?: (progress: TransferProgress) => void,
   options?: SendFileOptions,
-  pool?: ParallelChannelPool,
+  fileChannelArg?: RTCDataChannel | null,
   existingController?: TransferController,
+  peerConnection?: RTCPeerConnection | null,
 ): Promise<TransferResult> {
-  // 1. Calculate file integrity token / hash
+  const dataChannel =
+    fileChannelArg && typeof fileChannelArg.send === 'function' ? fileChannelArg : controlChannel;
+
+  // 1. Optional integrity hash for <= 32 MB files
   let sha256 = '';
   if (file.size <= STREAM_VERIFY_THRESHOLD) {
     try {
@@ -137,175 +291,632 @@ export async function sendFile(
     sha256 = `stream-${file.name}-${file.size}-${file.lastModified}`;
   }
 
-  const fileIdHash = computeNumericFileIdHash(`${file.name}:${file.size}:${file.lastModified}`);
+  // Unique uint32 transferId per file transfer
+  const transferId =
+    computeNumericFileIdHash(
+      `${file.name}:${file.size}:${file.lastModified}:${Date.now()}:${Math.random()}`,
+    ) || 1;
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE) || 1;
-  const fileId = options?.fileId || options?.controller?.fileId || `tx-${fileIdHash}-${file.name}`;
+  const fileId = options?.fileId || options?.controller?.fileId || `tx-${transferId}-${file.name}`;
 
   const controller =
     existingController ||
     options?.controller ||
     new TransferController(fileId, 'sender', totalChunks, (msg) => {
-      if (channel.readyState === 'open') {
-        channel.send(JSON.stringify(msg));
+      if (controlChannel.readyState === 'open') {
+        controlChannel.send(JSON.stringify(msg));
       }
     });
 
-  // 2. Transmit metadata as a JSON string message on primary channel
+  // 2. Send file-meta on ordered control channel
   const meta: FileMetadata = {
     type: 'file-meta',
     fileId,
+    transferId,
+    fileIdHash: transferId,
     name: file.name,
     size: file.size,
     totalChunks,
-    sha256,
-    fileIdHash,
     chunkSize: CHUNK_SIZE,
+    sha256,
     isMetadataStripped: options?.isMetadataStripped,
     isZeroTrace: options?.isZeroTrace,
   };
-  channel.send(JSON.stringify(meta));
+  controlChannel.send(JSON.stringify(meta));
 
-  // Determine whether to use 4-channel parallel pool or single channel fallback
-  const usePool = Boolean(pool && pool.isReady());
-  if (!usePool) {
-    channel.bufferedAmountLowThreshold = BUFFERED_AMOUNT_LOW;
+  // Configure low-water mark once on the binary channel
+  try {
+    dataChannel.bufferedAmountLowThreshold = BUFFERED_AMOUNT_LOW;
+  } catch {
+    // Ignore in environments/mocks where property is read-only
   }
 
   controller.start();
+  const startedAtMs = performance.now();
   const speedEstimator = new RollingSpeedEstimator(1500);
   let bytesSent = 0;
   let lastProgressTime = 0;
-  let lastYieldTime = performance.now();
+  let offset = 0;
+  let chunkIndex = 0;
 
-  for (let i = 0; i < totalChunks; i++) {
-    // 1. Check for cancellation
-    if (controller.isCancelled()) {
-      throw new Error('Transfer cancelled');
-    }
+  await wakeLock.acquire(`send-${fileId}`).catch(() => {});
 
-    // 2. Check for pause & wait for resume
-    if (controller.isPaused()) {
-      await controller.waitForResume();
+  try {
+    // Handle empty (0-byte) files cleanly with one zero-length frame or direct completion
+    while (offset < file.size || (file.size === 0 && chunkIndex === 0)) {
       if (controller.isCancelled()) {
         throw new Error('Transfer cancelled');
       }
 
-      // Resume from synced lowest unwritten chunk index on receiver
-      const resumeIndex = controller.getNextResumeChunkIndex();
-      if (resumeIndex > i && resumeIndex < totalChunks) {
-        i = resumeIndex;
-        bytesSent = i * CHUNK_SIZE;
+      // Manual Pause ONLY (zero automatic pauses anywhere in the transfer engine)
+      if (controller.isPaused()) {
+        await controller.waitForResume();
+        if (controller.isCancelled()) {
+          throw new Error('Transfer cancelled');
+        }
+        const resumeChunkIdx = controller.getNextResumeChunkIndex();
+        const resumeOffset = resumeChunkIdx * CHUNK_SIZE;
+        if (resumeOffset > offset && resumeOffset < file.size) {
+          chunkIndex = resumeChunkIdx;
+          offset = resumeOffset;
+          bytesSent = offset;
+        }
       }
-    }
 
-    let targetChannel: RTCDataChannel;
-
-    if (usePool && pool) {
-      targetChannel = await pool.getOptimalChannel();
-    } else {
-      if (channel.bufferedAmount > BUFFERED_AMOUNT_HIGH) {
-        await waitForBufferDrain(channel);
-      }
-      if (channel.readyState !== 'open') {
+      if (dataChannel.readyState !== 'open') {
         throw new Error('DataChannel closed unexpectedly during file transfer');
       }
-      targetChannel = channel;
+
+      if (dataChannel.bufferedAmount >= HIGH_WATER_MARK) {
+        await waitForBufferDrain(dataChannel);
+        if (controller.isCancelled()) {
+          throw new Error('Transfer cancelled');
+        }
+      }
+
+      const end = file.size === 0 ? 0 : Math.min(offset + CHUNK_SIZE, file.size);
+      const sliceBuffer = file.size === 0 ? new ArrayBuffer(0) : await file.slice(offset, end).arrayBuffer();
+      const frame = createChunkFrame(transferId, offset, sliceBuffer);
+
+      dataChannel.send(frame);
+
+      bytesSent += sliceBuffer.byteLength;
+      const now = performance.now();
+      speedEstimator.record(sliceBuffer.byteLength, now);
+
+      offset = end;
+      chunkIndex += 1;
+
+      const isLast = offset >= file.size;
+      if (onProgress && (isLast || now - lastProgressTime >= UI_PROGRESS_THROTTLE_MS)) {
+        lastProgressTime = now;
+        const remaining = Math.max(0, file.size - bytesSent);
+        const { speedBps, etaSeconds } = speedEstimator.getEstimate(remaining, now);
+        onProgress({
+          bytesSent,
+          bytesTotal: file.size,
+          chunksComplete: Math.min(chunkIndex, totalChunks),
+          chunksTotal: totalChunks,
+          speedBps,
+          etaSeconds,
+        });
+      }
+
+      if (file.size === 0) break;
     }
 
-    const offset = i * CHUNK_SIZE;
-    const end = Math.min(offset + CHUNK_SIZE, file.size);
-    const sliceBlob = file.slice(offset, end);
-    const sliceBuffer = await sliceBlob.arrayBuffer();
+    // Signal completion on ordered control channel
+    if (controlChannel.readyState === 'open') {
+      const doneMsg: FileDoneMessage = {
+        type: 'file-done',
+        fileId,
+        transferId,
+        bytesTransferred: bytesSent,
+        sha256,
+      };
+      controlChannel.send(JSON.stringify(doneMsg));
+    }
 
-    // 12-byte zero-overhead binary framing:
-    // [0..3: fileIdHash] [4..7: chunkIndex] [8..11: payloadByteLength] [12..: payload]
-    const chunk = createChunkFrame(fileIdHash, i, sliceBuffer);
+    controller.complete();
+    logTransferSummary(file.size, startedAtMs, peerConnection);
+    return { success: true, sha256, bytesTransferred: bytesSent };
+  } finally {
+    await wakeLock.release(`send-${fileId}`).catch(() => {});
+  }
+}
 
-    targetChannel.send(chunk);
-    bytesSent += sliceBuffer.byteLength;
+// ---------------------------------------------------------------------------
+// Receiving Session (<= 50 MB Uint8Array | > 50 MB Dedicated OPFS Worker)
+// ---------------------------------------------------------------------------
+
+export interface FileReceiveSession {
+  readonly fileId: string;
+  readonly transferId: number;
+  readonly controller: TransferController;
+  readonly promise: Promise<ReceivedFile>;
+  pushBinaryBuffer: (buffer: ArrayBuffer, byteOffset: number, payloadLength: number) => void;
+  markFileDone: (done?: FileDoneMessage) => void;
+  abort: (reason?: string) => Promise<void>;
+}
+
+/**
+ * Creates a self-contained receive session for a single incoming `FileMetadata`.
+ * Supports multiple concurrent transfers via unique `transferId` routing.
+ */
+export function createFileReceiveSession(
+  meta: FileMetadata,
+  controlChannel: RTCDataChannel,
+  callbacks?: {
+    onProgress?: (progress: TransferProgress) => void;
+    existingController?: TransferController;
+    options?: ReceiveSessionOptions;
+  },
+  peerConnection?: RTCPeerConnection | null,
+): FileReceiveSession {
+  const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
+  const chunkSize = meta.chunkSize || CHUNK_SIZE;
+  const totalChunks = meta.totalChunks || Math.ceil(meta.size / chunkSize) || 1;
+  const fileId = meta.fileId || `tx-${transferId}-${meta.name}`;
+
+  const controller =
+    callbacks?.existingController ||
+    new TransferController(fileId, 'receiver', totalChunks, (msg) => {
+      if (controlChannel.readyState === 'open') {
+        controlChannel.send(JSON.stringify(msg));
+      }
+    });
+  controller.start();
+
+  const useWorkerOpfs =
+    !callbacks?.options?.forceMemory &&
+    !meta.isZeroTrace &&
+    meta.size > OPFS_WORKER_THRESHOLD &&
+    typeof Worker !== 'undefined';
+
+  // Bitset prevents duplicate chunk arrivals from double-counting bytesReceived
+  const receivedBitset = new Uint8Array(Math.ceil(totalChunks / 8));
+  let bytesReceived = 0;
+  let chunksReceived = 0;
+  let senderMarkedDone = false;
+  let settled = false;
+  let lastProgressTime = 0;
+  const startedAtMs = performance.now();
+  const speedEstimator = new RollingSpeedEstimator(1500);
+
+  let memoryBuffer: Uint8Array | null = null;
+  let worker: Worker | null = null;
+  let opfsState: 'pending' | 'ready' | 'fallback' = useWorkerOpfs ? 'pending' : 'fallback';
+  const preInitFrames: Array<{ byteOffset: number; payloadLength: number; buffer: ArrayBuffer }> = [];
+
+  let resolvePromise!: (file: ReceivedFile) => void;
+  let rejectPromise!: (err: Error) => void;
+
+  const promise = new Promise<ReceivedFile>((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+  });
+
+  const allocateMemoryBuffer = () => {
+    if (!memoryBuffer) {
+      memoryBuffer = new Uint8Array(meta.size);
+    }
+    return memoryBuffer;
+  };
+
+  if (!useWorkerOpfs) {
+    allocateMemoryBuffer();
+  } else {
+    try {
+      worker = new Worker(new URL('./opfsReceiver.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch {
+      opfsState = 'fallback';
+      allocateMemoryBuffer();
+    }
+  }
+
+  void wakeLock.acquire(`recv-${fileId}`).catch(() => {});
+
+  const cleanupWorker = async () => {
+    if (!worker) return;
+    const w = worker;
+    worker = null;
+    try {
+      w.postMessage({ type: 'cleanup', transferId });
+    } catch {}
+    setTimeout(() => {
+      try {
+        w.terminate();
+      } catch {}
+    }, 50);
+  };
+
+  const failSession = async (err: Error) => {
+    if (settled) return;
+    settled = true;
+    await cleanupWorker();
+    await wakeLock.release(`recv-${fileId}`).catch(() => {});
+    rejectPromise(err);
+  };
+
+  const tryFinalize = async () => {
+    if (settled) return;
+    const allBytesReceived = meta.size === 0 ? senderMarkedDone || chunksReceived >= 1 : bytesReceived >= meta.size;
+    if (!allBytesReceived) return;
+
+    settled = true;
+    try {
+      let resultBlob: Blob | File;
+      let isDirectDiskSave = false;
+      let cleanupFn: (() => Promise<void>) | undefined;
+
+      if (opfsState === 'ready' && worker) {
+        const w = worker;
+        resultBlob = await new Promise<File>((res, rej) => {
+          const onWorkerFinalized = (ev: MessageEvent) => {
+            const msg = ev.data as { type?: string; transferId?: number; file?: File; error?: string };
+            if (!msg || msg.transferId !== transferId) return;
+            if (msg.type === 'finalized' && msg.file) {
+              w.removeEventListener('message', onWorkerFinalized);
+              res(msg.file);
+            } else if (msg.type === 'error') {
+              w.removeEventListener('message', onWorkerFinalized);
+              rej(new Error(msg.error || 'OPFS finalize error'));
+            }
+          };
+          w.addEventListener('message', onWorkerFinalized);
+          w.postMessage({ type: 'finalize', transferId });
+        });
+        isDirectDiskSave = !meta.isZeroTrace;
+        cleanupFn = cleanupWorker;
+      } else {
+        const buf = allocateMemoryBuffer();
+        const copyable = buf.buffer as ArrayBuffer;
+        resultBlob = new Blob([buf.byteLength === copyable.byteLength ? copyable : buf.slice()]);
+        isDirectDiskSave = false;
+      }
+
+      let verified = resultBlob.size === meta.size;
+      let actualSha256 = meta.sha256;
+
+      if (
+        verified &&
+        meta.size <= STREAM_VERIFY_THRESHOLD &&
+        meta.sha256 &&
+        !meta.sha256.startsWith('stream-')
+      ) {
+        try {
+          const buf = await resultBlob.arrayBuffer();
+          actualSha256 = await computeSHA256(buf);
+          verified = actualSha256 === meta.sha256;
+        } catch {
+          verified = resultBlob.size === meta.size;
+        }
+      }
+
+      if (!verified) {
+        if (cleanupFn) await cleanupFn().catch(() => {});
+        throw new Error(
+          `Integrity check failed for ${meta.name} (expected ${meta.size}, got ${resultBlob.size})`,
+        );
+      }
+
+      controller.complete();
+      logTransferSummary(meta.size, startedAtMs, peerConnection);
+      await wakeLock.release(`recv-${fileId}`).catch(() => {});
+
+      resolvePromise({
+        blob: resultBlob,
+        name: meta.name,
+        size: meta.size,
+        sha256: actualSha256,
+        verified,
+        isDirectDiskSave,
+        isMetadataStripped: meta.isMetadataStripped,
+        isZeroTrace: meta.isZeroTrace,
+        cleanup: cleanupFn,
+      });
+    } catch (err) {
+      await cleanupWorker();
+      await wakeLock.release(`recv-${fileId}`).catch(() => {});
+      rejectPromise(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const writePayloadToMemory = (buffer: ArrayBuffer, byteOffset: number, payloadLength: number) => {
+    const dest = allocateMemoryBuffer();
+    if (byteOffset < 0 || byteOffset + payloadLength > dest.length) return;
+    const payload = new Uint8Array(buffer, HEADER_SIZE, payloadLength);
+    dest.set(payload, byteOffset);
+  };
+
+  if (worker && opfsState === 'pending') {
+    const w = worker;
+    const onWorkerMsg = (ev: MessageEvent) => {
+      const msg = ev.data as { type?: string; transferId?: number; supported?: boolean; error?: string };
+      if (!msg || msg.transferId !== transferId) return;
+
+      if (msg.type === 'ready') {
+        if (msg.supported) {
+          opfsState = 'ready';
+          for (const f of preInitFrames) {
+            w.postMessage(
+              {
+                type: 'chunk',
+                transferId,
+                byteOffset: f.byteOffset,
+                payloadLength: f.payloadLength,
+                buffer: f.buffer,
+              },
+              [f.buffer],
+            );
+          }
+          preInitFrames.length = 0;
+          void tryFinalize();
+        } else {
+          opfsState = 'fallback';
+          for (const f of preInitFrames) {
+            writePayloadToMemory(f.buffer, f.byteOffset, f.payloadLength);
+          }
+          preInitFrames.length = 0;
+          try {
+            w.terminate();
+          } catch {}
+          worker = null;
+          void tryFinalize();
+        }
+      } else if (msg.type === 'error') {
+        void failSession(new Error(msg.error || 'OPFS write failure'));
+      }
+    };
+
+    w.addEventListener('message', onWorkerMsg);
+    w.postMessage({
+      type: 'init',
+      transferId,
+      tempName: `pp-rx-${transferId}-${Date.now()}.part`,
+    });
+  }
+
+  controller.onStateChange((state) => {
+    if (state === 'cancelled') {
+      void failSession(new Error('Transfer cancelled'));
+    }
+  });
+
+  const pushBinaryBuffer = (buffer: ArrayBuffer, byteOffset: number, payloadLength: number) => {
+    if (settled || controller.isCancelled()) return;
+    if (byteOffset < 0 || payloadLength < 0 || byteOffset + payloadLength > meta.size) {
+      return;
+    }
+
+    const idx = chunkSize > 0 ? Math.floor(byteOffset / chunkSize) : 0;
+    const byteIdx = idx >> 3;
+    const bitMask = 1 << (idx & 7);
+    const isNewChunk = byteIdx < receivedBitset.length && (receivedBitset[byteIdx] & bitMask) === 0;
+
+    if (isNewChunk) {
+      receivedBitset[byteIdx] |= bitMask;
+      bytesReceived += payloadLength;
+      chunksReceived += 1;
+      controller.markChunkWritten(idx);
+    }
+
+    if (opfsState === 'pending') {
+      preInitFrames.push({ byteOffset, payloadLength, buffer });
+    } else if (opfsState === 'ready' && worker) {
+      // Zero-copy ArrayBuffer transfer to OPFS Dedicated Worker
+      worker.postMessage(
+        {
+          type: 'chunk',
+          transferId,
+          byteOffset,
+          payloadLength,
+          buffer,
+        },
+        [buffer],
+      );
+    } else {
+      writePayloadToMemory(buffer, byteOffset, payloadLength);
+    }
 
     const now = performance.now();
-    speedEstimator.record(sliceBuffer.byteLength, now);
+    if (isNewChunk) {
+      speedEstimator.record(payloadLength, now);
+    }
 
-    // Report progress (throttled to at most once per 60ms or on final chunk)
-    if (onProgress && (now - lastProgressTime >= 60 || i === totalChunks - 1)) {
+    const complete = meta.size === 0 ? chunksReceived >= 1 : bytesReceived >= meta.size;
+    if (callbacks?.onProgress && (complete || now - lastProgressTime >= UI_PROGRESS_THROTTLE_MS)) {
       lastProgressTime = now;
-      const remaining = file.size - bytesSent;
+      const remaining = Math.max(0, meta.size - bytesReceived);
       const { speedBps, etaSeconds } = speedEstimator.getEstimate(remaining, now);
-
-      onProgress({
-        bytesSent,
-        bytesTotal: file.size,
-        chunksComplete: i + 1,
+      callbacks.onProgress({
+        bytesSent: bytesReceived,
+        bytesTotal: meta.size,
+        chunksComplete: Math.min(chunksReceived, totalChunks),
         chunksTotal: totalChunks,
         speedBps,
         etaSeconds,
       });
     }
 
-    // Cooperative yielding to browser macrotask loop every 16 chunks or 20ms
-    if (i % 16 === 0 || now - lastYieldTime >= 20) {
-      lastYieldTime = now;
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    if (complete && opfsState !== 'pending') {
+      void tryFinalize();
     }
-  }
+  };
 
-  controller.complete();
-  return { success: true, sha256, bytesTransferred: bytesSent };
+  const markFileDone = (_done?: FileDoneMessage) => {
+    senderMarkedDone = true;
+    if (opfsState !== 'pending') {
+      void tryFinalize();
+    }
+  };
+
+  const abort = async (reason = 'Transfer cancelled') => {
+    await failSession(new Error(reason));
+  };
+
+  return {
+    fileId,
+    transferId,
+    controller,
+    promise,
+    pushBinaryBuffer,
+    markFileDone,
+    abort,
+  };
 }
 
+// ---------------------------------------------------------------------------
+// Persistent Two-Lane Receiver Dispatcher (Concurrent Transfers + Instant Chat)
+// ---------------------------------------------------------------------------
+
 /**
- * Waits until single channel bufferedAmount drops below 64 KB.
+ * Registers persistent listeners on `controlChannel` (JSON) and `fileChannel` (binary).
+ * Routes binary frames directly by 32-bit `transferId` so multiple transfers can run
+ * concurrently without listener churn or blocking Live Notes chat.
  */
-function waitForBufferDrain(channel: RTCDataChannel): Promise<void> {
-  if (channel.bufferedAmount <= BUFFERED_AMOUNT_LOW) {
-    return Promise.resolve();
-  }
+export function registerIncomingFileReceiver(
+  controlChannel: RTCDataChannel,
+  fileChannel: RTCDataChannel | null | undefined,
+  callbacks: IncomingTransferCallbacks,
+  peerConnection?: RTCPeerConnection | null,
+): () => void {
+  const sessionsByTransferId = new Map<number, FileReceiveSession>();
+  const sessionsByFileId = new Map<string, FileReceiveSession>();
+  const pendingFramesByTransferId = new Map<
+    number,
+    Array<{ buffer: ArrayBuffer; byteOffset: number; payloadLength: number }>
+  >();
 
-  return new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
 
-    const cleanup = () => {
-      channel.removeEventListener('bufferedamountlow', onLow);
-      if (timer) clearInterval(timer);
-    };
+  const handleControlMessage = (event: MessageEvent) => {
+    if (disposed || typeof event.data !== 'string') return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(event.data) as Record<string, unknown>;
+    } catch {
+      return;
+    }
 
-    const onLow = (): void => {
-      cleanup();
-      resolve();
-    };
+    if (parsed.type === 'file-meta') {
+      const meta = parsed as unknown as FileMetadata;
+      const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
 
-    channel.addEventListener('bufferedamountlow', onLow);
+      const session = createFileReceiveSession(
+        meta,
+        controlChannel,
+        {
+          options: callbacks.options,
+          onProgress: (p) => callbacks.onProgress?.(session.fileId, p),
+        },
+        peerConnection,
+      );
 
-    timer = setInterval(() => {
-      if (channel.readyState !== 'open') {
-        cleanup();
-        reject(new Error('DataChannel closed while waiting for buffer drain'));
-      } else if (channel.bufferedAmount <= BUFFERED_AMOUNT_LOW) {
-        cleanup();
-        resolve();
+      sessionsByTransferId.set(transferId, session);
+      sessionsByFileId.set(session.fileId, session);
+
+      callbacks.onMeta?.({
+        fileId: session.fileId,
+        transferId,
+        name: meta.name,
+        size: meta.size,
+        isMetadataStripped: meta.isMetadataStripped,
+        isZeroTrace: meta.isZeroTrace,
+        controller: session.controller,
+      });
+
+      session.promise
+        .then((received) => {
+          sessionsByTransferId.delete(transferId);
+          sessionsByFileId.delete(session.fileId);
+          callbacks.onComplete?.(session.fileId, received);
+        })
+        .catch((err) => {
+          sessionsByTransferId.delete(transferId);
+          sessionsByFileId.delete(session.fileId);
+          callbacks.onError?.(session.fileId, err instanceof Error ? err : new Error(String(err)));
+        });
+
+      // Flush any binary frames that raced ahead of file-meta
+      const queued = pendingFramesByTransferId.get(transferId);
+      if (queued && queued.length > 0) {
+        pendingFramesByTransferId.delete(transferId);
+        for (const frame of queued) {
+          session.pushBinaryBuffer(frame.buffer, frame.byteOffset, frame.payloadLength);
+        }
       }
-    }, 15);
-  });
+      return;
+    }
+
+    if (parsed.type === 'file-done') {
+      const done = parsed as unknown as FileDoneMessage;
+      const session =
+        (done.transferId !== undefined ? sessionsByTransferId.get(done.transferId) : undefined) ||
+        (done.fileId ? sessionsByFileId.get(done.fileId) : undefined);
+      session?.markFileDone(done);
+    }
+  };
+
+  const handleBinaryMessage = async (event: MessageEvent) => {
+    if (disposed || typeof event.data === 'string') return;
+    let buffer: ArrayBuffer;
+    if (event.data instanceof ArrayBuffer) {
+      buffer = event.data;
+    } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+      buffer = await event.data.arrayBuffer();
+    } else {
+      return;
+    }
+
+    const header = parseChunkFrame(buffer);
+    if (!header) return;
+
+    const session = sessionsByTransferId.get(header.transferId);
+    if (session) {
+      session.pushBinaryBuffer(buffer, header.byteOffset, header.payloadLength);
+    } else {
+      let queued = pendingFramesByTransferId.get(header.transferId);
+      if (!queued) {
+        queued = [];
+        pendingFramesByTransferId.set(header.transferId, queued);
+      }
+      queued.push({
+        buffer,
+        byteOffset: header.byteOffset,
+        payloadLength: header.payloadLength,
+      });
+    }
+  };
+
+  controlChannel.addEventListener('message', handleControlMessage);
+  const binaryChannel = fileChannel && fileChannel !== controlChannel ? fileChannel : controlChannel;
+  binaryChannel.addEventListener('message', handleBinaryMessage);
+
+  return () => {
+    disposed = true;
+    controlChannel.removeEventListener('message', handleControlMessage);
+    binaryChannel.removeEventListener('message', handleBinaryMessage);
+    pendingFramesByTransferId.clear();
+    for (const session of sessionsByTransferId.values()) {
+      void session.abort('Connection closed').catch(() => {});
+    }
+    sessionsByTransferId.clear();
+    sessionsByFileId.clear();
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Receiving (Tiered Zero-RAM Random-Access Streaming)
+// Single-Transfer Wrapper (Kept for unit tests & programmatic callers)
 // ---------------------------------------------------------------------------
 
 /**
- * Listens on WebRTC channels for an incoming file transfer and streams chunks
- * directly into disk storage via random-access byte offset writes.
- *
- * @param channel    - Primary reliable RTCDataChannel for control/metadata.
- * @param onProgress - Optional progress callback.
- * @param onMeta     - Optional callback invoked when metadata arrives.
- * @param options    - Optional storage writer preferences (direct handle / force memory).
- * @param pool       - Optional parallel multi-channel pool for receiving chunks concurrently.
- * @returns A promise that resolves with the reassembled and verified file.
+ * Listens for a single incoming file transfer on WebRTC DataChannel(s).
  */
 export function receiveFile(
-  channel: RTCDataChannel,
+  controlChannel: RTCDataChannel,
   onProgress?: (progress: TransferProgress) => void,
   onMeta?: (meta: {
     fileId: string;
@@ -315,244 +926,53 @@ export function receiveFile(
     isZeroTrace?: boolean;
     controller?: TransferController;
   }) => void,
-  options?: CreateWriterOptions,
-  pool?: ParallelChannelPool,
-  existingController?: TransferController,
+  options?: ReceiveSessionOptions,
+  fileChannelArg?: RTCDataChannel | null,
+  _existingController?: TransferController,
+  peerConnection?: RTCPeerConnection | null,
 ): Promise<ReceivedFile> {
   return new Promise<ReceivedFile>((resolve, reject) => {
-    let meta: FileMetadata | null = null;
-    let writer: DiskWriter | null = null;
-    let isFinalized = false;
-    let controller: TransferController | null = existingController || null;
-    const receivedChunkIndices = new Set<number>();
-    let bytesReceived = 0;
-    const speedEstimator = new RollingSpeedEstimator(1500);
-    let lastProgressTime = 0;
+    const fileChan =
+      fileChannelArg && typeof fileChannelArg.addEventListener === 'function'
+        ? fileChannelArg
+        : null;
 
-    // Buffer chunks that arrive while writer is asynchronously initializing
-    const pendingChunks: Array<{ chunkIndex: number; payload: Uint8Array }> = [];
-    let isInitializingWriter = false;
-
-    let unsubPool: (() => void) | null = null;
-
-    const cleanupListeners = () => {
-      channel.removeEventListener('message', onMessage);
-      if (unsubPool) {
-        unsubPool();
-        unsubPool = null;
-      }
-    };
-
-    const processChunk = async (chunkIndex: number, payload: Uint8Array): Promise<void> => {
-      if (!writer || !meta || isFinalized) return;
-      if (receivedChunkIndices.has(chunkIndex)) return; // Deduplicate
-
-      // Direct random-access offset write into disk stream: position = chunkIndex * 65536
-      await writer.writeChunk(chunkIndex, payload, meta.chunkSize || FAST_CHUNK_SIZE);
-      receivedChunkIndices.add(chunkIndex);
-      controller?.markChunkWritten(chunkIndex);
-      bytesReceived += payload.byteLength;
-
-      const now = performance.now();
-      speedEstimator.record(payload.byteLength, now);
-
-      // Report progress (throttled to at most once per 60ms or on completion)
-      if (onProgress && (now - lastProgressTime >= 60 || receivedChunkIndices.size === meta.totalChunks)) {
-        lastProgressTime = now;
-        const remaining = meta.size - bytesReceived;
-        const { speedBps, etaSeconds } = speedEstimator.getEstimate(remaining, now);
-
-        onProgress({
-          bytesSent: bytesReceived,
-          bytesTotal: meta.size,
-          chunksComplete: receivedChunkIndices.size,
-          chunksTotal: meta.totalChunks,
-          speedBps,
-          etaSeconds,
-        });
-      }
-
-      // All chunks received across all parallel channels — finalize disk writer
-      if (receivedChunkIndices.size === meta.totalChunks && !isFinalized) {
-        isFinalized = true;
-        controller?.complete();
-        cleanupListeners();
-
-        const result = await writer.finalize();
-
-        if (!result.verified) {
-          if (result.cleanup) {
-            await result.cleanup().catch(() => {});
+    let activeFileId: string | null = null;
+    const dispose = registerIncomingFileReceiver(
+      controlChannel,
+      fileChan,
+      {
+        options,
+        onMeta: (meta) => {
+          if (activeFileId) return;
+          activeFileId = meta.fileId;
+          onMeta?.({
+            fileId: meta.fileId,
+            name: meta.name,
+            size: meta.size,
+            isMetadataStripped: meta.isMetadataStripped,
+            isZeroTrace: meta.isZeroTrace,
+            controller: meta.controller,
+          });
+        },
+        onProgress: (id, p) => {
+          if (id === activeFileId) onProgress?.(p);
+        },
+        onComplete: (id, file) => {
+          if (id === activeFileId) {
+            dispose();
+            resolve(file);
           }
-          reject(
-            new Error(
-              `Integrity check failed: size or hash mismatch for ${meta.name} (expected ${meta.size}, got ${result.size})`,
-            ),
-          );
-          return;
-        }
-
-        resolve({
-          blob: result.file,
-          name: result.name,
-          size: result.size,
-          sha256: result.sha256,
-          verified: result.verified,
-          isDirectDiskSave: meta.isZeroTrace ? false : result.isDirectDiskSave,
-          isMetadataStripped: meta.isMetadataStripped,
-          isZeroTrace: meta.isZeroTrace,
-          cleanup: result.cleanup,
-        });
-      }
-    };
-
-    const flushPending = async (): Promise<void> => {
-      while (pendingChunks.length > 0) {
-        const next = pendingChunks.shift();
-        if (next) {
-          await processChunk(next.chunkIndex, next.payload);
-        }
-      }
-    };
-
-    const handleBinaryBuffer = async (buffer: ArrayBuffer): Promise<void> => {
-      try {
-        // 1. Try zero-overhead 12-byte header parsing
-        const parsed = parseChunkFrame(buffer);
-        if (parsed) {
-          const { fileIdHash, chunkIndex, payload } = parsed;
-
-          if (meta && meta.fileIdHash !== undefined && meta.fileIdHash !== fileIdHash) {
-            return; // Ignore chunks belonging to a different file
+        },
+        onError: (id, err) => {
+          if (!activeFileId || id === activeFileId) {
+            dispose();
+            reject(err);
           }
-          if (meta && chunkIndex >= meta.totalChunks) {
-            return;
-          }
-
-          if (!writer || isInitializingWriter) {
-            pendingChunks.push({ chunkIndex, payload });
-            return;
-          }
-
-          await processChunk(chunkIndex, payload);
-          return;
-        }
-
-        // 2. Backward compatibility fallback for legacy 8-byte header
-        if (buffer.byteLength >= 8) {
-          const view = new DataView(buffer);
-          const chunkIndex = view.getUint32(0, false);
-          const totalChunks = view.getUint32(4, false);
-
-          if (meta && totalChunks !== meta.totalChunks) return;
-          if (meta && chunkIndex >= meta.totalChunks) return;
-
-          const payload = new Uint8Array(buffer, 8);
-
-          if (!writer || isInitializingWriter) {
-            pendingChunks.push({ chunkIndex, payload });
-            return;
-          }
-
-          await processChunk(chunkIndex, payload);
-        }
-      } catch (err) {
-        cleanupListeners();
-        if (writer) {
-          await writer.abort().catch(() => {});
-        }
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    };
-
-    // If parallel channel pool is supplied, listen for binary chunks across all pool channels
-    if (pool) {
-      unsubPool = pool.onMessage((buf) => {
-        void handleBinaryBuffer(buf);
-      });
-    }
-
-    const onMessage = async (event: MessageEvent): Promise<void> => {
-      try {
-        // --- Metadata (JSON string on control channel) ---
-        if (typeof event.data === 'string') {
-          let parsed: Record<string, unknown>;
-          try {
-            parsed = JSON.parse(event.data) as Record<string, unknown>;
-          } catch {
-            return;
-          }
-
-          if (parsed.type === 'file-meta') {
-            meta = parsed as unknown as FileMetadata;
-            const fileId = meta.fileId || `tx-${meta.fileIdHash || 0}-${meta.name}`;
-
-            if (!controller) {
-              controller = new TransferController(fileId, 'receiver', meta.totalChunks, (msg) => {
-                if (channel.readyState === 'open') {
-                  channel.send(JSON.stringify(msg));
-                }
-              });
-            }
-            controller.start();
-
-            controller.onStateChange(async (state) => {
-              if (state === 'cancelled') {
-                cleanupListeners();
-                if (writer) {
-                  await writer.abort().catch(() => {});
-                }
-                reject(new Error('Transfer cancelled'));
-              }
-            });
-
-            onMeta?.({
-              fileId,
-              name: meta.name,
-              size: meta.size,
-              isMetadataStripped: meta.isMetadataStripped,
-              isZeroTrace: meta.isZeroTrace,
-              controller,
-            });
-
-            isInitializingWriter = true;
-            try {
-              const writerOptions: CreateWriterOptions = {
-                ...options,
-                forceMemory: meta.isZeroTrace ? true : options?.forceMemory,
-              };
-              writer = await createDiskWriter(meta, writerOptions);
-            } finally {
-              isInitializingWriter = false;
-            }
-
-            // Flush any chunks received during asynchronous writer setup
-            await flushPending();
-          }
-          return;
-        }
-
-        // --- Binary chunk arriving on primary channel ---
-        let buffer: ArrayBuffer;
-        if (event.data instanceof ArrayBuffer) {
-          buffer = event.data;
-        } else if (event.data instanceof Blob) {
-          buffer = await event.data.arrayBuffer();
-        } else {
-          return;
-        }
-
-        await handleBinaryBuffer(buffer);
-      } catch (err) {
-        cleanupListeners();
-        if (writer) {
-          await writer.abort().catch(() => {});
-        }
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    };
-
-    channel.addEventListener('message', onMessage);
+        },
+      },
+      peerConnection,
+    );
   });
 }
 
