@@ -117,6 +117,7 @@ export class App {
   private currentTheme: ThemeMode = getInitialTheme();
   private dcKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private joinTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private joiningStage: string = 'connecting-server';
   private joiningStageText: string = 'Connecting to server...';
   private wakeLockUnsub: (() => void) | null = null;
   private pendingFileCleanups: Array<() => Promise<void>> = [];
@@ -704,33 +705,52 @@ export class App {
     }
   }
 
+  private armJoinWatchdog(): void {
+    if (this.joinTimeoutTimer) {
+      clearTimeout(this.joinTimeoutTimer);
+      this.joinTimeoutTimer = null;
+    }
+    const isP2pPhase =
+      this.joiningStage === 'negotiating' || this.joiningStage === 'opening-channels';
+    const timeoutMs = isP2pPhase ? 18_000 : 12_000;
+    this.joinTimeoutTimer = setTimeout(() => {
+      this.joinTimeoutTimer = null;
+      if (this.state !== 'joining') return;
+      if (this.joiningStage === 'connecting-server') {
+        this.errorMessage = 'Cannot reach pairing server';
+      } else if (this.joiningStage === 'joining-room') {
+        this.errorMessage =
+          'Room not found. Check the code and ensure the other device is still open.';
+      } else {
+        this.errorMessage =
+          'Peer found, but direct P2P connection failed (check firewall/VPN or use same Wi-Fi).';
+      }
+      this.cleanup();
+      this.transition('error');
+    }, timeoutMs);
+  }
+
   private async handleJoinRoom(code: string): Promise<void> {
     this.cleanup();
     const cleanCode = code.replace(/\s+/g, '').toUpperCase();
     try {
       this.roomCode = cleanCode;
       this.lastConnectedRoomCode = cleanCode;
+      this.joiningStage = 'connecting-server';
       this.joiningStageText = 'Connecting to server...';
       this.transition('joining');
-
-      if (this.joinTimeoutTimer) {
-        clearTimeout(this.joinTimeoutTimer);
-      }
-      this.joinTimeoutTimer = setTimeout(() => {
-        this.joinTimeoutTimer = null;
-        if (this.state === 'joining') {
-          this.errorMessage = 'Room not found or peer disconnected. Check the room code and try again.';
-          this.cleanup();
-          this.transition('error');
-        }
-      }, 12_000);
+      this.armJoinWatchdog();
 
       const events: PeerEvents = {
-        onStageChange: (_stage, label) => {
+        onStageChange: (stage, label) => {
+          this.joiningStage = stage;
           this.joiningStageText = label;
           const labelEl = this.root.querySelector('.radar-status-label');
           if (labelEl) {
             labelEl.textContent = label;
+          }
+          if (this.state === 'joining') {
+            this.armJoinWatchdog();
           }
         },
         onConnected: () => {

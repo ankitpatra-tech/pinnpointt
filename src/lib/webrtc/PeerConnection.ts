@@ -45,6 +45,15 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
+  {
+    urls: [
+      'turn:openrelay.metered.ca:80',
+      'turn:openrelay.metered.ca:443',
+      'turn:openrelay.metered.ca:443?transport=tcp',
+    ],
+    username: 'openrelay',
+    credential: 'openrelay',
+  },
 ];
 
 const CONTROL_CHANNEL_LABEL = 'control';
@@ -233,8 +242,13 @@ export class PeerManager {
           }
           console.warn('[PeerConnection] Signaling error:', err.message);
           if (!this.pc || this.pc.connectionState === 'new') {
-            this.events.onError?.(err);
-            onFail(err);
+            const mapped =
+              err.message.toLowerCase().includes('websocket') ||
+              err.message.toLowerCase().includes('failed to fetch')
+                ? new Error('Cannot reach pairing server')
+                : err;
+            this.events.onError?.(mapped);
+            onFail(mapped);
           }
         },
         onClose: () => {
@@ -269,7 +283,9 @@ export class PeerManager {
         break;
 
       case 'room-not-found': {
-        const err = new Error(msg.message ?? 'Room not found or peer disconnected');
+        const err = new Error(
+          'Room not found. Check the code and ensure the other device is still open.',
+        );
         this.events.onError?.(err);
         onFail(err);
         break;
@@ -343,6 +359,9 @@ export class PeerManager {
   // -----------------------------------------------------------------------
 
   private createPeerConnection(): RTCPeerConnection {
+    this.remoteDescriptionSet = false;
+    this.pendingCandidates = [];
+
     const pc = new RTCPeerConnection({
       iceServers: ICE_SERVERS,
       iceCandidatePoolSize: 2,
@@ -417,7 +436,11 @@ export class PeerManager {
 
     pc.addEventListener('iceconnectionstatechange', () => {
       if (pc.iceConnectionState === 'failed') {
-        this.events.onError?.(new Error('ICE connection failed'));
+        this.events.onError?.(
+          new Error(
+            'Peer found, but direct P2P connection failed (check firewall/VPN or use same Wi-Fi).',
+          ),
+        );
       }
     });
 

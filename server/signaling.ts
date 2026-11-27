@@ -36,7 +36,8 @@ interface IncomingMessage {
 
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
-const HEARTBEAT_INTERVAL_MS = 25_000; // 25 seconds ping-pong to keep cloud reverse proxies (Render, Cloudflare) alive
+const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
+const SERVER_VERSION = 'v2.1';
 const MAX_PEERS_PER_ROOM = 2;
 
 // ---------------------------------------------------------------------------
@@ -250,7 +251,9 @@ function handleMessage(ws: WebSocket, raw: string): void {
       // Explicit join ACK to joiner + peer-joined signal to both peers.
       sendJSON(ws, { type: 'room-joined', room: code });
       for (const peer of room.peers) {
-        sendJSON(peer, { type: 'peer-joined', room: code });
+        if (room.peers.length >= 2 || peer !== ws) {
+          sendJSON(peer, { type: 'peer-joined', room: code });
+        }
       }
       break;
     }
@@ -417,7 +420,8 @@ const server = http.createServer((req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt',
-        version: '0.0.66-beta',
+        version: SERVER_VERSION,
+        appVersion: '0.0.66-beta',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -486,6 +490,9 @@ const heartbeatTimer = setInterval(() => {
     ws.isAlive = false;
     try {
       ws.ping();
+      if (ws.readyState === WebSocket.OPEN) {
+        sendJSON(ws, { type: 'pong' });
+      }
     } catch {
       // Ignored if socket closed during iteration
     }
