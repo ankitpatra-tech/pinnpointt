@@ -23,10 +23,17 @@ import {
 
 export type PeerRole = 'offerer' | 'answerer';
 
+export type PeerConnectionStage =
+  | 'connecting-server'
+  | 'joining-room'
+  | 'negotiating'
+  | 'opening-channels';
+
 export interface PeerEvents {
   onConnected?: () => void;
   onDisconnected?: () => void;
   onError?: (error: Error) => void;
+  onStageChange?: (stage: PeerConnectionStage, label: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -34,22 +41,10 @@ export interface PeerEvents {
 // ---------------------------------------------------------------------------
 
 const ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  {
-    urls: [
-      'stun:openrelay.metered.ca:80',
-      'turn:openrelay.metered.ca:80',
-      'turn:openrelay.metered.ca:443',
-      'turn:openrelay.metered.ca:443?transport=tcp',
-    ],
-    username: 'openrelay',
-    credential: 'openrelay',
-  },
 ];
 
 const CONTROL_CHANNEL_LABEL = 'control';
@@ -154,7 +149,7 @@ export class PeerManager {
    */
   createRoom(code?: string): Promise<string> {
     this.role = 'offerer';
-    this.roomCode = (code || generateRoomCode()).toUpperCase();
+    this.roomCode = (code || generateRoomCode()).replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
 
     return new Promise<string>((resolve, reject) => {
@@ -169,7 +164,7 @@ export class PeerManager {
    */
   joinRoom(code: string): Promise<void> {
     this.role = 'answerer';
-    this.roomCode = code.toUpperCase().trim();
+    this.roomCode = code.replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
 
     return new Promise<void>((resolve, reject) => {
@@ -221,8 +216,13 @@ export class PeerManager {
     onRoomReady: (code: string) => void,
     onFail: (err: Error) => void,
   ): void {
+    this.events.onStageChange?.('connecting-server', 'Connecting to server...');
+
     if (!this.adapter) {
       this.adapter = new HybridSignalingAdapter(this.signalingUrl, {
+        onOpen: () => {
+          this.events.onStageChange?.('joining-room', 'Joining room...');
+        },
         onMessage: (msg: SignalingMessage) => {
           this.handleSignalingMessage(msg, onRoomReady, onFail);
         },
@@ -264,7 +264,19 @@ export class PeerManager {
         onRoomReady(msg.room ?? this.roomCode);
         break;
 
+      case 'room-joined':
+        this.events.onStageChange?.('joining-room', 'Joining room...');
+        break;
+
+      case 'room-not-found': {
+        const err = new Error(msg.message ?? 'Room not found or peer disconnected');
+        this.events.onError?.(err);
+        onFail(err);
+        break;
+      }
+
       case 'peer-joined':
+        this.events.onStageChange?.('negotiating', 'Peer found, negotiating P2P...');
         // A peer joined. If we are the offerer, start the WebRTC handshake.
         if (this.role === 'offerer') {
           this.startAsOfferer().catch((e) => {
@@ -276,6 +288,7 @@ export class PeerManager {
         break;
 
       case 'offer':
+        this.events.onStageChange?.('negotiating', 'Peer found, negotiating P2P...');
         if (this.role === 'answerer' && msg.sdp) {
           this.handleOffer(msg.sdp, onRoomReady).catch((e) => {
             const err = e instanceof Error ? e : new Error(String(e));
@@ -344,6 +357,9 @@ export class PeerManager {
     pc.addEventListener('connectionstatechange', () => {
       console.log(`[PeerConnection] Connection state: ${pc.connectionState}`);
       switch (pc.connectionState) {
+        case 'connecting':
+          this.events.onStageChange?.('opening-channels', 'Opening data channels...');
+          break;
         case 'connected':
           if (this.disconnectGraceTimer) {
             clearTimeout(this.disconnectGraceTimer);
@@ -369,7 +385,15 @@ export class PeerManager {
           try {
             if (this.role === 'offerer' && this.pc) {
               this.pc.restartIce();
-              void this.startAsOfferer().catch(() => {});
+              void this.pc
+                .createOffer({ iceRestart: true })
+                .then((offer) => this.pc?.setLocalDescription(offer))
+                .then(() => {
+                  if (this.pc?.localDescription) {
+                    this.send({ type: 'offer', sdp: this.pc.localDescription.sdp });
+                  }
+                })
+                .catch(() => {});
             }
           } catch {}
           if (!this.disconnectGraceTimer) {

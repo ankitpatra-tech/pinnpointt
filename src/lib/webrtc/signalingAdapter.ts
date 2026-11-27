@@ -49,6 +49,8 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
   private ws: WebSocket | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private joinRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private hasRetriedJoin = false;
   private isClosedManually = false;
   private activeRoomCode = '';
   private isCreateAction = false;
@@ -59,13 +61,19 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
   ) {}
 
   connect(roomCode: string, isCreate: boolean): Promise<void> {
+    const cleanCode = roomCode.replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
-    this.activeRoomCode = roomCode;
+    this.activeRoomCode = cleanCode;
     this.isCreateAction = isCreate;
+    this.hasRetriedJoin = false;
 
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.joinRetryTimer) {
+      clearTimeout(this.joinRetryTimer);
+      this.joinRetryTimer = null;
     }
 
     return new Promise<void>((resolve, reject) => {
@@ -86,7 +94,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
           }, 20_000);
 
           this.events.onOpen?.();
-          this.send({ type: isCreate ? 'create' : 'join', room: roomCode });
+          this.send({ type: isCreate ? 'create' : 'join', room: cleanCode });
           resolve();
         };
 
@@ -104,9 +112,28 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
         ws.addEventListener('message', (event: MessageEvent) => {
           try {
             const msg = JSON.parse(event.data as string) as SignalingMessage;
-            if (msg.type !== 'pong') {
-              this.events.onMessage?.(msg);
+            if (msg.type === 'pong') return;
+
+            if (msg.type === 'room-not-found' && !this.isCreateAction && !this.hasRetriedJoin) {
+              // Retry once after 700ms in case host is mid-reconnect or finishing room creation
+              this.hasRetriedJoin = true;
+              this.joinRetryTimer = setTimeout(() => {
+                this.joinRetryTimer = null;
+                if (!this.isClosedManually && this.ws?.readyState === WebSocket.OPEN) {
+                  this.send({ type: 'join', room: cleanCode });
+                }
+              }, 700);
+              return;
             }
+
+            if (msg.type === 'room-joined' || msg.type === 'peer-joined') {
+              if (this.joinRetryTimer) {
+                clearTimeout(this.joinRetryTimer);
+                this.joinRetryTimer = null;
+              }
+            }
+
+            this.events.onMessage?.(msg);
           } catch {
             // ignore non-JSON messages
           }
@@ -117,9 +144,13 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
             clearInterval(this.heartbeatTimer);
             this.heartbeatTimer = null;
           }
+          if (this.joinRetryTimer) {
+            clearTimeout(this.joinRetryTimer);
+            this.joinRetryTimer = null;
+          }
           if (!this.isClosedManually) {
             this.events.onClose?.();
-            // Automatically attempt reconnect after 1.5s if not manually closed
+            // Automatically attempt reconnect + room re-registration after 1.5s
             if (!this.reconnectTimer) {
               this.reconnectTimer = setTimeout(() => {
                 this.reconnectTimer = null;
@@ -145,6 +176,10 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
 
   close(): void {
     this.isClosedManually = true;
+    if (this.joinRetryTimer) {
+      clearTimeout(this.joinRetryTimer);
+      this.joinRetryTimer = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -181,7 +216,7 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
 
   async connect(roomCode: string, isCreate: boolean): Promise<void> {
     this.isClosedManually = false;
-    this.roomCode = roomCode.toUpperCase().trim();
+    this.roomCode = roomCode.replace(/\s+/g, '').toUpperCase();
     this.isCreate = isCreate;
     this.hasOffered = false;
 

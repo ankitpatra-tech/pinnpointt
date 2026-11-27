@@ -60,6 +60,10 @@ function log(message: string): void {
   console.log(`[${timestamp()}] ${message}`);
 }
 
+function normalizeRoomCode(raw: unknown): string {
+  return typeof raw === 'string' ? raw.replace(/\s+/g, '').toUpperCase() : '';
+}
+
 function sendJSON(ws: WebSocket, data: object): void {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(data));
@@ -129,7 +133,15 @@ function removePeer(ws: WebSocket): void {
   }
 
   if (room.peers.length === 0) {
-    destroyRoom(code);
+    // Allow a 15-second grace window so brief mobile backgrounding / WS reconnects
+    // can re-claim the same room code before destroying it.
+    clearTimeout(room.expiryTimer);
+    room.expiryTimer = setTimeout(() => {
+      const current = rooms.get(code);
+      if (current && current.peers.length === 0) {
+        destroyRoom(code);
+      }
+    }, 15_000);
   } else {
     resetRoomExpiry(code);
   }
@@ -152,8 +164,8 @@ function handleMessage(ws: WebSocket, raw: string): void {
     // --- Room lifecycle ---------------------------------------------------
 
     case 'create': {
-      const code = msg.room;
-      if (!code || typeof code !== 'string') {
+      const code = normalizeRoomCode(msg.room);
+      if (!code) {
         sendJSON(ws, { type: 'error', message: 'Missing room code' });
         return;
       }
@@ -162,9 +174,20 @@ function handleMessage(ws: WebSocket, raw: string): void {
         const existing = rooms.get(code)!;
         existing.peers = existing.peers.filter((p) => p.readyState === WebSocket.OPEN);
         if (existing.peers.length === 0 || existing.peers.includes(ws)) {
-          // Re-claiming an empty or own room (e.g. after network reconnect)
+          // Re-claiming an empty or own room (e.g. after mobile background/network reconnect)
           clearTimeout(existing.expiryTimer);
           rooms.delete(code);
+        } else if (existing.peers.length < MAX_PEERS_PER_ROOM) {
+          // Edge case: peer arrived just ahead of host re-registration
+          existing.peers.unshift(ws);
+          peerRooms.set(ws, code);
+          resetRoomExpiry(code);
+          log(`Room ${code} re-linked with waiting peer (total peers: ${existing.peers.length})`);
+          sendJSON(ws, { type: 'room-created', room: code });
+          for (const peer of existing.peers) {
+            sendJSON(peer, { type: 'peer-joined', room: code });
+          }
+          return;
         } else {
           sendJSON(ws, { type: 'error', message: 'Room already exists' });
           return;
@@ -185,19 +208,31 @@ function handleMessage(ws: WebSocket, raw: string): void {
     }
 
     case 'join': {
-      const code = msg.room;
-      if (!code || typeof code !== 'string') {
+      const code = normalizeRoomCode(msg.room);
+      if (!code) {
         sendJSON(ws, { type: 'error', message: 'Missing room code' });
         return;
       }
       const room = rooms.get(code);
       if (!room) {
-        sendJSON(ws, { type: 'error', message: 'Room not found' });
+        sendJSON(ws, {
+          type: 'room-not-found',
+          room: code,
+          message: 'Room not found or peer disconnected',
+        });
         return;
       }
 
       // Filter out stale/closed sockets before checking occupancy
       room.peers = room.peers.filter((p) => p.readyState === WebSocket.OPEN);
+      if (room.peers.length === 0) {
+        sendJSON(ws, {
+          type: 'room-not-found',
+          room: code,
+          message: 'Room not found or peer disconnected',
+        });
+        return;
+      }
 
       if (room.peers.length >= MAX_PEERS_PER_ROOM && !room.peers.includes(ws)) {
         sendJSON(ws, { type: 'error', message: 'Room is full' });
@@ -212,9 +247,10 @@ function handleMessage(ws: WebSocket, raw: string): void {
 
       log(`Peer joined room ${code} (total peers: ${room.peers.length})`);
 
-      // Notify both peers.
+      // Explicit join ACK to joiner + peer-joined signal to both peers.
+      sendJSON(ws, { type: 'room-joined', room: code });
       for (const peer of room.peers) {
-        sendJSON(peer, { type: 'peer-joined' });
+        sendJSON(peer, { type: 'peer-joined', room: code });
       }
       break;
     }
@@ -337,9 +373,10 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+    const noCache = ext === '.html' || pathname === '/sw.js' || pathname === '/manifest.json';
     res.writeHead(200, {
       'Content-Type': contentType,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+      'Cache-Control': noCache ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable',
     });
     fs.createReadStream(filePath).pipe(res);
     return true;
@@ -351,7 +388,10 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
       ? path.join(distDir, 'index.html')
       : path.join(distDir, 'about.html');
     if (fs.existsSync(fallbackFile)) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      });
       fs.createReadStream(fallbackFile).pipe(res);
       return true;
     }
@@ -361,6 +401,16 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
 }
 
 const server = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
   if (req.url === '/health' || req.url === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(

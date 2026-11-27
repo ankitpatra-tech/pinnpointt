@@ -506,12 +506,12 @@ async function run(): Promise<void> {
       inp.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    // Type 6-digit code into inline Join input on unified Connect & Pre-Queue view
-    console.log(`Entering 6-digit code ${digits} into inline Join input...`);
+    // Type space-formatted 6-digit code ("ABC 123") into inline Join input to verify whitespace normalization
+    console.log(`Entering formatted code "${digits.slice(0, 3)} ${digits.slice(3)}" into inline Join input...`);
     await pageReceiver.waitForSelector('.quick-join-input', { timeout: 5000 });
     await pageReceiver.evaluate((code: string) => {
       const inp = document.querySelector('.quick-join-input') as HTMLInputElement;
-      inp.value = code;
+      inp.value = `${code.slice(0, 3)} ${code.slice(3)}`;
       inp.dispatchEvent(new Event('input', { bubbles: true }));
     }, digits);
 

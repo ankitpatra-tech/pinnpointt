@@ -15,7 +15,12 @@ if ('serviceWorker' in navigator) {
     }
   } else {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => {
+          void reg.update().catch(() => {});
+        })
+        .catch(() => {});
     });
   }
 }
@@ -23,18 +28,18 @@ if ('serviceWorker' in navigator) {
 // Handle ?room= or #room= parameter for QR code deep links
 function getRoomFromURL(): string | null {
   const params = new URLSearchParams(window.location.search);
-  const qRoom = params.get('room');
-  if (qRoom && /^[A-Za-z0-9]{4,8}$/.test(qRoom.trim())) {
-    return qRoom.trim().toUpperCase();
+  const qRoom = params.get('room')?.replace(/\s+/g, '').toUpperCase();
+  if (qRoom && /^[A-Z0-9]{4,8}$/.test(qRoom)) {
+    return qRoom;
   }
   const hash = window.location.hash.replace(/^#/, '');
   if (hash) {
     const hashParams = new URLSearchParams(hash);
-    const hRoom = hashParams.get('room');
-    if (hRoom && /^[A-Za-z0-9]{4,8}$/.test(hRoom.trim())) {
-      return hRoom.trim().toUpperCase();
+    const hRoom = hashParams.get('room')?.replace(/\s+/g, '').toUpperCase();
+    if (hRoom && /^[A-Z0-9]{4,8}$/.test(hRoom)) {
+      return hRoom;
     }
-    const directMatch = hash.match(/^([A-Za-z0-9]{6})$/);
+    const directMatch = hash.replace(/\s+/g, '').match(/^([A-Za-z0-9]{6})$/);
     if (directMatch) return directMatch[1].toUpperCase();
   }
   return null;

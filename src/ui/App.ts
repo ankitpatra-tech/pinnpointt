@@ -116,6 +116,8 @@ export class App {
   private errorMessage: string = 'Connection lost.';
   private currentTheme: ThemeMode = getInitialTheme();
   private dcKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private joinTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private joiningStageText: string = 'Connecting to server...';
   private wakeLockUnsub: (() => void) | null = null;
   private pendingFileCleanups: Array<() => Promise<void>> = [];
   private virtualDrive: VirtualDriveManager | null = null;
@@ -150,7 +152,7 @@ export class App {
   }
 
   public joinWithCode(code: string): void {
-    this.handleJoinRoom(code);
+    this.handleJoinRoom(code.replace(/\s+/g, '').toUpperCase());
   }
 
   private getRoomJoinUrl(): string {
@@ -350,11 +352,8 @@ export class App {
           myDeviceName: this.myUsername || 'Your Device',
           targetName: this.peerUsername && this.peerUsername !== 'Other Device' ? this.peerUsername : undefined,
           roomCode: currentRoom,
-          statusPrimary:
-            this.peerUsername && this.peerUsername !== 'Other Device'
-              ? `Searching for ${this.peerUsername}...`
-              : `Searching for Room ${currentRoom}...`,
-          statusSecondary: 'Opening P2P DataChannel...',
+          statusPrimary: this.joiningStageText,
+          subMessage: 'Waiting for direct peer handshake...',
           onRetryNow: () => {
             this.cleanup();
             void this.handleJoinRoom(currentRoom);
@@ -707,13 +706,38 @@ export class App {
 
   private async handleJoinRoom(code: string): Promise<void> {
     this.cleanup();
+    const cleanCode = code.replace(/\s+/g, '').toUpperCase();
     try {
-      this.roomCode = code;
-      this.lastConnectedRoomCode = code;
+      this.roomCode = cleanCode;
+      this.lastConnectedRoomCode = cleanCode;
+      this.joiningStageText = 'Connecting to server...';
       this.transition('joining');
 
+      if (this.joinTimeoutTimer) {
+        clearTimeout(this.joinTimeoutTimer);
+      }
+      this.joinTimeoutTimer = setTimeout(() => {
+        this.joinTimeoutTimer = null;
+        if (this.state === 'joining') {
+          this.errorMessage = 'Room not found or peer disconnected. Check the room code and try again.';
+          this.cleanup();
+          this.transition('error');
+        }
+      }, 12_000);
+
       const events: PeerEvents = {
+        onStageChange: (_stage, label) => {
+          this.joiningStageText = label;
+          const labelEl = this.root.querySelector('.radar-status-label');
+          if (labelEl) {
+            labelEl.textContent = label;
+          }
+        },
         onConnected: () => {
+          if (this.joinTimeoutTimer) {
+            clearTimeout(this.joinTimeoutTimer);
+            this.joinTimeoutTimer = null;
+          }
           if (this.state !== 'connected') {
             this.transition('connected');
           }
@@ -731,6 +755,10 @@ export class App {
             console.warn('[App] Non-fatal signaling warning during active P2P session:', err);
             return;
           }
+          if (this.joinTimeoutTimer) {
+            clearTimeout(this.joinTimeoutTimer);
+            this.joinTimeoutTimer = null;
+          }
           this.lastConnectedRoomCode = this.roomCode || this.lastConnectedRoomCode;
           this.errorMessage = err.message || 'Direct connection failed.';
           this.cleanup();
@@ -743,8 +771,12 @@ export class App {
         this.attachDataChannel(controlChannel, fileChannel);
       });
 
-      await this.peer.joinRoom(code);
+      await this.peer.joinRoom(cleanCode);
     } catch (e) {
+      if (this.joinTimeoutTimer) {
+        clearTimeout(this.joinTimeoutTimer);
+        this.joinTimeoutTimer = null;
+      }
       this.errorMessage = e instanceof Error ? e.message : 'Failed to join room.';
       this.cleanup();
       this.transition('error');
@@ -1346,6 +1378,10 @@ export class App {
       if (fn) void fn().catch(() => {});
     }
 
+    if (this.joinTimeoutTimer) {
+      clearTimeout(this.joinTimeoutTimer);
+      this.joinTimeoutTimer = null;
+    }
     if (this.dcKeepaliveTimer) {
       clearInterval(this.dcKeepaliveTimer);
       this.dcKeepaliveTimer = null;

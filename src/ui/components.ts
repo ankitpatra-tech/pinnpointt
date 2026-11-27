@@ -829,7 +829,7 @@ export function createRoomDisplay(
       type: 'text',
       className: 'quick-join-input mono',
       placeholder: 'ABC 123',
-      maxlength: '6',
+      maxlength: '12',
       autocomplete: 'off',
       'aria-label': 'Enter 6-character room code',
     }) as HTMLInputElement;
@@ -841,7 +841,7 @@ export function createRoomDisplay(
     });
 
     const submitQuick = () => {
-      const val = quickInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const val = quickInput.value.replace(/\s+/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (val.length === 6) {
         onJoinCode(val);
       } else {
@@ -2822,7 +2822,7 @@ export function createRadarCanvas(opts: RadarCanvasOptions): HTMLElement {
 // ─── Session Ended / Disconnection Glass Card ───────
 
 export function createErrorView(
-  _message: string,
+  message: string,
   onReturnHome: () => void,
   onCreateNewRoom?: () => void
 ): HTMLElement {
@@ -2837,14 +2837,15 @@ export function createErrorView(
     <span class="session-ended-icon-orb">${iconLinkBroken({ size: 28 })}</span>
   `;
 
+  const isDisconnect = !message || message.includes('interrupted') || message.includes('left the room');
   const headline = el('h2', {
     className: 'session-ended-title',
-    textContent: 'Session Ended',
+    textContent: isDisconnect ? 'Session Ended' : 'Connection Failed',
   });
 
   const subtext = el('p', {
     className: 'session-ended-subtext',
-    textContent: 'Peer closed the connection. Checkpoints saved.',
+    textContent: isDisconnect ? 'Peer closed the connection. Checkpoints saved.' : message,
   });
 
   const actions = el('div', { className: 'session-ended-actions' });
