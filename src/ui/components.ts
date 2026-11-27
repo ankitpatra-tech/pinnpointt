@@ -2755,6 +2755,7 @@ export interface RadarCanvasOptions {
   statusPrimary?: string;
   statusSecondary?: string;
   subMessage?: string;
+  telemetryText?: string;
   isError?: boolean;
   onRetryNow?: () => void;
   onReturnHome: () => void;
@@ -2794,6 +2795,12 @@ export function createRadarCanvas(opts: RadarCanvasOptions): HTMLElement {
     const subMsg = el('p', { className: 'radar-sub-msg text-xs muted', textContent: opts.subMessage });
     statusWrap.append(subMsg);
   }
+
+  const telemetryLine = el('p', {
+    className: 'radar-telemetry mono tabular-nums text-xs muted',
+    textContent: opts.telemetryText || 'ICE: new · DC: 0/2 · Local: none · Remote: none',
+  });
+  statusWrap.append(telemetryLine);
 
   const actions = el('div', { className: 'radar-actions' });
 

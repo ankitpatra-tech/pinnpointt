@@ -119,6 +119,7 @@ export class App {
   private joinTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private joiningStage: string = 'connecting-server';
   private joiningStageText: string = 'Connecting to server...';
+  private telemetryText: string = 'ICE: new · DC: 0/2 · Local: none · Remote: none';
   private wakeLockUnsub: (() => void) | null = null;
   private pendingFileCleanups: Array<() => Promise<void>> = [];
   private virtualDrive: VirtualDriveManager | null = null;
@@ -355,6 +356,7 @@ export class App {
           roomCode: currentRoom,
           statusPrimary: this.joiningStageText,
           subMessage: 'Waiting for direct peer handshake...',
+          telemetryText: this.telemetryText,
           onRetryNow: () => {
             this.cleanup();
             void this.handleJoinRoom(currentRoom);
@@ -663,9 +665,35 @@ export class App {
     if (this.state !== 'creating') {
       this.transition('creating');
     }
+    this.joiningStage = 'connecting-server';
+    this.joiningStageText = 'Waiting for peer...';
+    this.telemetryText = 'ICE: new · DC: 0/2 · Local: none · Remote: none';
     try {
       const events: PeerEvents = {
+        onStageChange: (stage, label) => {
+          this.joiningStage = stage;
+          this.joiningStageText = label;
+          if ((stage === 'negotiating' || stage === 'opening-channels') && this.state === 'creating') {
+            this.transition('joining');
+            this.armJoinWatchdog();
+          } else {
+            const labelEl = this.root.querySelector('.radar-status-label');
+            if (labelEl) labelEl.textContent = label;
+            if (this.state === 'joining') {
+              this.armJoinWatchdog();
+            }
+          }
+        },
+        onTelemetry: (line) => {
+          this.telemetryText = line;
+          const el = this.root.querySelector('.radar-telemetry');
+          if (el) el.textContent = line;
+        },
         onConnected: () => {
+          if (this.joinTimeoutTimer) {
+            clearTimeout(this.joinTimeoutTimer);
+            this.joinTimeoutTimer = null;
+          }
           if (this.state !== 'connected') {
             this.transition('connected');
           }
@@ -682,6 +710,10 @@ export class App {
           if (this.state === 'connected') {
             console.warn('[App] Non-fatal signaling warning during active P2P session:', err);
             return;
+          }
+          if (this.joinTimeoutTimer) {
+            clearTimeout(this.joinTimeoutTimer);
+            this.joinTimeoutTimer = null;
           }
           this.lastConnectedRoomCode = this.roomCode || this.lastConnectedRoomCode;
           this.errorMessage = err.message || 'Direct connection failed.';
@@ -710,9 +742,7 @@ export class App {
       clearTimeout(this.joinTimeoutTimer);
       this.joinTimeoutTimer = null;
     }
-    const isP2pPhase =
-      this.joiningStage === 'negotiating' || this.joiningStage === 'opening-channels';
-    const timeoutMs = isP2pPhase ? 18_000 : 12_000;
+    const timeoutMs = 15_000;
     this.joinTimeoutTimer = setTimeout(() => {
       this.joinTimeoutTimer = null;
       if (this.state !== 'joining') return;
@@ -723,7 +753,7 @@ export class App {
           'Room not found. Check the code and ensure the other device is still open.';
       } else {
         this.errorMessage =
-          'Peer found, but direct P2P connection failed (check firewall/VPN or use same Wi-Fi).';
+          'Direct P2P connection was blocked by your network or browser. Turn off VPN / Brave Shields, or connect both devices to the same Wi-Fi or mobile hotspot.';
       }
       this.cleanup();
       this.transition('error');
@@ -738,6 +768,7 @@ export class App {
       this.lastConnectedRoomCode = cleanCode;
       this.joiningStage = 'connecting-server';
       this.joiningStageText = 'Connecting to server...';
+      this.telemetryText = 'ICE: new · DC: 0/2 · Local: none · Remote: none';
       this.transition('joining');
       this.armJoinWatchdog();
 
@@ -752,6 +783,11 @@ export class App {
           if (this.state === 'joining') {
             this.armJoinWatchdog();
           }
+        },
+        onTelemetry: (line) => {
+          this.telemetryText = line;
+          const el = this.root.querySelector('.radar-telemetry');
+          if (el) el.textContent = line;
         },
         onConnected: () => {
           if (this.joinTimeoutTimer) {

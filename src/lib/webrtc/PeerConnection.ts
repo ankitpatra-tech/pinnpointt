@@ -29,32 +29,38 @@ export type PeerConnectionStage =
   | 'negotiating'
   | 'opening-channels';
 
+export interface PeerTelemetry {
+  iceConnectionState: string;
+  openDataChannels: number;
+  localCandidateTypes: string[];
+  remoteCandidateTypes: string[];
+}
+
 export interface PeerEvents {
   onConnected?: () => void;
   onDisconnected?: () => void;
   onError?: (error: Error) => void;
   onStageChange?: (stage: PeerConnectionStage, label: string) => void;
+  onTelemetry?: (line: string, data: PeerTelemetry) => void;
 }
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
+// 100% free-forever, pure direct P2P STUN-only ICE configuration (no TURN relays)
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
-  {
-    urls: [
-      'turn:openrelay.metered.ca:80',
-      'turn:openrelay.metered.ca:443',
-      'turn:openrelay.metered.ca:443?transport=tcp',
-    ],
-    username: 'openrelay',
-    credential: 'openrelay',
-  },
 ];
+
+function extractCandidateType(candidateStr?: string): string | null {
+  if (!candidateStr) return null;
+  const match = candidateStr.match(/\btyp\s+(\S+)/);
+  return match ? match[1] : null;
+}
 
 const CONTROL_CHANNEL_LABEL = 'control';
 const FILE_CHANNEL_LABEL = 'file';
@@ -83,6 +89,9 @@ export class PeerManager {
   private remoteDescriptionSet = false;
   private isClosedManually = false;
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private iceRestartAttempts = 0;
+  private localCandidateTypes = new Set<string>();
+  private remoteCandidateTypes = new Set<string>();
 
   constructor(signalingUrl: string, events?: PeerEvents, adapter?: SignalingAdapter) {
     this.signalingUrl = signalingUrl;
@@ -358,9 +367,30 @@ export class PeerManager {
   // WebRTC negotiation
   // -----------------------------------------------------------------------
 
+  private emitTelemetry(): void {
+    const iceConnectionState = this.pc?.iceConnectionState || 'new';
+    const openDataChannels =
+      (this.controlChannel?.readyState === 'open' ? 1 : 0) +
+      (this.fileChannel?.readyState === 'open' ? 1 : 0);
+    const localTypes = Array.from(this.localCandidateTypes);
+    const remoteTypes = Array.from(this.remoteCandidateTypes);
+    const line = `ICE: ${iceConnectionState} · DC: ${openDataChannels}/2 · Local: ${
+      localTypes.length > 0 ? localTypes.join(',') : 'none'
+    } · Remote: ${remoteTypes.length > 0 ? remoteTypes.join(',') : 'none'}`;
+    this.events.onTelemetry?.(line, {
+      iceConnectionState,
+      openDataChannels,
+      localCandidateTypes: localTypes,
+      remoteCandidateTypes: remoteTypes,
+    });
+  }
+
   private createPeerConnection(): RTCPeerConnection {
     this.remoteDescriptionSet = false;
     this.pendingCandidates = [];
+    this.iceRestartAttempts = 0;
+    this.localCandidateTypes.clear();
+    this.remoteCandidateTypes.clear();
 
     const pc = new RTCPeerConnection({
       iceServers: ICE_SERVERS,
@@ -369,6 +399,11 @@ export class PeerManager {
 
     pc.addEventListener('icecandidate', (event) => {
       if (event.candidate) {
+        const typ = extractCandidateType(event.candidate.candidate);
+        if (typ) {
+          this.localCandidateTypes.add(typ);
+          this.emitTelemetry();
+        }
         this.send({ type: 'ice-candidate', candidate: event.candidate.toJSON() });
       }
     });
@@ -378,17 +413,18 @@ export class PeerManager {
       switch (pc.connectionState) {
         case 'connecting':
           this.events.onStageChange?.('opening-channels', 'Opening data channels...');
+          this.emitTelemetry();
           break;
         case 'connected':
           if (this.disconnectGraceTimer) {
             clearTimeout(this.disconnectGraceTimer);
             this.disconnectGraceTimer = null;
           }
+          this.emitTelemetry();
           this.maybeNotifyConnected();
           break;
         case 'disconnected':
-          // Disconnected is transient in WebRTC during heavy bandwidth saturation or ICE re-checks.
-          // Give ICE 8 seconds to re-verify or reconnect before triggering onDisconnected.
+          this.emitTelemetry();
           if (!this.disconnectGraceTimer) {
             this.disconnectGraceTimer = setTimeout(() => {
               this.disconnectGraceTimer = null;
@@ -400,9 +436,11 @@ export class PeerManager {
           }
           break;
         case 'failed':
-          console.warn('[PeerConnection] Connection state failed. Attempting ICE restart...');
-          try {
-            if (this.role === 'offerer' && this.pc) {
+          this.emitTelemetry();
+          if (this.role === 'offerer' && this.pc && this.iceRestartAttempts < 1) {
+            this.iceRestartAttempts += 1;
+            console.warn('[PeerConnection] Connection state failed. Attempting 1 ICE restart...');
+            try {
               this.pc.restartIce();
               void this.pc
                 .createOffer({ iceRestart: true })
@@ -413,15 +451,13 @@ export class PeerManager {
                   }
                 })
                 .catch(() => {});
-            }
-          } catch {}
-          if (!this.disconnectGraceTimer) {
-            this.disconnectGraceTimer = setTimeout(() => {
-              this.disconnectGraceTimer = null;
-              if (this.pc && (this.pc.connectionState === 'failed' || this.pc.connectionState === 'closed')) {
-                this.events.onDisconnected?.();
-              }
-            }, 8000);
+            } catch {}
+          } else {
+            this.events.onError?.(
+              new Error(
+                'Direct P2P connection was blocked by your network or browser. Turn off VPN / Brave Shields, or connect both devices to the same Wi-Fi or mobile hotspot.',
+              ),
+            );
           }
           break;
         case 'closed':
@@ -435,16 +471,21 @@ export class PeerManager {
     });
 
     pc.addEventListener('iceconnectionstatechange', () => {
+      this.emitTelemetry();
       if (pc.iceConnectionState === 'failed') {
+        if (this.role === 'offerer' && this.iceRestartAttempts < 1) {
+          return; // allow single ICE restart from connectionstatechange failed handler
+        }
         this.events.onError?.(
           new Error(
-            'Peer found, but direct P2P connection failed (check firewall/VPN or use same Wi-Fi).',
+            'Direct P2P connection was blocked by your network or browser. Turn off VPN / Brave Shields, or connect both devices to the same Wi-Fi or mobile hotspot.',
           ),
         );
       }
     });
 
     this.pc = pc;
+    this.emitTelemetry();
     return pc;
   }
 
@@ -507,6 +548,11 @@ export class PeerManager {
   // -----------------------------------------------------------------------
 
   private addIceCandidate(candidate: RTCIceCandidateInit): void {
+    const typ = extractCandidateType(candidate.candidate);
+    if (typ) {
+      this.remoteCandidateTypes.add(typ);
+      this.emitTelemetry();
+    }
     if (!this.pc || !this.remoteDescriptionSet || (this.role === 'answerer' && !this.pc.localDescription)) {
       this.pendingCandidates.push(candidate);
       return;
@@ -548,11 +594,12 @@ export class PeerManager {
 
     const onOpen = () => {
       this.controlChannel = dc;
+      this.emitTelemetry();
       this.maybeNotifyConnected();
     };
 
     if (dc.readyState === 'open') {
-      setTimeout(onOpen, 0);
+      onOpen();
     } else {
       dc.addEventListener('open', onOpen);
     }
@@ -562,6 +609,7 @@ export class PeerManager {
       if (this.controlChannel === dc) {
         this.controlChannel = null;
       }
+      this.emitTelemetry();
       if (!this.isClosedManually) {
         this.events.onDisconnected?.();
       }
@@ -584,11 +632,12 @@ export class PeerManager {
 
     const onOpen = () => {
       this.fileChannel = dc;
+      this.emitTelemetry();
       this.maybeNotifyConnected();
     };
 
     if (dc.readyState === 'open') {
-      setTimeout(onOpen, 0);
+      onOpen();
     } else {
       dc.addEventListener('open', onOpen);
     }
@@ -598,6 +647,7 @@ export class PeerManager {
       if (this.fileChannel === dc) {
         this.fileChannel = null;
       }
+      this.emitTelemetry();
       if (!this.isClosedManually) {
         this.events.onDisconnected?.();
       }
