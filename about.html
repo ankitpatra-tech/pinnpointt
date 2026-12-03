@@ -1,11 +1,21 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#FFFFFF" />
-  <meta name="description" content="PinnPointt — Completely free, private browser-to-browser space to send files of any size and chat live straight between devices. Zero accounts, zero cloud storage." />
-  <title>PinnPointt — Send Anything. Chat Live.</title>
+  <meta name="description" content="PinnPointt. Free, private browser to browser space to send files of any size and chat live straight between devices. Zero accounts, zero cloud storage." />
+  <title>PinnPointt. Send Anything. Chat Live.</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('pinnpointt-theme');
+        var dark = saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg?v=20261113" />
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png?v=20261113" />
@@ -17,7 +27,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/index.css" />
 </head>
-<body class="bg-white text-[#111214] antialiased">
+<body class="bg-white dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0] antialiased">
   <div id="website-root"></div>
   <script type="module" src="/src/website/main.tsx"></script>
 </body>

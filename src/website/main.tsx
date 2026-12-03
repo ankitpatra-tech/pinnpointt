@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Menu, X } from 'lucide-react';
+import { Menu, Moon, Sun, X } from 'lucide-react';
+import { ThemeProvider, useTheme } from '../context/ThemeProvider';
 import { usePerformanceTier } from '../hooks/usePerformanceTier';
 import { openDocModal, type DocTab } from '../ui/legalModal';
 import { MagneticButton } from './components/MagneticButton';
@@ -19,16 +20,17 @@ if (incomingRoom && /^[A-Za-z0-9]{4,8}$/.test(incomingRoom.replace(/\s+/g, '')))
 }
 
 const PinnPointtLogo: React.FC = () => (
-  <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <circle cx="16" cy="16" r="13" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.4" />
-    <path d="M7 16C7 11.0294 11.0294 7 16 7" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-    <path d="M25 16C25 20.9706 20.9706 25 16 25" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-    <circle cx="16" cy="16" r="3.4" fill="#FF4757" />
+  <svg width="26" height="26" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <circle cx="16" cy="16" r="13" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.5" />
+    <path d="M7 16C7 11.0294 11.0294 7 16 7" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+    <path d="M25 16C25 20.9706 20.9706 25 16 25" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+    <circle cx="16" cy="16" r="3.6" fill="#FF4757" />
   </svg>
 );
 
-const WebsiteApp: React.FC = () => {
+const WebsiteShell: React.FC = () => {
   const tier = usePerformanceTier();
+  const { theme, toggleTheme } = useTheme();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wipingToApp, setWipingToApp] = useState(false);
 
@@ -36,6 +38,13 @@ const WebsiteApp: React.FC = () => {
     e.preventDefault();
     if (wipingToApp) return;
     setWipingToApp(true);
+
+    try {
+      window.localStorage.setItem('pinnpointt-theme', theme);
+      window.localStorage.setItem('pinnpointt_theme', theme);
+    } catch {
+      // Ignore storage error
+    }
 
     window.setTimeout(() => {
       window.location.assign('/app');
@@ -47,7 +56,10 @@ const WebsiteApp: React.FC = () => {
   };
 
   return (
-    <div data-performance-tier={tier} className="min-h-screen bg-white text-[#111214]">
+    <div
+      data-performance-tier={tier}
+      className="min-h-screen bg-white dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0] transition-colors duration-200"
+    >
       {/* Silky 300ms Matte Wipe Route Transition into /app */}
       <AnimatePresence>
         {wipingToApp && (
@@ -56,56 +68,94 @@ const WebsiteApp: React.FC = () => {
             initial={{ clipPath: 'circle(0% at 50% 45%)', opacity: 0.96 }}
             animate={{ clipPath: 'circle(150% at 50% 45%)', opacity: 1 }}
             transition={{ duration: tier === 'full' ? 0.3 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[9998] bg-[#111214] pointer-events-none"
+            className="fixed inset-0 z-[9998] bg-[#111214] dark:bg-[#08090B] pointer-events-none"
             aria-hidden="true"
           />
         )}
       </AnimatePresence>
 
-      {/* Minimal Frosted Glass Navbar */}
-      <header className="sticky top-0 z-50 backdrop-blur-md bg-white/80 border-b border-[#E8E6DF]">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12 h-16 flex items-center justify-between gap-2.5 sm:gap-6">
-          <a href="/" className="inline-flex items-center gap-2 text-[#111214] no-underline shrink-0">
+      {/* Sticky Editorial Glass Navbar */}
+      <header className="sticky top-0 z-50 backdrop-blur-md bg-white/80 dark:bg-[#0E0F12]/80 border-b border-[#E8E6DF] dark:border-white/10">
+        <div className="max-w-[1400px] w-[92vw] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
+          <a href="/" className="inline-flex items-center gap-2.5 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0">
             <PinnPointtLogo />
-            <span className="text-[16px] sm:text-[17.5px] font-extrabold tracking-[-0.03em] text-[#111214]">
+            <span className="text-lg font-extrabold tracking-tight text-[#111214] dark:text-[#F5F4F0]">
               PinnPointt
             </span>
-            <span className="text-[10.5px] font-semibold text-[#565961] bg-[#F3EFE6] border border-[#E8E6DF] rounded-full px-2 py-0.5 leading-tight">
-              Beta
+            <span className="hidden sm:inline-flex text-[10px] font-bold tracking-[0.06em] uppercase text-[#52555C] dark:text-[#A1A3AA] bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 rounded-full px-2 py-0.5 leading-tight">
+              BETA
             </span>
           </a>
 
           <nav className="hidden md:flex items-center gap-9" aria-label="Primary Navigation">
             <a
               href="#how-it-works"
-              className="text-[14px] font-medium text-[#565961] hover:text-[#111214] no-underline transition-colors"
+              className="text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
             >
               How it works
             </a>
             <a
               href="#safety"
-              className="text-[14px] font-medium text-[#565961] hover:text-[#111214] no-underline transition-colors"
+              className="text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
             >
               Safety
             </a>
             <a
               href="#roadmap"
-              className="text-[14px] font-medium text-[#565961] hover:text-[#111214] no-underline transition-colors"
+              className="text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
             >
               Roadmap
             </a>
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <MagneticButton
-              href="/app"
-              onClick={navigateToApp}
-              tier={tier}
-              size="sm"
-              dataTestId="nav-start-sharing"
+            {/* Tactile Spring Sun/Moon Toggle */}
+            <motion.button
+              type="button"
+              onClick={toggleTheme}
+              whileTap={{ scale: 0.92 }}
+              data-testid="website-theme-toggle"
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="w-9 h-9 rounded-full bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-colors"
             >
-              Start Sharing
-            </MagneticButton>
+              <AnimatePresence mode="wait" initial={false}>
+                {theme === 'dark' ? (
+                  <motion.span
+                    key="icon-sun"
+                    initial={{ rotate: -60, scale: 0.7, opacity: 0 }}
+                    animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                    exit={{ rotate: 60, scale: 0.7, opacity: 0 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+                    className="inline-flex"
+                  >
+                    <Sun size={15} strokeWidth={2.2} aria-hidden="true" />
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="icon-moon"
+                    initial={{ rotate: 60, scale: 0.7, opacity: 0 }}
+                    animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                    exit={{ rotate: -60, scale: 0.7, opacity: 0 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+                    className="inline-flex"
+                  >
+                    <Moon size={15} strokeWidth={2.2} aria-hidden="true" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </motion.button>
+
+            <div className="hidden sm:inline-flex">
+              <MagneticButton
+                href="/app"
+                onClick={navigateToApp}
+                tier={tier}
+                size="sm"
+                dataTestId="nav-start-sharing"
+              >
+                Start Sharing
+              </MagneticButton>
+            </div>
 
             <button
               id="nav-toggle-btn"
@@ -113,7 +163,7 @@ const WebsiteApp: React.FC = () => {
               onClick={() => setDrawerOpen((o) => !o)}
               aria-label="Toggle navigation menu"
               aria-expanded={drawerOpen}
-              className="nav-mobile-toggle md:hidden w-9 h-9 rounded-xl bg-white border border-[#E8E6DF] text-[#111214] inline-flex items-center justify-center cursor-pointer"
+              className="nav-mobile-toggle md:hidden w-9 h-9 rounded-xl bg-white dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer"
             >
               {drawerOpen ? <X size={17} /> : <Menu size={17} />}
             </button>
@@ -128,7 +178,7 @@ const WebsiteApp: React.FC = () => {
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.18 }}
-              className="mobile-open md:hidden overflow-hidden bg-white border-t border-[#E8E6DF] px-6 py-2 flex flex-col"
+              className="mobile-open md:hidden overflow-hidden bg-white dark:bg-[#0E0F12] border-t border-[#E8E6DF] dark:border-white/10 px-6 py-2 flex flex-col"
               aria-label="Mobile Navigation"
             >
               {[
@@ -140,7 +190,7 @@ const WebsiteApp: React.FC = () => {
                   key={href}
                   href={href}
                   onClick={() => setDrawerOpen(false)}
-                  className="py-3 text-[14.5px] font-medium text-[#111214] no-underline border-b border-[#E8E6DF] last:border-b-0"
+                  className="py-3 text-[14.5px] font-medium text-[#111214] dark:text-[#F5F4F0] no-underline border-b border-[#E8E6DF] dark:border-white/10 last:border-b-0"
                 >
                   {label}
                 </a>
@@ -155,7 +205,7 @@ const WebsiteApp: React.FC = () => {
         <ProductStorySection tier={tier} />
         <SafetySection tier={tier} />
         <RoadmapSection tier={tier} />
-        <FaqFounderFooter tier={tier} onOpenModal={handleOpenModal} />
+        <FaqFounderFooter tier={tier} onStartSharing={navigateToApp} onOpenModal={handleOpenModal} />
       </main>
     </div>
   );
@@ -163,5 +213,9 @@ const WebsiteApp: React.FC = () => {
 
 const rootEl = document.getElementById('website-root');
 if (rootEl) {
-  createRoot(rootEl).render(<WebsiteApp />);
+  createRoot(rootEl).render(
+    <ThemeProvider>
+      <WebsiteShell />
+    </ThemeProvider>,
+  );
 }

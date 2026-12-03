@@ -1,20 +1,9 @@
 @import "tailwindcss";
 @import "./styles/modal.css";
 
-@theme {
-  --color-gallery: #FFFFFF;
-  --color-sand: #F3EFE6;
-  --color-cobalt: #2546FF;
-  --color-butter: #FFE66D;
-  --color-coral: #FF4757;
-  --color-studio: #111214;
-  --color-ice: #F0F4FF;
-  --color-cream: #FAF6EC;
-  --color-cream-border: #EBE4D1;
-  --color-border-hairline: #E8E6DF;
-  --color-ink: #111214;
-  --color-slate: #565961;
+@custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-serif: "Instrument Serif", Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -28,6 +17,11 @@
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   }
 
+  html.dark {
+    background-color: #0E0F12;
+    color: #F5F4F0;
+  }
+
   body {
     margin: 0;
     background-color: #FFFFFF;
@@ -39,8 +33,13 @@
     overflow-x: hidden;
   }
 
+  html.dark body {
+    background-color: #0E0F12;
+    color: #F5F4F0;
+  }
+
   h1, h2, h3, h4 {
-    letter-spacing: -0.025em;
+    letter-spacing: -0.03em;
   }
 }
 

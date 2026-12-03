@@ -48,8 +48,8 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
 
   const baseStyles =
     variant === 'primary'
-      ? 'bg-[#111214] text-white hover:bg-[#23252A] border border-[#111214]'
-      : 'bg-transparent text-[#565961] hover:text-[#111214] border border-transparent hover:bg-[#111214]/[0.04]';
+      ? 'bg-[#111214] text-white hover:bg-[#23252A] border border-[#111214] dark:bg-[#F5F4F0] dark:text-[#0E0F12] dark:hover:bg-white dark:border-[#F5F4F0]'
+      : 'bg-transparent text-[#52555C] hover:text-[#111214] dark:text-[#A1A3AA] dark:hover:text-[#F5F4F0] border border-transparent hover:bg-[#111214]/[0.04] dark:hover:bg-white/[0.06]';
 
   const sizeStyles =
     size === 'sm' ? 'px-4 py-2 text-[13.5px] gap-1.5' : 'px-6 py-3.5 text-[15px] gap-2';

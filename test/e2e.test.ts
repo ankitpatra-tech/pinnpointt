@@ -255,6 +255,7 @@ async function run(): Promise<void> {
     });
 
     await pageWebsite.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+    await pageWebsite.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
     await pageWebsite.goto('http://127.0.0.1:5174/', { waitUntil: 'networkidle0' });
     await pageWebsite.waitForSelector('.hero-title');
 
@@ -275,7 +276,7 @@ async function run(): Promise<void> {
       const marginChips = document.querySelectorAll('[data-testid="hero-margin-chip"]').length;
       const storySection = document.querySelector('#how-it-works') as HTMLElement | null;
       const storyBg = storySection ? getComputedStyle(storySection).backgroundColor : '';
-      const beatCount = document.querySelectorAll('.story-beat-btn').length;
+      const stickyChapterExists = document.querySelector('[data-testid="sticky-story-chapter"]') !== null;
       const roadmapSection = document.querySelector('#roadmap') as HTMLElement | null;
       const roadmapBg = roadmapSection ? getComputedStyle(roadmapSection).backgroundColor : '';
       const roadmapCols = document.querySelectorAll('.wc-roadmap-col').length;
@@ -285,8 +286,6 @@ async function run(): Promise<void> {
       const navWidth = document.querySelector('header > div')?.getBoundingClientRect().width || 0;
       const safetySection = document.querySelector('#safety') as HTMLElement | null;
       const safetyBg = safetySection ? getComputedStyle(safetySection).backgroundColor : '';
-      const xrayStageBg = getComputedStyle(document.querySelector('#xray-privacy-stage')!).backgroundColor;
-      const sandboxBg = getComputedStyle(document.querySelector('#threat-sandbox')!).backgroundColor;
       const coloredSafetyPills = safetySection
         ? Array.from(safetySection.querySelectorAll('span')).filter((el) => {
             const cls = el.className || '';
@@ -303,22 +302,21 @@ async function run(): Promise<void> {
         startBtnBg,
         marginChips,
         storyBg,
+        stickyChapterExists,
         roadmapBg,
         founderCardBg,
         navWidth,
         safetyBg,
-        xrayStageBg,
-        sandboxBg,
         coloredSafetyPills,
         perfTier,
         hasGoogleSans: htmlContent.includes('Google Sans') || bodyFont.includes('Google Sans'),
+        hasEmOrEnDash: /[\u2013\u2014]/.test(bodyText),
         hasLiteralArrow: bodyText.includes('->'),
         hasSingleTPinnPoint: /\bPinnPoint\b/.test(bodyText),
         hasLeakedEmail: htmlContent.toLowerCase().includes('gmail.com') || htmlContent.toLowerCase().includes('mailto:'),
         hasHeroFreeBadge: bodyText.includes('Free forever'),
         navLinks,
         h1,
-        beatCount,
         roadmapCols,
         founderSignoff,
       };
@@ -331,16 +329,16 @@ async function run(): Promise<void> {
       siteAudit.roadmapBg !== 'rgb(240, 244, 255)' ||
       siteAudit.founderCardBg !== 'rgb(250, 246, 236)'
     ) {
-      throw new Error(`Expected chapter color identity (#FFFFFF/#F3EFE6/#111214/#F0F4FF/#FAF6EC), got: ${JSON.stringify(siteAudit)}`);
+      throw new Error(`Expected Light Mode palette (#FFFFFF/#F3EFE6/#111214/#F0F4FF/#FAF6EC), got: ${JSON.stringify(siteAudit)}`);
     }
-    if (siteAudit.navWidth < 1260 || siteAudit.marginChips !== 5) {
-      throw new Error(`Expected max-w-7xl width and 5 desktop margin chips, got width=${siteAudit.navWidth}, chips=${siteAudit.marginChips}`);
+    if (siteAudit.navWidth < 1300 || siteAudit.marginChips !== 0 || !siteAudit.stickyChapterExists) {
+      throw new Error(`Expected wide stage (>=1300px), zero margin chips, and sticky chapter: ${JSON.stringify(siteAudit)}`);
     }
     if (siteAudit.startBtnBg !== 'rgb(17, 18, 20)') {
       throw new Error(`Expected Matte Ink Black #111214 Start Sharing button, got: ${siteAudit.startBtnBg}`);
     }
-    if (siteAudit.xrayStageBg !== 'rgba(0, 0, 0, 0)' || siteAudit.sandboxBg !== 'rgba(0, 0, 0, 0)' || siteAudit.coloredSafetyPills !== 0) {
-      throw new Error(`Expected unboxed Studio-Black Safety section with zero outer boxes or colored pills, got: ${JSON.stringify(siteAudit)}`);
+    if (siteAudit.coloredSafetyPills !== 0) {
+      throw new Error(`Expected zero colored pills in Safety section, got: ${siteAudit.coloredSafetyPills}`);
     }
     if (
       siteAudit.serifCount !== 2 ||
@@ -351,16 +349,16 @@ async function run(): Promise<void> {
     ) {
       throw new Error(`Expected Plus Jakarta Sans, 2 Instrument Serif moments, JetBrains Mono, and zero Google Sans: ${JSON.stringify(siteAudit)}`);
     }
-    if (siteAudit.hasLiteralArrow || siteAudit.hasSingleTPinnPoint || siteAudit.hasLeakedEmail) {
-      throw new Error(`Banned raw arrow, spelling typo, or email leak found: ${JSON.stringify(siteAudit)}`);
+    if (siteAudit.hasEmOrEnDash || siteAudit.hasLiteralArrow || siteAudit.hasSingleTPinnPoint || siteAudit.hasLeakedEmail) {
+      throw new Error(`Banned em/en dash, arrow, typo, or email leak found: ${JSON.stringify(siteAudit)}`);
     }
-    if (!siteAudit.hasHeroFreeBadge || siteAudit.navLinks.length !== 3 || siteAudit.beatCount !== 3 || siteAudit.roadmapCols !== 3) {
+    if (!siteAudit.hasHeroFreeBadge || siteAudit.navLinks.length !== 3 || siteAudit.roadmapCols !== 3) {
       throw new Error(`Unexpected homepage structure counts: ${JSON.stringify(siteAudit)}`);
     }
-    if (!siteAudit.founderSignoff.includes('Ankit Patra — Creator of PinnPointt')) {
+    if (!siteAudit.founderSignoff.includes('Ankit Patra, Creator of PinnPointt')) {
       throw new Error(`Unexpected Founder signoff: ${siteAudit.founderSignoff}`);
     }
-    console.log(`✓ Verified chapter-blocked homepage (${siteAudit.h1}, marginChips=${siteAudit.marginChips}, serifCount=${siteAudit.serifCount}, pills=0)`);
+    console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, dashes=0, marginChips=0, serifCount=2)`);
 
     // Test Interactive Hero Demo Buttons
     await pageWebsite.click('[data-testid="demo-send-message"]');
@@ -375,18 +373,18 @@ async function run(): Promise<void> {
     );
     console.log('✓ Verified Hero interactive message & 4K video transfer demos.');
 
-    // Test Movement 2: 3-Beat Scroll/Click Product Story
+    // Test Movement 2: Sticky 3-Step Product Story
     await pageWebsite.click('[data-story-beat="02"]');
     await pageWebsite.waitForSelector('[data-testid="story-visual-02"]', { timeout: 2500 });
     await pageWebsite.click('[data-story-beat="03"]');
     await pageWebsite.waitForSelector('[data-testid="story-visual-03"]', { timeout: 2500 });
     const beat03Text = await pageWebsite.$eval('[data-testid="story-visual-03"]', (el) => el.textContent || '');
     if (!beat03Text.includes('0 bytes stored')) {
-      throw new Error(`Story Beat 03 missing zero-trace dissolve state: ${beat03Text}`);
+      throw new Error(`Story Step 03 missing zero-trace dissolve state: ${beat03Text}`);
     }
     await pageWebsite.click('[data-story-beat="01"]');
     await pageWebsite.waitForSelector('[data-testid="story-visual-01"]', { timeout: 2500 });
-    console.log('✓ Verified Warm Sand 3-Beat Product Story transitions (01 -> 02 -> 03).');
+    console.log('✓ Verified Sticky 3-Step Story progression & jump clicks (01 -> 02 -> 03).');
 
     await pageWebsite.evaluate(async () => {
       for (const id of ['#how-it-works', '#safety', '#roadmap', '#faq', '#developer-note']) {
@@ -408,10 +406,10 @@ async function run(): Promise<void> {
     console.log('✓ Verified zero stuck opacity: 0 headings across all sections.');
 
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_final_1440p.png'), fullPage: true });
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_light_1440p.png'), fullPage: true });
     } catch {}
 
-    // Test Unboxed Interactive X-Ray Privacy Lens & Tactile 4-Card File Deck
+    // Test Unboxed Interactive Dual-Layer X-Ray Privacy Lens & Tactile 4-Card File Deck
     await pageWebsite.waitForSelector('#xray-privacy-stage');
     await pageWebsite.evaluate(() => {
       document.querySelector('#safety')?.scrollIntoView({ behavior: 'instant', block: 'start' });
@@ -434,7 +432,7 @@ async function run(): Promise<void> {
     if (!cipherCheck.lensLeft.includes('25') || !cipherCheck.cipherText.includes('9f#K2')) {
       throw new Error(`X-Ray Privacy Lens failed pointer tracking or cipher check: ${JSON.stringify(cipherCheck)}`);
     }
-    console.log(`✓ Verified Interactive X-Ray Privacy Lens (left=${cipherCheck.lensLeft}, cipher=${cipherCheck.cipherText}).`);
+    console.log(`✓ Verified Dual-Layer X-Ray Privacy Lens (left=${cipherCheck.lensLeft}, cipher=${cipherCheck.cipherText}).`);
 
     await pageWebsite.waitForSelector('#threat-sandbox');
     const sandboxButtons = await pageWebsite.$$eval('.sandbox-btn', (els) => els.length);
@@ -447,25 +445,61 @@ async function run(): Promise<void> {
       throw new Error(`Safety deck failed to flag double-extension: ${sandboxBadge}`);
     }
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_final_xray_1440p.png') });
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_xray_1440p.png') });
     } catch {}
-    console.log('✓ Verified Tactile 4-Card File Deck scan & pill-free readout.');
+    console.log('✓ Verified Tactile 4-Card File Deck scan & dash-free readout.');
 
-    // Verify Private Contact Form & 2/week Rate Limit on Tactile Pop Minimal website
-    console.log('Testing Private Contact Modal & 2/week API relay...');
+    // Test Editorial Dark Mode Toggle & Full Token Palette
+    await pageWebsite.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    });
+    await pageWebsite.click('[data-testid="website-theme-toggle"]');
+    await new Promise((r) => setTimeout(r, 300));
+    const darkAudit = await pageWebsite.evaluate(() => ({
+      hasDarkClass: document.documentElement.classList.contains('dark'),
+      heroBg: getComputedStyle(document.body).backgroundColor,
+      storyBg: getComputedStyle(document.querySelector('#how-it-works')!).backgroundColor,
+      safetyBg: getComputedStyle(document.querySelector('#safety')!).backgroundColor,
+      roadmapBg: getComputedStyle(document.querySelector('#roadmap')!).backgroundColor,
+      founderBg: getComputedStyle(document.querySelector('[data-testid="founder-stationery-card"]')!).backgroundColor,
+      startBtnBg: getComputedStyle(document.querySelector('[data-testid="hero-start-sharing"]')!).backgroundColor,
+    }));
+    if (
+      !darkAudit.hasDarkClass ||
+      darkAudit.heroBg !== 'rgb(14, 15, 18)' ||
+      darkAudit.storyBg !== 'rgb(21, 22, 26)' ||
+      darkAudit.safetyBg !== 'rgb(8, 9, 11)' ||
+      darkAudit.roadmapBg !== 'rgb(18, 21, 32)' ||
+      darkAudit.founderBg !== 'rgb(25, 24, 21)' ||
+      darkAudit.startBtnBg !== 'rgb(245, 244, 240)'
+    ) {
+      throw new Error(`Editorial Dark Mode token verification failed: ${JSON.stringify(darkAudit)}`);
+    }
+    try {
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_dark_1440p.png'), fullPage: true });
+    } catch {}
+    // Toggle back to Light Mode before testing Light Contact Modal
+    await pageWebsite.click('[data-testid="website-theme-toggle"]');
+    await new Promise((r) => setTimeout(r, 250));
+    console.log('✓ Verified Editorial Dark Mode palette (#0E0F12/#15161A/#08090B/#121520/#191815) & toggle.');
+
+    // Verify Private Discord Webhook Contact Form & 3/week Rate Limit
+    console.log('Testing Private Discord Contact Modal & 3/week API relay...');
     await pageWebsite.click('button[data-open-modal="contact"]');
     await pageWebsite.waitForSelector('#pinnpointt-contact-form', { timeout: 5000 });
     await pageWebsite.waitForFunction(
-      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('2 of 2 messages available this week'),
+      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('3 of 3 messages left this week'),
       { timeout: 3000 }
     );
 
     const contactAudit = await pageWebsite.evaluate(() => {
-      const modalText = document.querySelector('.modal-body')?.innerHTML || '';
+      const modalText = document.querySelector('.modal-dialog')?.textContent || '';
+      const modalHtml = document.querySelector('.modal-body')?.innerHTML || '';
       const activeTab = document.querySelector('.modal-tab.active') as HTMLElement | null;
       const submitBtn = document.querySelector('#btn-submit-contact') as HTMLElement | null;
       return {
-        hasLeakedAt: modalText.toLowerCase().includes('gmail.com') || modalText.toLowerCase().includes('mailto:'),
+        hasLeakedAt: modalHtml.toLowerCase().includes('gmail.com') || modalHtml.toLowerCase().includes('mailto:'),
+        hasDashInModal: /[\u2013\u2014]/.test(modalText),
         hasCopyEmailBtn: document.querySelector('#btn-copy-email') !== null,
         hasTopicSelect: document.querySelector('#contact-category') !== null,
         hasOptionalName: document.querySelector('#contact-name') !== null,
@@ -476,14 +510,15 @@ async function run(): Promise<void> {
     });
     if (
       contactAudit.hasLeakedAt ||
+      contactAudit.hasDashInModal ||
       contactAudit.hasCopyEmailBtn ||
       !contactAudit.hasTopicSelect ||
       !contactAudit.hasOptionalName ||
       !contactAudit.hasOptionalEmail ||
-      contactAudit.activeTabBorder !== 'rgb(225, 29, 72)' ||
+      contactAudit.activeTabBorder !== 'rgb(37, 70, 255)' ||
       contactAudit.submitBg !== 'rgb(17, 18, 20)'
     ) {
-      throw new Error(`Contact modal privacy/theme check failed: ${JSON.stringify(contactAudit)}`);
+      throw new Error(`Contact modal privacy/dash/theme check failed: ${JSON.stringify(contactAudit)}`);
     }
 
     // 1. Short message validation (<10 chars)
@@ -494,58 +529,75 @@ async function run(): Promise<void> {
       { timeout: 3000 }
     );
 
-    // 2. First valid submission (2 -> 1 remaining)
+    // 2. First valid submission (3 -> 2 remaining)
     await pageWebsite.evaluate(() => {
       (document.querySelector('#contact-message') as HTMLTextAreaElement).value = '';
     });
     await pageWebsite.type('#contact-name', 'Alex');
     await pageWebsite.type('#contact-reply-email', 'alex@example.com');
-    await pageWebsite.type('#contact-message', 'Really love the Tactile Pop Minimal file & chat workflow!');
+    await pageWebsite.type('#contact-message', 'Loving the X-Ray lens and Dark Mode contrast!');
     await pageWebsite.click('#btn-submit-contact');
     await pageWebsite.waitForFunction(
       () => (document.querySelector('#contact-feedback-box')?.textContent || '').includes('Message sent') &&
-            (document.querySelector('#contact-allowance-text')?.textContent || '').includes('1 of 2 messages available this week'),
+            (document.querySelector('#contact-allowance-text')?.textContent || '').includes('2 of 3 messages left this week'),
       { timeout: 5000 }
     );
 
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_editorial_contact_1440p.png') });
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_contact_1440p.png') });
     } catch {}
 
-    // 3. Second valid submission (1 -> 0 remaining)
-    await pageWebsite.type('#contact-message', 'Follow-up note: dark safety slate card looks clean.');
+    // 3. Second & Third valid submissions (2 -> 1 -> 0 remaining)
+    await pageWebsite.type('#contact-message', 'Second Discord relay message testing rolling window.');
     await pageWebsite.click('#btn-submit-contact');
     await pageWebsite.waitForFunction(
-      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('0 of 2 messages available this week') &&
+      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('1 of 3 messages left this week'),
+      { timeout: 5000 }
+    );
+
+    await pageWebsite.type('#contact-message', 'Third Discord relay message exhausting the weekly allowance.');
+    await pageWebsite.click('#btn-submit-contact');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('0 of 3 messages left this week') &&
             (document.querySelector('#btn-submit-contact') as HTMLButtonElement | null)?.disabled === true,
       { timeout: 5000 }
     );
 
-    // 4. Third API request directly checks HTTP 429 enforcement and zero email leakage in JSON
-    const thirdAttempt = await pageWebsite.evaluate(async () => {
+    // 4. Fourth API request directly checks HTTP 429 enforcement and zero email leakage in JSON
+    const fourthAttempt = await pageWebsite.evaluate(async () => {
       const res = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: 'General Feedback',
-          message: 'Third test message that should be rate limited cleanly.',
+          message: 'Fourth test message that should be rate limited cleanly.',
           website: '',
         }),
       });
       const text = await res.text();
       return { status: res.status, text };
     });
-    if (thirdAttempt.status !== 429 || thirdAttempt.text.toLowerCase().includes('gmail')) {
-      throw new Error(`Expected 429 rate limit without email leak, got: ${JSON.stringify(thirdAttempt)}`);
+    if (
+      fourthAttempt.status !== 429 ||
+      !fourthAttempt.text.includes('3 messages for this week') ||
+      fourthAttempt.text.toLowerCase().includes('gmail')
+    ) {
+      throw new Error(`Expected 429 3/week rate limit without email leak, got: ${JSON.stringify(fourthAttempt)}`);
     }
-    console.log('✓ Private Contact relay verified: Matte Ink CTA, Crimson active tab, 2/week quota, and 429 limit.');
+    console.log('✓ Private Discord Contact relay verified: zero dashes, 3/week quota, and 429 limit.');
+
+    await pageWebsite.click('button[data-tab-target="privacy"]');
+    const allTabsHaveZeroDashes = await pageWebsite.evaluate(() => {
+      return !/[\u2013\u2014]/.test(document.querySelector('.modal-body')?.textContent || '');
+    });
+    if (!allTabsHaveZeroDashes) throw new Error('Privacy modal tab contained em/en dash');
 
     await pageWebsite.click('button[data-tab-target="fair-usage"]');
     const fairUsageText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
-    if (fairUsageText.includes('Strictly Enforced')) {
-      throw new Error('Fair Usage tab still contains contradictory "Strictly Enforced" badge');
+    if (fairUsageText.includes('Strictly Enforced') || /[\u2013\u2014]/.test(fairUsageText)) {
+      throw new Error('Fair Usage tab failed dash-zero or badge check');
     }
-    console.log('✓ Fair Usage tab verified clean.');
+    console.log('✓ Privacy & Fair Usage modal tabs verified clean with zero dashes.');
     await pageWebsite.click('.modal-close-btn');
     await pageWebsite.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
 
@@ -594,7 +646,7 @@ async function run(): Promise<void> {
     await new Promise((r) => setTimeout(r, 150));
 
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_final_390p.png'), fullPage: true });
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_390p.png'), fullPage: true });
     } catch {}
 
     await pageWebsite.click('.nav-mobile-toggle');

@@ -51,7 +51,7 @@ const SAMPLES: SafetySample[] = [
     dotColor: '#FB7185',
     statusLabel: 'Disguised file',
     status: 'danger',
-    verdictTitle: 'Hold on — disguised program',
+    verdictTitle: 'Hold on, disguised program',
     reason:
       'Uses a sneaky double extension (.pdf.exe) to pretend it is a document when it is actually an executable app.',
   },
@@ -73,7 +73,7 @@ const SAMPLES: SafetySample[] = [
     dotColor: '#A1A1AA',
     statusLabel: 'Ask before running',
     status: 'warn',
-    verdictTitle: 'Script file — inspect source first',
+    verdictTitle: 'Script file, inspect source first',
     reason:
       'Scripts can run commands on your computer. PinnPointt warns you to confirm you trust the sender first.',
   },
@@ -88,19 +88,16 @@ function SampleIcon({ id }: { id: SampleId }) {
 
 export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
   const trackRef = useRef<HTMLDivElement>(null);
-  // Lens position in percentage across stream (50 = centered)
   const [lensPct, setLensPct] = useState(50);
   const [userInteractedLens, setUserInteractedLens] = useState(false);
   const [mobileEncrypted, setMobileEncrypted] = useState(true);
 
-  // Tactile horizontal file deck state
   const [selectedId, setSelectedId] = useState<SampleId>('clean');
   const [isScanning, setIsScanning] = useState(false);
   const [scanRunId, setScanRunId] = useState(0);
 
   const activeSample = SAMPLES.find((s) => s.id === selectedId) ?? SAMPLES[0];
 
-  // Gentle idle breathing drift on desktop until hovered/dragged
   useEffect(() => {
     if (tier !== 'full' || userInteractedLens) return;
     let frame = 0;
@@ -115,7 +112,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
     if (tier !== 'full' || !trackRef.current) return;
     const rect = trackRef.current.getBoundingClientRect();
     const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
-    const clamped = Math.max(22, Math.min(78, rawPct));
+    const clamped = Math.max(20, Math.min(80, rawPct));
     setUserInteractedLens(true);
     setLensPct(clamped);
   };
@@ -127,30 +124,32 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
     window.setTimeout(() => setIsScanning(false), 350);
   };
 
-  // Lens slice half-width on desktop = 19% -> 38% frosted window
-  const leftClip = tier === 'full' ? Math.max(0, lensPct - 19) : mobileEncrypted ? 0 : 100;
-  const rightClip = tier === 'full' ? Math.max(0, 100 - (lensPct + 19)) : mobileEncrypted ? 0 : 100;
+  const halfWidth = 18;
+  const leftClip = Math.max(0, lensPct - halfWidth);
+  const rightClip = Math.max(0, 100 - (lensPct + halfWidth));
 
   return (
-    <section id="safety" className="bg-[#111214] text-white py-20 sm:py-28">
-      <div className="max-w-7xl mx-auto px-6 lg:px-12">
-        {/* Clean Bold Plus Jakarta Sans Heading (No trailing dot, no italic) */}
+    <section
+      id="safety"
+      className="bg-[#111214] dark:bg-[#08090B] dark:border-y dark:border-white/10 text-[#F5F4F0] py-20 sm:py-28"
+    >
+      <div className="max-w-[1400px] w-[92vw] mx-auto">
         <div className="max-w-3xl mb-14">
           <EditorialHeading
             as="h2"
             tier={tier}
-            className="section-title text-[2.2rem] sm:text-[3.35rem] font-extrabold text-white m-0 mb-4 tracking-[-0.025em] leading-[1.08]"
+            className="section-title text-[2.2rem] sm:text-[3.4rem] font-extrabold text-[#F5F4F0] m-0 mb-4 tracking-[-0.03em] leading-[1.08]"
           >
             Private by design. Checked before you save.
           </EditorialHeading>
-          <p className="text-[16px] leading-[1.6] text-[#A8ADB8] m-0 max-w-2xl">
+          <p className="text-[16px] leading-[1.6] text-[#A1A3AA] m-0 max-w-2xl">
             Move the privacy lens across your live stream to see what crosses the internet versus what only you and your friend unlock.
           </p>
         </div>
 
-        {/* PART A: Unboxed Interactive "X-Ray Privacy Lens" (Sits directly on #111214) */}
+        {/* PART A: Dual-Layer Interactive X-Ray Privacy Lens */}
         <div id="xray-privacy-stage" className="mb-16">
-          <div className="flex items-center justify-between text-[12px] font-medium text-[#8E95A2] mb-4">
+          <div className="flex items-center justify-between text-[12px] font-medium text-[#A1A3AA] mb-4">
             <span>Your device</span>
             <button
               type="button"
@@ -161,62 +160,58 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
               <SlidersHorizontal size={12} aria-hidden="true" />
               <span>{mobileEncrypted ? 'Show readable stream' : 'Toggle Encrypted View'}</span>
             </button>
-            <span className="hidden lg:inline text-[#A1A1AA]">
-              Hover or drag lens left &amp; right
+            <span className="hidden lg:inline text-[#A1A3AA]">
+              Hover or drag lens left and right
             </span>
             <span>Their device</span>
           </div>
 
-          {/* Open Full-Width Interactive Lens Stream (ZERO rounded outer box!) */}
           <div
             ref={trackRef}
             onPointerMove={handleTrackMove}
             data-testid="xray-track"
-            className="relative py-10 sm:py-12 border-t border-b border-white/12 select-none overflow-hidden cursor-ew-resize"
+            className="relative py-12 border-t border-b border-white/12 select-none overflow-hidden cursor-ew-resize"
           >
-            {/* Subtle horizontal axis line */}
+            {/* Horizontal flow axis */}
             <div
               className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[1px] bg-white/10"
               aria-hidden="true"
             />
 
-            {/* Layer 1: Vivid Readable Consumer Content (Photos, Butter Chat, Signal Coral Video) */}
-            <div className="relative z-0 grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-7 items-center px-2 sm:px-6">
-              {/* Sunset_Trip.jpg colorful photo card */}
-              <div className="flex items-center gap-3.5 bg-[#1B1D22] border border-white/10 rounded-2xl p-3.5">
+            {/* Bottom Layer (100% Width): Vivid Readable Consumer Media & Chat */}
+            <div className="relative z-0 grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-8 items-center px-2 sm:px-6">
+              <div className="h-[74px] flex items-center gap-3.5 bg-[#1B1D22] border border-white/10 rounded-2xl px-4">
                 <div
-                  className="w-12 h-12 rounded-xl shrink-0 bg-gradient-to-br from-[#2546FF] via-[#0EA5E9] to-[#FFE66D]"
+                  className="w-11 h-11 rounded-xl shrink-0 bg-gradient-to-br from-[#2546FF] via-[#0EA5E9] to-[#FFE66D]"
                   aria-hidden="true"
                 />
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-bold text-white truncate">Sunset_Trip.jpg</div>
-                  <div className="font-mono-data text-[11.5px] text-[#A8ADB8]">24.8 MB • Original</div>
+                  <div className="font-mono-data text-[11.5px] text-[#A1A3AA]">24.8 MB • Original</div>
                 </div>
               </div>
 
-              {/* Warm Butter Chat Bubble */}
-              <div className="flex justify-center">
-                <div className="bg-[#FFE66D] text-[#111214] rounded-2xl rounded-bl-sm px-4 py-3 text-[14px] font-semibold shadow-sm max-w-full truncate">
+              <div className="h-[74px] flex items-center justify-center">
+                <div className="w-full max-w-[270px] h-[54px] flex items-center justify-center bg-[#FFE66D] text-[#111214] rounded-2xl px-4 text-[14px] font-semibold shadow-sm truncate">
                   Sending the 4K clips now
                 </div>
               </div>
 
-              {/* Signal Coral Video Chip */}
-              <div className="flex items-center gap-3.5 bg-[#1B1D22] border border-white/10 rounded-2xl p-3.5">
+              <div className="h-[74px] flex items-center gap-3.5 bg-[#1B1D22] border border-white/10 rounded-2xl px-4">
                 <div
-                  className="w-12 h-12 rounded-xl shrink-0 bg-[#FF4757] flex items-center justify-center text-white"
+                  className="w-11 h-11 rounded-xl shrink-0 bg-[#FF4757] flex items-center justify-center text-white"
                   aria-hidden="true"
                 >
-                  <Film size={19} strokeWidth={2.2} />
+                  <Film size={18} strokeWidth={2.2} />
                 </div>
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-bold text-white truncate">Vacation_4K.mp4</div>
-                  <div className="font-mono-data text-[11.5px] text-[#FF4757] font-semibold">1.8 GB</div>
+                  <div className="font-mono-data text-[11.5px] text-[#FF5464] font-semibold">1.8 GB</div>
                 </div>
               </div>
             </div>
 
-            {/* Layer 2: Clipped X-Ray Cipher Overlay (100% opaque #111214 inside lens, 1:1 cursor sync) */}
+            {/* Top Layer: Identical Grid Scrambled & Masked Strictly to Frosted Lens Slice */}
             <div
               data-testid="xray-cipher-layer"
               style={
@@ -227,43 +222,40 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                       transition: 'opacity 180ms ease',
                     }
               }
-              className="pointer-events-none absolute inset-0 z-10 bg-[#111214] flex items-center"
+              className="pointer-events-none absolute inset-0 z-10 bg-[#111214] dark:bg-[#08090B] flex items-center"
             >
-              <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-7 items-center px-2 sm:px-6">
-                {/* Scrambled Photo Wireframe */}
-                <div className="flex items-center gap-3.5 bg-white/[0.04] border border-white/20 rounded-2xl p-3.5">
-                  <div className="w-12 h-12 rounded-xl shrink-0 bg-white/10 border border-dashed border-white/25 flex items-center justify-center text-white/75">
-                    <Lock size={16} />
+              <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-8 items-center px-2 sm:px-6">
+                <div className="h-[74px] flex items-center gap-3.5 bg-[#17191E] border border-white/25 rounded-2xl px-4">
+                  <div className="w-11 h-11 rounded-xl shrink-0 bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-white/80">
+                    <Lock size={15} />
                   </div>
                   <div className="min-w-0">
                     <div className="font-mono-data text-[13px] font-semibold text-white truncate">
                       x8@Q3nZ!7w_p2
                     </div>
-                    <div className="font-mono-data text-[11px] text-[#8E95A2]">AES/DTLS cipher</div>
+                    <div className="font-mono-data text-[11px] text-[#A1A3AA]">Encrypted packet</div>
                   </div>
                 </div>
 
-                {/* Scrambled Cipher Text */}
-                <div className="flex justify-center">
+                <div className="h-[74px] flex items-center justify-center">
                   <div
                     data-testid="xray-cipher-text"
-                    className="bg-white/[0.06] border border-white/25 text-white rounded-2xl px-4 py-3 font-mono-data text-[13.5px] font-semibold tracking-wider flex items-center gap-2"
+                    className="w-full max-w-[270px] h-[54px] bg-[#17191E] border border-white/30 text-white rounded-2xl px-4 font-mono-data text-[13.5px] font-semibold tracking-wider flex items-center justify-center gap-2"
                   >
-                    <Lock size={13} className="text-white/75 shrink-0" />
+                    <Lock size={13} className="text-white/80 shrink-0" />
                     <span>9f#K2!mP8x_7qR</span>
                   </div>
                 </div>
 
-                {/* Scrambled Video Wireframe */}
-                <div className="flex items-center gap-3.5 bg-white/[0.04] border border-white/20 rounded-2xl p-3.5">
-                  <div className="w-12 h-12 rounded-xl shrink-0 bg-white/10 border border-dashed border-white/25 flex items-center justify-center text-white/75">
-                    <Lock size={16} />
+                <div className="h-[74px] flex items-center gap-3.5 bg-[#17191E] border border-white/25 rounded-2xl px-4">
+                  <div className="w-11 h-11 rounded-xl shrink-0 bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-white/80">
+                    <Lock size={15} />
                   </div>
                   <div className="min-w-0">
                     <div className="font-mono-data text-[13px] font-semibold text-white truncate">
                       k4$M9vR!0t_9aB
                     </div>
-                    <div className="font-mono-data text-[11px] text-[#8E95A2]">Locked packet</div>
+                    <div className="font-mono-data text-[11px] text-[#A1A3AA]">Encrypted packet</div>
                   </div>
                 </div>
               </div>
@@ -273,40 +265,38 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
             {tier === 'full' && (
               <div
                 data-testid="xray-glass-lens"
-                style={{ left: `${lensPct}%` }}
-                className="pointer-events-none hidden lg:flex flex-col items-center justify-between absolute top-0 bottom-0 -translate-x-1/2 w-[38%] z-20 border-l border-r border-white/45 bg-white/[0.03]"
+                style={{ left: `${lensPct}%`, width: `${halfWidth * 2}%` }}
+                className="pointer-events-none hidden lg:flex flex-col items-center justify-between absolute top-0 bottom-0 -translate-x-1/2 z-20 border-l border-r border-white/45 bg-white/[0.02]"
               >
-                <div className="bg-[#111214] border border-white/30 border-t-0 rounded-b-lg px-3 py-1 font-mono-data text-[11px] font-semibold text-white tracking-wide">
-                  What the internet sees — Encrypted
+                <div className="bg-[#111214] dark:bg-[#08090B] border border-white/30 border-t-0 rounded-b-lg px-3 py-1 font-mono-data text-[11px] font-semibold text-white tracking-wide whitespace-nowrap">
+                  What the internet sees
                 </div>
                 <div className="w-10 h-1 rounded-full bg-white/40 mb-2" />
               </div>
             )}
           </div>
 
-          {/* Single Clean Architectural Summary Line */}
-          <div className="pt-5 flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-[13px] font-medium text-[#A8ADB8]">
+          <div className="pt-5 flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-[13px] font-medium text-[#A1A3AA]">
             <span>Locked on your screen</span>
-            <span className="hidden sm:inline-block w-12 h-[1px] bg-white/20" aria-hidden="true" />
+            <span className="text-white/30">·</span>
             <span className="font-mono-data text-white">0 bytes saved to cloud</span>
-            <span className="hidden sm:inline-block w-12 h-[1px] bg-white/20" aria-hidden="true" />
+            <span className="text-white/30">·</span>
             <span>Unlocked only on their screen</span>
           </div>
         </div>
 
-        {/* PART B: Tactile Horizontal File Check Deck (Direct on #111214 — Zero Outer Box) */}
+        {/* PART B: Tactile Horizontal File Check Deck */}
         <div id="threat-sandbox" className="pt-6">
           <div className="max-w-2xl mb-7">
-            <h3 className="text-[1.45rem] sm:text-[1.7rem] font-bold text-white m-0 mb-2 tracking-[-0.02em]">
+            <h3 className="text-[1.45rem] sm:text-[1.75rem] font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.02em]">
               Quietly checked before you save.
             </h3>
-            <p className="text-[14.5px] text-[#9EA3AE] m-0">
-              Tap any incoming file to watch your browser inspect it locally—nothing is ever uploaded.
+            <p className="text-[14.5px] text-[#A1A3AA] m-0">
+              Tap any incoming file to watch your browser inspect it locally. Nothing is ever uploaded.
             </p>
           </div>
 
-          {/* 4 Sleek Horizontal Physical File Cards */}
-          <div className="sandbox-buttons grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 mb-6">
+          <div className="sandbox-buttons grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5 mb-6">
             {SAMPLES.map((sample) => {
               const isActive = sample.id === selectedId;
               return (
@@ -318,7 +308,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                   className={`sandbox-btn text-left rounded-2xl p-4 sm:p-5 border transition-all duration-150 cursor-pointer flex flex-col justify-between gap-5 ${
                     isActive
                       ? 'active bg-[#1D1F25] border-white/45 text-white'
-                      : 'bg-white/[0.03] border-white/10 text-[#A8ADB8] hover:border-white/25 hover:text-white'
+                      : 'bg-white/[0.03] border-white/10 text-[#A1A3AA] hover:border-white/25 hover:text-white'
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -333,19 +323,17 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                     <div className="sandbox-btn-text text-[13.5px] font-semibold text-white truncate mb-1">
                       {sample.fileName}
                     </div>
-                    <div className="font-mono-data text-[12px] text-[#8E95A2]">{sample.size}</div>
+                    <div className="font-mono-data text-[12px] text-[#A1A3AA]">{sample.size}</div>
                   </div>
                 </button>
               );
             })}
           </div>
 
-          {/* Open Horizontal Scanner Readout Strip (Unboxed) */}
           <div
             id="sandbox-output"
             className="relative overflow-hidden border-t border-b border-white/12 py-6 sm:py-7"
           >
-            {/* 350ms Hairline Laser Scan Sweep */}
             <AnimatePresence>
               {isScanning && (
                 <motion.div
@@ -388,23 +376,23 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                     />
                     <span id="sandbox-status-text">{activeSample.statusLabel}</span>
                     <span className="text-white/25">·</span>
-                    <span id="sandbox-filename" className="font-mono-data text-[#8E95A2]">
+                    <span id="sandbox-filename" className="font-mono-data text-[#A1A3AA]">
                       {activeSample.fileName}
                     </span>
                   </div>
 
                   <h4
                     id="sandbox-badge"
-                    className="text-[1.25rem] sm:text-[1.4rem] font-bold text-white m-0 mb-1.5 tracking-[-0.02em]"
+                    className="text-[1.25rem] sm:text-[1.45rem] font-bold text-[#F5F4F0] m-0 mb-1.5 tracking-[-0.02em]"
                   >
                     {activeSample.verdictTitle}
                   </h4>
-                  <p id="sandbox-reason" className="text-[14.5px] leading-[1.6] text-[#B4B8C2] m-0">
+                  <p id="sandbox-reason" className="text-[14.5px] leading-[1.6] text-[#A1A3AA] m-0">
                     {activeSample.reason}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 text-[13px] font-semibold text-[#A8ADB8] shrink-0">
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-[#A1A3AA] shrink-0">
                   <ScanLine size={15} className="text-white/60" aria-hidden="true" />
                   <span id="sandbox-network">Checked locally in your browser</span>
                 </div>

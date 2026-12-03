@@ -1,9 +1,9 @@
 /**
- * PinnPointt — Tabbed Legal, Changelog & Private Backend-Routed Contact Modal
+ * PinnPointt Tabbed Legal, Changelog & Private Contact Modal
  *
  * Strictly zero hardcoded emails in client code:
- *   - GET /api/contact/status checks rolling 7-day remaining messages (2 max)
- *   - POST /api/contact dispatches message via server-side environment variables
+ *   - GET /api/contact/status checks rolling 7-day remaining messages (3 max)
+ *   - POST /api/contact forwards feedback to server-side Discord webhook proxy
  */
 
 import {
@@ -46,7 +46,6 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
   const dialog = document.createElement('div');
   dialog.className = 'modal-dialog';
 
-  // ── Header & Tabs ──
   const header = document.createElement('div');
   header.className = 'modal-header';
 
@@ -81,7 +80,6 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
 
   header.append(tabsWrap, closeBtn);
 
-  // ── Body Content Container ──
   const body = document.createElement('div');
   body.className = 'modal-body';
   body.append(renderTabContent(initialTab));
@@ -136,12 +134,12 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'privacy':
       container.innerHTML = `
         <h3>Privacy Policy</h3>
-        <p>PinnPointt is engineered on a zero-cloud-storage foundation. Your files and notes stay strictly between your paired devices.</p>
+        <p>PinnPointt is engineered on a zero cloud storage foundation. Your files and notes stay strictly between your paired devices.</p>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconHardDrive({ size: 15 })}</span>
-            <h4>1. Zero Cloud Storage &amp; Direct Device-to-Device Link</h4>
+            <h4>1. Zero Cloud Storage &amp; Direct Device Link</h4>
           </div>
           <p>PinnPointt does not maintain file servers, databases, or intermediary cloud storage. When you send files or chat messages, data streams straight from your browser to your recipient's browser via WebRTC.</p>
         </div>
@@ -149,9 +147,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconLock({ size: 15 })}</span>
-            <h4>2. Transport-Layer Encryption (DTLS / SRTP)</h4>
+            <h4>2. Transport Layer Encryption (DTLS / SRTP)</h4>
           </div>
-          <p>Every direct peer-to-peer connection uses WebRTC's native DTLS transport encryption. Intermediary networks, ISPs, and the signaling server cannot read transferred file payloads or chat notes.</p>
+          <p>Every direct peer connection uses WebRTC's native DTLS transport encryption. Intermediary networks, ISPs, and the signaling server cannot read transferred file payloads or chat notes.</p>
         </div>
 
         <div class="policy-card">
@@ -167,7 +165,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconCheck({ size: 15 })}</span>
             <h4>4. Local Integrity Verification &amp; Safety Checks</h4>
           </div>
-          <p>Transfers are verified in-browser using SHA-256 checksums where applicable, and incoming filenames are screened locally inside your browser before saving to disk.</p>
+          <p>Transfers are verified in browser using SHA256 checksums where applicable, and incoming filenames are screened locally inside your browser before saving to disk.</p>
         </div>
 
         <div class="policy-card">
@@ -175,7 +173,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconEye({ size: 15 })}</span>
             <h4>5. Zero Tracking &amp; No Analytics Cookies</h4>
           </div>
-          <p>PinnPointt contains no third-party analytics trackers, advertising pixels, or profiling cookies. Local preferences (display name and theme) stay in browser storage on your device.</p>
+          <p>PinnPointt contains no third party analytics trackers, advertising pixels, or profiling cookies. Local preferences (display name and theme) stay in browser storage on your device.</p>
         </div>
 
         <div class="policy-card">
@@ -193,14 +191,14 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'fair-usage':
       container.innerHTML = `
         <h3>Fair Usage Policy</h3>
-        <p>PinnPointt provides a direct peer-to-peer transport utility for lawful personal, academic, and professional file exchange between consenting devices.</p>
+        <p>PinnPointt provides a direct peer transport utility for lawful personal, academic, and professional file exchange between consenting devices.</p>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconCheck({ size: 15 })}</span>
             <h4>Permitted Usage</h4>
           </div>
-          <p>You may use PinnPointt for personal backups, creative media workflows, cross-device links, research, and legitimate team collaboration.</p>
+          <p>You may use PinnPointt for personal backups, creative media workflows, cross device links, research, and legitimate team collaboration.</p>
         </div>
 
         <div class="policy-card prohibited-activities-card">
@@ -216,7 +214,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             </div>
             <div class="prohibited-item">
               <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Abusive or Illegal Content</strong></div>
-              <p>Any unlawful exploitation material, non-consensual imagery, or harassment prohibited by applicable law.</p>
+              <p>Any unlawful exploitation material, nonconsensual imagery, or harassment prohibited by applicable law.</p>
             </div>
             <div class="prohibited-item">
               <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Stolen Credentials &amp; Data</strong></div>
@@ -224,7 +222,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             </div>
             <div class="prohibited-item">
               <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Signaling Abuse</strong></div>
-              <p>Automated bots, flooding, or denial-of-service traffic targeting the public WebSocket pairing relay.</p>
+              <p>Automated bots, flooding, or denial of service traffic targeting the public WebSocket pairing relay.</p>
             </div>
           </div>
         </div>
@@ -234,7 +232,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconShield({ size: 15 })}</span>
             <h4>User Responsibility</h4>
           </div>
-          <p>Because PinnPointt operates strictly peer-to-peer with zero centralized content inspection or storage, users remain solely responsible for the files and messages they exchange.</p>
+          <p>Because PinnPointt operates strictly peer to peer with zero centralized content inspection or storage, users remain solely responsible for the files and messages they exchange.</p>
         </div>
       `;
       break;
@@ -247,9 +245,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconShield({ size: 15 })}</span>
-            <h4>Neutral Peer-to-Peer Conduit</h4>
+            <h4>Neutral Peer Conduit</h4>
           </div>
-          <p>PinnPointt acts purely as a technical conduit enabling direct browser-to-browser transfers. We do not host, store, inspect, curate, or have access to transferred files or messages.</p>
+          <p>PinnPointt acts purely as a technical conduit enabling direct browser to browser transfers. We do not host, store, inspect, curate, or have access to transferred files or messages.</p>
         </div>
 
         <div class="policy-card">
@@ -265,7 +263,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconAlertTriangle({ size: 15 })}</span>
             <h4>Limitation of Liability</h4>
           </div>
-          <p>To the maximum extent permitted by law, Ankit Patra and contributors disclaim liability for any direct, indirect, incidental, or consequential damages arising from peer transfers, network drops, or user-shared payloads.</p>
+          <p>To the maximum extent permitted by law, Ankit Patra and contributors disclaim liability for any direct, indirect, incidental, or consequential damages arising from peer transfers, network drops, or user shared payloads.</p>
         </div>
 
         <div class="policy-card">
@@ -273,7 +271,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconWifi({ size: 15 })}</span>
             <h4>Direct Network Traversal</h4>
           </div>
-          <p>Connections use free public STUN discovery without centralized file relays. Restrictive VPNs, browser shields, or symmetric NAT firewalls may prevent direct peer-to-peer links unless both devices share local Wi-Fi or a hotspot.</p>
+          <p>Connections use free public STUN discovery without centralized file relays. Restrictive VPNs, browser shields, or symmetric NAT firewalls may prevent direct peer links unless both devices share local WiFi or a hotspot.</p>
         </div>
       `;
       break;
@@ -286,12 +284,12 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.6-beta</span>
-            <span class="changelog-date">Warm Modern Craft &amp; Two-Lane P2P Engine</span>
+            <span class="changelog-date">Editorial Light &amp; Dark Release</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Two-Lane WebRTC Transfer Engine:</strong> Dedicated ordered <code>control</code> channel for Live Notes/chat and unordered reliable <code>file</code> channel with 16-byte DataView framing, 512 KB backpressure watermarks, and zero-copy disk streaming for files over 50 MB.</li>
-            <li><strong>100% Free STUN-Only Direct Discovery:</strong> Removed external TURN dependencies, fixed DataChannel readiness races, and added live ICE/DataChannel diagnostic telemetry during pairing.</li>
-            <li><strong>Warm Modern Craft Website &amp; Private Contact Relay:</strong> Refreshed homepage showcasing instant files + live browser chat and replaced exposed email routing with a private rate-limited backend relay.</li>
+            <li><strong>Two Lane WebRTC Transfer Engine:</strong> Dedicated ordered <code>control</code> channel for Live Notes chat and unordered reliable <code>file</code> channel with 16 byte DataView framing and zero copy disk streaming for files over 50 MB.</li>
+            <li><strong>Free STUN Direct Discovery:</strong> Direct browser pairing with live ICE and DataChannel diagnostics during connection setup.</li>
+            <li><strong>X-Ray Privacy Lens &amp; Private Feedback Proxy:</strong> Interactive website showcase in Editorial Light and Dark modes plus a private server side feedback relay.</li>
           </ul>
         </div>
 
@@ -301,9 +299,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="changelog-date">Workspace Alignment &amp; Stability</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Clean 2-Column Studio Workspace:</strong> Consolidated desktop peer header, Live Notes stream, and aligned transfer table with responsive 2-tab mobile navigation (<em>Files</em> and <em>Messages</em>).</li>
-            <li><strong>Local File Triage &amp; SHA-256 Verification:</strong> Added automatic double-extension trap detection and client-side integrity checks before saving received payloads.</li>
-            <li><strong>Network-First PWA Updates:</strong> Updated Service Worker caching to prevent stale mobile bundles after deployments.</li>
+            <li><strong>Clean 2 Column Studio Workspace:</strong> Consolidated desktop peer header, Live Notes stream, and aligned transfer table with responsive 2 tab mobile navigation (<em>Files</em> and <em>Messages</em>).</li>
+            <li><strong>Local File Triage &amp; Verification:</strong> Added automatic double extension trap detection and local integrity checks before saving received files.</li>
+            <li><strong>Network First PWA Updates:</strong> Updated Service Worker caching to prevent stale mobile bundles after deployments.</li>
           </ul>
         </div>
       `;
@@ -317,7 +315,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="contact-header">
           <h3 class="contact-title">Send a note</h3>
           <p class="contact-subtitle">
-            Spotted a bug, have an idea, or want to share feedback? Send it straight through here.
+            Spotted a bug, have a feature idea, or want to share feedback? Drop it here and it goes straight to the team.
           </p>
         </div>
 
@@ -340,7 +338,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
                   <option value="Bug Report">Bug Report</option>
                   <option value="Feature Idea">Feature Idea</option>
                   <option value="General Feedback">General Feedback</option>
-                  <option value="Security Issue">Security Issue</option>
+                  <option value="Security Note">Security Note</option>
                 </select>
               </div>
             </div>
@@ -362,7 +360,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
 
               <div class="form-group">
                 <label class="form-label" for="contact-reply-email">
-                  Your Email <span class="form-label-optional">(optional — only if you'd like a reply)</span>
+                  Reply Email <span class="form-label-optional">(only if you want a reply)</span>
                 </label>
                 <input
                   id="contact-reply-email"
@@ -391,7 +389,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <div id="contact-feedback-box" class="contact-feedback-box" style="display: none;"></div>
 
             <div class="contact-footer-row">
-              <span class="contact-allowance-text" id="contact-allowance-text">2 of 2 messages available this week</span>
+              <span class="contact-allowance-text" id="contact-allowance-text">3 of 3 messages left this week</span>
               <button type="submit" class="btn-contact-submit" id="btn-submit-contact">
                 ${iconMail({ size: 15 })} <span>Send Message</span>
               </button>
@@ -413,9 +411,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
         const allowanceEl = form.querySelector('#contact-allowance-text') as HTMLElement;
         const feedbackBox = form.querySelector('#contact-feedback-box') as HTMLElement;
 
-        const applyRemainingState = (remaining: number, limit = 2) => {
+        const applyRemainingState = (remaining: number, limit = 3) => {
           if (remaining <= 0) {
-            allowanceEl.textContent = `0 of ${limit} messages available this week`;
+            allowanceEl.textContent = `0 of ${limit} messages left this week`;
             allowanceEl.classList.add('is-exhausted');
             submitBtn.disabled = true;
             topicEl.disabled = true;
@@ -423,7 +421,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             emailEl.disabled = true;
             messageEl.disabled = true;
           } else {
-            allowanceEl.textContent = `${remaining} of ${limit} messages available this week`;
+            allowanceEl.textContent = `${remaining} of ${limit} messages left this week`;
             allowanceEl.classList.remove('is-exhausted');
           }
         };
@@ -442,11 +440,11 @@ function renderTabContent(tab: DocTab): HTMLElement {
           .then((res) => (res.ok ? (res.json() as Promise<ContactStatusResponse>) : null))
           .then((status) => {
             if (status && typeof status.remaining === 'number') {
-              applyRemainingState(status.remaining, status.limit || 2);
+              applyRemainingState(status.remaining, status.limit || 3);
               if (status.remaining <= 0) {
                 showFeedback(
                   'error',
-                  "You've reached the limit of 2 messages per week. Please try again later.",
+                  'You have reached the limit of 3 messages for this week. Please check back in a few days.',
                 );
               }
             }
@@ -496,7 +494,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
 
             if (!res.ok) {
               if (typeof data.remaining === 'number') {
-                applyRemainingState(data.remaining, data.limit || 2);
+                applyRemainingState(data.remaining, data.limit || 3);
               } else {
                 submitBtn.disabled = false;
               }
@@ -510,12 +508,12 @@ function renderTabContent(tab: DocTab): HTMLElement {
 
             form.reset();
             submitBtn.innerHTML = originalHtml;
-            const rem = typeof data.remaining === 'number' ? data.remaining : 1;
-            applyRemainingState(rem, data.limit || 2);
+            const rem = typeof data.remaining === 'number' ? data.remaining : 2;
+            applyRemainingState(rem, data.limit || 3);
             if (rem > 0) {
               submitBtn.disabled = false;
             }
-            showFeedback('success', 'Message sent — thanks for helping improve PinnPointt!');
+            showFeedback('success', 'Message sent. Thanks for helping improve PinnPointt!');
           } catch {
             submitBtn.disabled = false;
             submitBtn.innerHTML = originalHtml;

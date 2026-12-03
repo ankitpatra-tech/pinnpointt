@@ -4,16 +4,18 @@ import { Plus } from 'lucide-react';
 import type { DocTab } from '../../ui/legalModal';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { EditorialHeading } from './EditorialHeading';
+import { MagneticButton } from './MagneticButton';
 
 interface FaqFounderFooterProps {
   tier: PerformanceTier;
+  onStartSharing: (e: React.MouseEvent<HTMLElement>) => void;
   onOpenModal: (tab: DocTab) => void;
 }
 
 const FAQS = [
   {
     q: 'Is PinnPointt really free?',
-    a: 'Yes—100% free with no account, no file caps, and no paid tiers. Because files and chats flow straight between your own devices instead of sitting on cloud storage servers, there is no server bill to pass on.',
+    a: 'Yes, 100% free with no account, no file caps, and no paid tiers. Because files and chats flow straight between your own devices instead of sitting on cloud storage servers, there is no server bill to pass on.',
   },
   {
     q: 'Can I just use it to chat or send links between my devices?',
@@ -21,7 +23,7 @@ const FAQS = [
   },
   {
     q: 'How big can a file be?',
-    a: 'There is no file size cap. Full-resolution photos, 4K videos, and large archives stream piece by piece directly to your device disk so your browser stays fast and responsive.',
+    a: 'There is no file size cap. Full resolution photos, 4K videos, and large archives stream piece by piece directly to your device disk so your browser stays fast and responsive.',
   },
   {
     q: 'Are my chats or files saved anywhere?',
@@ -33,37 +35,44 @@ const FAQS = [
   },
 ];
 
-export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({ tier, onOpenModal }) => {
+export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
+  tier,
+  onStartSharing,
+  onOpenModal,
+}) => {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
   return (
     <>
-      {/* Unboxed 2-Column Common Questions (Crisp Natural Plus Jakarta Sans Spacing) */}
-      <section id="faq" className="bg-white py-20 sm:py-24 border-b border-[#E8E6DF]">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16">
+      {/* Bold 2-Column Common Questions (max-w-[1400px]) */}
+      <section
+        id="faq"
+        className="bg-white dark:bg-[#0E0F12] py-20 sm:py-24 border-b border-[#E8E6DF] dark:border-white/10"
+      >
+        <div className="max-w-[1400px] w-[92vw] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16">
           <div className="lg:col-span-4">
             <EditorialHeading
               as="h2"
               tier={tier}
-              className="section-title text-[2rem] sm:text-[2.6rem] font-extrabold text-[#111214] m-0 mb-3 tracking-[-0.02em] leading-[1.1]"
+              className="section-title text-[2.1rem] sm:text-[2.75rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.025em] leading-[1.08]"
             >
               Common questions
             </EditorialHeading>
-            <p className="text-[15.5px] leading-[1.6] text-[#565961] m-0">
+            <p className="text-[15.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
               Plain answers before you open your first room.
             </p>
           </div>
 
-          <div className="lg:col-span-8 flex flex-col border-t border-[#E8E6DF]">
+          <div className="lg:col-span-8 flex flex-col border-t border-[#E8E6DF] dark:border-white/10">
             {FAQS.map((item, idx) => {
               const isOpen = openIndex === idx;
               return (
-                <div key={item.q} className="border-b border-[#E8E6DF]">
+                <div key={item.q} className="border-b border-[#E8E6DF] dark:border-white/10">
                   <button
                     type="button"
                     onClick={() => setOpenIndex(isOpen ? null : idx)}
                     aria-expanded={isOpen}
-                    className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-left bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214]"
+                    className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-left bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214] dark:text-[#F5F4F0]"
                   >
                     <span>{item.q}</span>
                     <motion.span
@@ -73,7 +82,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({ tier, onOpen
                           ? { type: 'spring', stiffness: 360, damping: 24 }
                           : { duration: 0.16 }
                       }
-                      className="text-[#565961] shrink-0"
+                      className="text-[#52555C] dark:text-[#A1A3AA] shrink-0"
                     >
                       <Plus size={18} strokeWidth={2} aria-hidden="true" />
                     </motion.span>
@@ -92,7 +101,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({ tier, onOpen
                         }
                         className="overflow-hidden"
                       >
-                        <p className="m-0 pb-6 text-[15px] leading-[1.6] text-[#565961] max-w-[68ch]">
+                        <p className="m-0 pb-6 text-[15px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] max-w-[70ch]">
                           {item.a}
                         </p>
                       </motion.div>
@@ -105,42 +114,47 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({ tier, onOpen
         </div>
       </section>
 
-      {/* Warm Cream Stationery Founder Note */}
-      <section id="developer-note" className="bg-white py-16 sm:py-24">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12">
-          <motion.div
+      {/* Full-Width 2-Column Editorial Founder Banner (max-w-[1320px]) */}
+      <section id="developer-note" className="bg-white dark:bg-[#0E0F12] py-16 sm:py-24">
+        <div className="max-w-[1320px] w-[92vw] mx-auto">
+          <div
             data-testid="founder-stationery-card"
-            initial={tier === 'full' ? { rotate: -1 } : undefined}
-            whileHover={tier === 'full' ? { rotate: 0, y: -4 } : undefined}
-            transition={{ type: 'spring', stiffness: 260, damping: 22 }}
-            className="max-w-2xl mx-auto bg-[#FAF6EC] border border-[#EBE4D1] rounded-[24px] p-8 sm:p-10 shadow-[0_20px_50px_-18px_rgba(17,18,20,0.1)]"
+            className="bg-[#FAF6EC] dark:bg-[#191815] border border-[#EBE4D1] dark:border-[#2B2923] rounded-3xl p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-[0_20px_50px_-18px_rgba(17,18,20,0.08)] dark:shadow-none"
           >
-            <h2 className="text-[1.7rem] sm:text-[2rem] font-extrabold text-[#111214] m-0 mb-5 tracking-[-0.025em]">
-              Why I built <span className="font-editorial-serif font-normal">PinnPointt</span>
-            </h2>
-            <div className="flex flex-col gap-4 text-[15.5px] sm:text-[16px] leading-[1.65] text-[#565961]">
-              <p className="m-0">
-                Sending a video from your phone to your laptop—or sharing links and chatting with someone across the table—shouldn&apos;t require cloud accounts, app downloads, or 2 GB limits.
-              </p>
-              <p className="m-0">
-                I built PinnPointt so any two screens with a web browser can open a private room in seconds, chat naturally, and transfer full-quality files straight across without leaving anything online.
-              </p>
-              <p className="m-0">
-                PinnPointt is completely free today and moving toward an open-source v1.0 launch so anyone can inspect, trust, and host it.
-              </p>
+            {/* Left Column: Signature Serif Moment + Start Sharing CTA */}
+            <div className="lg:col-span-5 flex flex-col items-start gap-6">
+              <h2 className="text-[2rem] sm:text-[2.6rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.03em] leading-[1.08]">
+                Why I built <span className="font-editorial-serif font-normal">PinnPointt</span>
+              </h2>
+              <MagneticButton href="/app" onClick={onStartSharing} tier={tier} size="lg">
+                Start Sharing
+              </MagneticButton>
             </div>
-            <div className="wc-founder-signoff mt-7 pt-5 border-t border-[#E6DFCB] text-[14px] font-bold text-[#111214]">
-              Ankit Patra — Creator of PinnPointt
+
+            {/* Right Column: 3 Warm Dash-Free Paragraphs */}
+            <div className="lg:col-span-7 flex flex-col gap-4 text-[16px] leading-[1.7] text-[#52555C] dark:text-[#A1A3AA]">
+              <p className="m-0">
+                Sending a video from your phone to your laptop, or sharing links and chatting with someone across the table, should not require cloud accounts, app downloads, or 2 GB limits.
+              </p>
+              <p className="m-0">
+                I built PinnPointt so any two screens with a web browser can open a private room in seconds, chat naturally, and transfer full quality files straight across without leaving anything online.
+              </p>
+              <p className="m-0">
+                PinnPointt is completely free today and moving toward an open source v1.0 launch so anyone can inspect, trust, and host it.
+              </p>
+              <div className="wc-founder-signoff mt-4 pt-5 border-t border-[#E6DFCB] dark:border-[#2B2923] text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0]">
+                Ankit Patra, Creator of PinnPointt
+              </div>
             </div>
-          </motion.div>
+          </div>
         </div>
       </section>
 
       {/* Minimal Footer */}
-      <footer className="border-t border-[#E8E6DF] bg-white py-8">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-[#565961]">
-            <span className="font-semibold text-[#111214]">PinnPointt · Free &amp; Direct</span>
+      <footer className="border-t border-[#E8E6DF] dark:border-white/10 bg-white dark:bg-[#0E0F12] py-8">
+        <div className="max-w-[1400px] w-[92vw] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-[#52555C] dark:text-[#A1A3AA]">
+            <span className="font-semibold text-[#111214] dark:text-[#F5F4F0]">PinnPointt · Free and Direct</span>
             <span aria-hidden="true">·</span>
             <span>Built by Ankit Patra</span>
           </div>
@@ -160,7 +174,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({ tier, onOpen
                 type="button"
                 data-open-modal={tab}
                 onClick={() => onOpenModal(tab)}
-                className="bg-transparent border-0 p-0 text-[13.5px] font-medium text-[#565961] hover:text-[#111214] cursor-pointer transition-colors"
+                className="bg-transparent border-0 p-0 text-[13.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer transition-colors"
               >
                 {label}
               </button>

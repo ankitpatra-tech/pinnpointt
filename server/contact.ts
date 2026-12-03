@@ -1,27 +1,25 @@
 /**
- * Private Contact Form Relay & IP Rate Limiter
+ * Private Discord Webhook Contact Proxy & IP Rate Limiter
  *
- * Routes feedback from the Contact modal directly to process.env.DEVELOPER_EMAIL
- * without exposing any developer email address in client code or API responses.
+ * Routes feedback from the Contact modal strictly to process.env.DISCORD_WEBHOOK_URL
+ * with zero developer email exposure anywhere in code, bundles, or API responses.
  *
- * Enforces a rolling 7-day limit of 2 messages per SHA-256 hashed IP address.
+ * Enforces a rolling 7-day limit of 3 messages per SHA-256 hashed IP address.
  */
 
 import http from 'node:http';
-import net from 'node:net';
-import tls from 'node:tls';
 import crypto from 'node:crypto';
 
 export const ALLOWED_TOPICS = [
   'Bug Report',
   'Feature Idea',
   'General Feedback',
-  'Security Issue',
+  'Security Note',
 ] as const;
 
 export type ContactTopic = (typeof ALLOWED_TOPICS)[number];
 
-const MAX_MESSAGES_PER_WEEK = 2;
+const MAX_MESSAGES_PER_WEEK = 3;
 const WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (604,800,000 ms)
 const MAX_BODY_BYTES = 16 * 1024;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -115,172 +113,46 @@ function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown
   });
 }
 
-async function sendViaResend(params: {
-  to: string;
-  subject: string;
-  text: string;
-  replyTo?: string;
-}): Promise<void> {
-  const apiKey = process.env['RESEND_API_KEY'];
-  if (!apiKey) throw new Error('RESEND_API_KEY missing');
-  const from = process.env['RESEND_FROM_EMAIL'] || 'PinnPointt <onboarding@resend.dev>';
-
-  const body: Record<string, unknown> = {
-    from,
-    to: [params.to],
-    subject: params.subject,
-    text: params.text,
-  };
-  if (params.replyTo) {
-    body.reply_to = params.replyTo;
-  }
-
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Email provider rejected request (${res.status}): ${errText}`);
-  }
-}
-
-async function sendViaSmtp(params: {
-  to: string;
-  subject: string;
-  text: string;
-  replyTo?: string;
-}): Promise<void> {
-  const host = process.env['SMTP_HOST'];
-  const port = parseInt(process.env['SMTP_PORT'] || '465', 10);
-  const useTls = (process.env['SMTP_SECURE'] ?? (port === 465 ? 'true' : 'false')) === 'true';
-  const user = process.env['SMTP_USER'] || '';
-  const pass = process.env['SMTP_PASS'] || '';
-  const from = process.env['SMTP_FROM'] || user || 'no-reply@pinnpointt.local';
-
-  if (!host) throw new Error('SMTP_HOST missing');
-
-  const socket: net.Socket | tls.TLSSocket = useTls
-    ? tls.connect({ host, port, servername: host })
-    : net.connect({ host, port });
-
-  const readReply = (): Promise<string> =>
-    new Promise((resolve, reject) => {
-      let buffer = '';
-      const onData = (chunk: Buffer) => {
-        buffer += chunk.toString('utf-8');
-        const lines = buffer.split(/\r?\n/).filter(Boolean);
-        const last = lines[lines.length - 1];
-        if (last && /^\d{3}\s/.test(last)) {
-          cleanup();
-          resolve(buffer);
-        }
-      };
-      const onErr = (e: Error) => {
-        cleanup();
-        reject(e);
-      };
-      const cleanup = () => {
-        socket.off('data', onData);
-        socket.off('error', onErr);
-      };
-      socket.on('data', onData);
-      socket.on('error', onErr);
-    });
-
-  const cmd = async (line: string, expectedPrefix: string) => {
-    socket.write(`${line}\r\n`);
-    const reply = await readReply();
-    if (!reply.trim().startsWith(expectedPrefix)) {
-      throw new Error(`SMTP error on command: ${reply.trim()}`);
-    }
-    return reply;
-  };
-
-  try {
-    const greeting = await readReply();
-    if (!greeting.trim().startsWith('220')) {
-      throw new Error(`SMTP greeting rejected: ${greeting.trim()}`);
-    }
-    await cmd(`EHLO pinnpointt.local`, '250');
-
-    if (user && pass) {
-      const authToken = Buffer.from(`\u0000${user}\u0000${pass}`, 'utf-8').toString('base64');
-      await cmd(`AUTH PLAIN ${authToken}`, '235');
-    }
-
-    await cmd(`MAIL FROM:<${from.replace(/.*<([^>]+)>.*/, '$1')}>`, '250');
-    await cmd(`RCPT TO:<${params.to}>`, '250');
-    await cmd(`DATA`, '354');
-
-    const headers = [
-      `From: ${from}`,
-      `To: <${params.to}>`,
-      params.replyTo ? `Reply-To: <${params.replyTo}>` : '',
-      `Subject: ${params.subject.replace(/[\r\n]/g, ' ')}`,
-      `Content-Type: text/plain; charset=utf-8`,
-      '',
-    ]
-      .filter((h, idx, arr) => h !== '' || idx === arr.length - 1)
-      .join('\r\n');
-
-    const safeBody = params.text.replace(/^\./gm, '..').replace(/\r?\n/g, '\r\n');
-    await cmd(`${headers}\r\n${safeBody}\r\n.`, '250');
-    await cmd('QUIT', '221');
-  } finally {
-    socket.end();
-  }
-}
-
-async function dispatchContactEmail(params: {
+async function dispatchToDiscordWebhook(params: {
   topic: ContactTopic;
   name: string;
   replyEmail: string;
   message: string;
 }): Promise<void> {
-  const developerEmail = (process.env['DEVELOPER_EMAIL'] || '').trim();
-  const hasResend = Boolean(process.env['RESEND_API_KEY']);
-  const hasSmtp = Boolean(process.env['SMTP_HOST']);
+  const embedPayload = {
+    username: 'PinnPointt Alerts',
+    embeds: [
+      {
+        title: `New Feedback: [${params.topic}]`,
+        color: 2442495,
+        fields: [
+          { name: 'From', value: params.name || 'Anonymous', inline: true },
+          { name: 'Reply Email', value: params.replyEmail || 'Not provided', inline: true },
+          { name: 'Message', value: params.message },
+        ],
+        footer: { text: 'PinnPointt Beta Feedback Engine' },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+  };
 
-  if (!developerEmail || (!hasResend && !hasSmtp)) {
-    if (process.env['CONTACT_DRY_RUN'] === '1') {
-      return;
-    }
-    throw new Error('CONTACT_UNCONFIGURED');
+  const webhookUrl = (process.env['DISCORD_WEBHOOK_URL'] || '').trim();
+  if (!webhookUrl) {
+    console.log('[Contact API] DISCORD_WEBHOOK_URL not set. Logged feedback payload:', JSON.stringify(embedPayload));
+    return;
   }
 
-  const subject = `[PinnPointt Feedback] ${params.topic}${params.name ? ` — ${params.name}` : ''}`;
-  const text = [
-    `PinnPointt Contact Message`,
-    `---------------------------`,
-    `Topic:       ${params.topic}`,
-    `Name:        ${params.name || 'Not provided'}`,
-    `Reply Email: ${params.replyEmail || 'Not provided'}`,
-    `Timestamp:   ${new Date().toISOString()}`,
-    ``,
-    `Message:`,
-    params.message,
-  ].join('\n');
+  const res = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(embedPayload),
+  });
 
-  if (hasResend) {
-    await sendViaResend({
-      to: developerEmail,
-      subject,
-      text,
-      replyTo: params.replyEmail || undefined,
-    });
-  } else {
-    await sendViaSmtp({
-      to: developerEmail,
-      subject,
-      text,
-      replyTo: params.replyEmail || undefined,
-    });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Discord webhook rejected request (${res.status}): ${errText}`);
   }
 }
 
@@ -316,7 +188,7 @@ export async function handleContactRequest(
       return true;
     }
 
-    // Silent bot honeypot trap: return 200 OK without dispatching email or recording real usage
+    // Silent bot honeypot trap: return 200 OK without dispatching to Discord or recording real usage
     const honeypot = typeof body.website === 'string' ? body.website.trim() : '';
     if (honeypot.length > 0) {
       sendJson(res, 200, {
@@ -329,10 +201,8 @@ export async function handleContactRequest(
 
     if (currentStatus.remaining <= 0) {
       sendJson(res, 429, {
-        error: "You've reached the limit of 2 messages per week. Please try again later.",
+        error: 'You have reached the limit of 3 messages for this week. Please check back in a few days.',
         remaining: 0,
-        limit: MAX_MESSAGES_PER_WEEK,
-        resetInDays: currentStatus.resetInDays,
       });
       return true;
     }
@@ -374,21 +244,14 @@ export async function handleContactRequest(
     }
 
     try {
-      await dispatchContactEmail({
+      await dispatchToDiscordWebhook({
         topic: topic as ContactTopic,
         name,
         replyEmail,
         message,
       });
     } catch (err) {
-      if (err instanceof Error && err.message === 'CONTACT_UNCONFIGURED') {
-        sendJson(res, 503, {
-          error: 'Contact email delivery is not configured yet on the server.',
-          remaining: currentStatus.remaining,
-        });
-        return true;
-      }
-      console.error('[Contact API] Failed to deliver message:', err instanceof Error ? err.message : err);
+      console.error('[Contact API] Failed to deliver Discord webhook:', err instanceof Error ? err.message : err);
       sendJson(res, 502, {
         error: 'Unable to deliver your message right now. Please try again later.',
         remaining: currentStatus.remaining,

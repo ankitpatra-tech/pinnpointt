@@ -1,8 +1,8 @@
-/* ── Shared Modals & Dialogs (Tactile Pop Minimal Tokens) ─────────────── */
+/* ── Shared Modals & Dialogs (Editorial Light + Dark Mode) ────────────── */
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(17, 18, 20, 0.48);
+  background: rgba(17, 18, 20, 0.5);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -16,8 +16,8 @@
   background: #FFFFFF;
   color: #111214;
   border: 1px solid #E8E6DF;
-  border-radius: 16px;
-  box-shadow: 0 20px 50px -16px rgba(17, 18, 20, 0.18);
+  border-radius: 18px;
+  box-shadow: 0 22px 54px -16px rgba(17, 18, 20, 0.2);
   width: 100%;
   max-width: 680px;
   max-height: 88vh;
@@ -45,11 +45,9 @@
   gap: 16px;
   background: transparent;
   padding: 0;
-  border-radius: 0;
   border: none;
   overflow-x: auto;
   scrollbar-width: none;
-  -ms-overflow-style: none;
   max-width: calc(100% - 44px);
   box-sizing: border-box;
 }
@@ -76,7 +74,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  box-sizing: border-box;
 }
 
 @media (max-width: 500px) {
@@ -92,20 +89,12 @@
 
 .modal-tab:hover {
   color: #111214;
-  background: transparent;
 }
 
 .modal-tab.active {
-  background: transparent;
   color: #111214;
   font-weight: 600;
-  border-bottom-color: #E11D48;
-  box-shadow: none;
-}
-
-.modal-title {
-  font-size: 16px;
-  font-weight: 600;
+  border-bottom-color: #2546FF;
 }
 
 .modal-close-btn {
@@ -113,7 +102,7 @@
   height: 30px;
   margin-bottom: 8px;
   border-radius: 8px;
-  background: #F9F8F4;
+  background: #F6F5F0;
   border: 1px solid #E8E6DF;
   color: #52555C;
   cursor: pointer;
@@ -122,14 +111,13 @@
   justify-content: center;
   flex-shrink: 0;
   transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
-  box-sizing: border-box;
   padding: 0;
 }
 
 .modal-close-btn:hover {
   color: #111214;
   border-color: #D2CEC4;
-  background: #F2EFE8;
+  background: #EFECE4;
 }
 
 .modal-body {
@@ -141,19 +129,6 @@
   color: #111214;
   scrollbar-width: thin;
   scrollbar-color: #D6D3CB transparent;
-}
-
-.modal-body::-webkit-scrollbar {
-  width: 6px;
-}
-
-.modal-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.modal-body::-webkit-scrollbar-thumb {
-  background: #D6D3CB;
-  border-radius: 6px;
 }
 
 .modal-section h3 {
@@ -202,7 +177,7 @@
 }
 
 .policy-icon.warning {
-  color: #E11D48;
+  color: #FF4757;
 }
 
 .policy-card p {
@@ -252,7 +227,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #E11D48;
+  color: #FF4757;
 }
 
 .prohibited-item-head strong {
@@ -267,7 +242,6 @@
   margin: 0;
 }
 
-/* ── Changelog Entries ────────────────────────────────── */
 .changelog-release {
   background: #F9F8F4;
   border: 1px solid #E8E6DF;
@@ -290,9 +264,9 @@
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 600;
-  color: #BE123C;
-  background: #FFF1F2;
-  border: 1px solid #FECDD3;
+  color: #111214;
+  background: #FFFFFF;
+  border: 1px solid #E8E6DF;
   padding: 2px 9px;
   border-radius: 999px;
 }
@@ -497,7 +471,7 @@
 }
 
 .contact-allowance-text.is-exhausted {
-  color: #E11D48;
+  color: #FF4757;
 }
 
 .btn-contact-submit {
@@ -529,4 +503,156 @@
 .btn-contact-submit:disabled {
   opacity: 0.52;
   cursor: not-allowed;
+}
+
+/* ── Editorial Dark Mode Modal Adaptation ─────────────── */
+html.dark .modal-dialog,
+[data-theme="dark"] .modal-dialog {
+  background: #141519;
+  color: #F5F4F0;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+html.dark .modal-header,
+[data-theme="dark"] .modal-header,
+html.dark .modal-body,
+[data-theme="dark"] .modal-body {
+  background: #141519;
+  color: #F5F4F0;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+html.dark .modal-tab,
+[data-theme="dark"] .modal-tab {
+  color: #A1A3AA;
+}
+
+html.dark .modal-tab:hover,
+[data-theme="dark"] .modal-tab:hover,
+html.dark .modal-tab.active,
+[data-theme="dark"] .modal-tab.active {
+  color: #F5F4F0;
+}
+
+html.dark .modal-tab.active,
+[data-theme="dark"] .modal-tab.active {
+  border-bottom-color: #4B6BFF;
+}
+
+html.dark .modal-close-btn,
+[data-theme="dark"] .modal-close-btn {
+  background: #1C1E24;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #A1A3AA;
+}
+
+html.dark .modal-close-btn:hover,
+[data-theme="dark"] .modal-close-btn:hover {
+  color: #F5F4F0;
+  background: #262932;
+}
+
+html.dark .modal-section h3,
+[data-theme="dark"] .modal-section h3,
+html.dark .policy-card h4,
+[data-theme="dark"] .policy-card h4,
+html.dark .contact-title,
+[data-theme="dark"] .contact-title,
+html.dark .form-label,
+[data-theme="dark"] .form-label,
+html.dark .prohibited-item-head strong,
+[data-theme="dark"] .prohibited-item-head strong,
+html.dark .changelog-list strong,
+[data-theme="dark"] .changelog-list strong {
+  color: #F5F4F0;
+}
+
+html.dark .modal-section p,
+[data-theme="dark"] .modal-section p,
+html.dark .policy-card p,
+[data-theme="dark"] .policy-card p,
+html.dark .prohibited-intro,
+[data-theme="dark"] .prohibited-intro,
+html.dark .prohibited-item p,
+[data-theme="dark"] .prohibited-item p,
+html.dark .changelog-date,
+[data-theme="dark"] .changelog-date,
+html.dark .changelog-list,
+[data-theme="dark"] .changelog-list,
+html.dark .contact-subtitle,
+[data-theme="dark"] .contact-subtitle,
+html.dark .form-label-optional,
+[data-theme="dark"] .form-label-optional,
+html.dark .contact-allowance-text,
+[data-theme="dark"] .contact-allowance-text {
+  color: #A1A3AA;
+}
+
+html.dark .policy-icon,
+[data-theme="dark"] .policy-icon {
+  color: #F5F4F0;
+}
+
+html.dark .policy-card,
+[data-theme="dark"] .policy-card,
+html.dark .prohibited-activities-card,
+[data-theme="dark"] .prohibited-activities-card,
+html.dark .changelog-release,
+[data-theme="dark"] .changelog-release,
+html.dark .contact-card,
+[data-theme="dark"] .contact-card {
+  background: #1B1D22;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+html.dark .prohibited-item,
+[data-theme="dark"] .prohibited-item,
+html.dark .changelog-version,
+[data-theme="dark"] .changelog-version,
+html.dark .form-select,
+[data-theme="dark"] .form-select,
+html.dark .form-input,
+[data-theme="dark"] .form-input,
+html.dark .form-textarea,
+[data-theme="dark"] .form-textarea {
+  background: #111214;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #F5F4F0;
+}
+
+html.dark .form-select:focus,
+[data-theme="dark"] .form-select:focus,
+html.dark .form-input:focus,
+[data-theme="dark"] .form-input:focus,
+html.dark .form-textarea:focus,
+[data-theme="dark"] .form-textarea:focus {
+  border-color: #4B6BFF;
+  box-shadow: 0 0 0 3px rgba(75, 107, 255, 0.18);
+}
+
+html.dark .contact-feedback-box.is-success,
+[data-theme="dark"] .contact-feedback-box.is-success {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6EE7B7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+html.dark .contact-feedback-box.is-error,
+[data-theme="dark"] .contact-feedback-box.is-error {
+  background: rgba(255, 71, 87, 0.14);
+  color: #FDA4AF;
+  border-color: rgba(255, 71, 87, 0.35);
+}
+
+html.dark .btn-contact-submit,
+[data-theme="dark"] .btn-contact-submit {
+  background: #F5F4F0;
+  color: #0E0F12;
+  border-color: #F5F4F0;
+}
+
+html.dark .btn-contact-submit:hover:not(:disabled),
+[data-theme="dark"] .btn-contact-submit:hover:not(:disabled) {
+  background: #FFFFFF;
 }
