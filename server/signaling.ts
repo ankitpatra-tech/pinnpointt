@@ -12,6 +12,7 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
+import { handleContactRequest } from './contact';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -403,7 +404,7 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
   return false;
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -411,6 +412,19 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
+    return;
+  }
+
+  try {
+    if (await handleContactRequest(req, res)) {
+      return;
+    }
+  } catch (err) {
+    console.error('[Contact API] Unexpected handler error:', err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Internal server error' }));
+    }
     return;
   }
 

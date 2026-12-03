@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'url';
 import { dirname, resolve } from 'path';
 
@@ -9,6 +11,8 @@ export default defineConfig({
   root: '.',
   publicDir: 'public',
   plugins: [
+    react(),
+    tailwindcss(),
     {
       name: 'route-rewrite',
       configureServer(server) {
@@ -42,6 +46,10 @@ export default defineConfig({
       '/ws': {
         target: 'ws://127.0.0.1:8787',
         ws: true,
+        changeOrigin: true,
+      },
+      '/api': {
+        target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },
     },

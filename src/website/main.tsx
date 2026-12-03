@@ -1,0 +1,167 @@
+import React, { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Menu, X } from 'lucide-react';
+import { usePerformanceTier } from '../hooks/usePerformanceTier';
+import { openDocModal, type DocTab } from '../ui/legalModal';
+import { MagneticButton } from './components/MagneticButton';
+import { HeroStage } from './components/HeroStage';
+import { ProductStorySection } from './components/ProductStorySection';
+import { SafetySection } from './components/SafetySection';
+import { RoadmapSection } from './components/RoadmapSection';
+import { FaqFounderFooter } from './components/FaqFounderFooter';
+
+// Preserve direct ?room=XXXX deep-link redirect behavior
+const searchParams = new URLSearchParams(window.location.search);
+const incomingRoom = searchParams.get('room');
+if (incomingRoom && /^[A-Za-z0-9]{4,8}$/.test(incomingRoom.replace(/\s+/g, ''))) {
+  window.location.replace(`/app?room=${encodeURIComponent(incomingRoom.replace(/\s+/g, '').toUpperCase())}`);
+}
+
+const PinnPointtLogo: React.FC = () => (
+  <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <circle cx="16" cy="16" r="13" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.4" />
+    <path d="M7 16C7 11.0294 11.0294 7 16 7" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+    <path d="M25 16C25 20.9706 20.9706 25 16 25" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+    <circle cx="16" cy="16" r="3.4" fill="#FF4757" />
+  </svg>
+);
+
+const WebsiteApp: React.FC = () => {
+  const tier = usePerformanceTier();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [wipingToApp, setWipingToApp] = useState(false);
+
+  const navigateToApp = (e: React.MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (wipingToApp) return;
+    setWipingToApp(true);
+
+    window.setTimeout(() => {
+      window.location.assign('/app');
+    }, tier === 'full' ? 290 : 150);
+  };
+
+  const handleOpenModal = (tab: DocTab) => {
+    openDocModal(tab);
+  };
+
+  return (
+    <div data-performance-tier={tier} className="min-h-screen bg-white text-[#111214]">
+      {/* Silky 300ms Matte Wipe Route Transition into /app */}
+      <AnimatePresence>
+        {wipingToApp && (
+          <motion.div
+            key="matte-wipe-overlay"
+            initial={{ clipPath: 'circle(0% at 50% 45%)', opacity: 0.96 }}
+            animate={{ clipPath: 'circle(150% at 50% 45%)', opacity: 1 }}
+            transition={{ duration: tier === 'full' ? 0.3 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-[9998] bg-[#111214] pointer-events-none"
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Minimal Frosted Glass Navbar */}
+      <header className="sticky top-0 z-50 backdrop-blur-md bg-white/80 border-b border-[#E8E6DF]">
+        <div className="max-w-7xl mx-auto px-6 lg:px-12 h-16 flex items-center justify-between gap-2.5 sm:gap-6">
+          <a href="/" className="inline-flex items-center gap-2 text-[#111214] no-underline shrink-0">
+            <PinnPointtLogo />
+            <span className="text-[16px] sm:text-[17.5px] font-extrabold tracking-[-0.03em] text-[#111214]">
+              PinnPointt
+            </span>
+            <span className="text-[10.5px] font-semibold text-[#565961] bg-[#F3EFE6] border border-[#E8E6DF] rounded-full px-2 py-0.5 leading-tight">
+              Beta
+            </span>
+          </a>
+
+          <nav className="hidden md:flex items-center gap-9" aria-label="Primary Navigation">
+            <a
+              href="#how-it-works"
+              className="text-[14px] font-medium text-[#565961] hover:text-[#111214] no-underline transition-colors"
+            >
+              How it works
+            </a>
+            <a
+              href="#safety"
+              className="text-[14px] font-medium text-[#565961] hover:text-[#111214] no-underline transition-colors"
+            >
+              Safety
+            </a>
+            <a
+              href="#roadmap"
+              className="text-[14px] font-medium text-[#565961] hover:text-[#111214] no-underline transition-colors"
+            >
+              Roadmap
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <MagneticButton
+              href="/app"
+              onClick={navigateToApp}
+              tier={tier}
+              size="sm"
+              dataTestId="nav-start-sharing"
+            >
+              Start Sharing
+            </MagneticButton>
+
+            <button
+              id="nav-toggle-btn"
+              type="button"
+              onClick={() => setDrawerOpen((o) => !o)}
+              aria-label="Toggle navigation menu"
+              aria-expanded={drawerOpen}
+              className="nav-mobile-toggle md:hidden w-9 h-9 rounded-xl bg-white border border-[#E8E6DF] text-[#111214] inline-flex items-center justify-center cursor-pointer"
+            >
+              {drawerOpen ? <X size={17} /> : <Menu size={17} />}
+            </button>
+          </div>
+        </div>
+
+        <AnimatePresence>
+          {drawerOpen && (
+            <motion.nav
+              id="site-nav-links"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="mobile-open md:hidden overflow-hidden bg-white border-t border-[#E8E6DF] px-6 py-2 flex flex-col"
+              aria-label="Mobile Navigation"
+            >
+              {[
+                ['#how-it-works', 'How it works'],
+                ['#safety', 'Safety'],
+                ['#roadmap', 'Roadmap'],
+              ].map(([href, label]) => (
+                <a
+                  key={href}
+                  href={href}
+                  onClick={() => setDrawerOpen(false)}
+                  className="py-3 text-[14.5px] font-medium text-[#111214] no-underline border-b border-[#E8E6DF] last:border-b-0"
+                >
+                  {label}
+                </a>
+              ))}
+            </motion.nav>
+          )}
+        </AnimatePresence>
+      </header>
+
+      <main>
+        <HeroStage tier={tier} onStartSharing={navigateToApp} />
+        <ProductStorySection tier={tier} />
+        <SafetySection tier={tier} />
+        <RoadmapSection tier={tier} />
+        <FaqFounderFooter tier={tier} onOpenModal={handleOpenModal} />
+      </main>
+    </div>
+  );
+};
+
+const rootEl = document.getElementById('website-root');
+if (rootEl) {
+  createRoot(rootEl).render(<WebsiteApp />);
+}

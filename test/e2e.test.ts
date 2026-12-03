@@ -17,10 +17,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as os from 'node:os';
+import * as http from 'node:http';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createServer, type ViteDevServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { inspectFileSafety } from '../src/lib/safety';
+import { handleContactRequest } from '../server/contact';
 
 const CHROME_PATH = fs.existsSync('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
   ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
@@ -33,7 +35,7 @@ const FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 // In-process Signaling Server
 // ---------------------------------------------------------------------------
 
-function startSignalingServer(port: number): WebSocketServer {
+function startSignalingServer(port: number): { httpServer: http.Server; wss: WebSocketServer } {
   interface Room {
     peers: WebSocket[];
     expiryTimer: NodeJS.Timeout;
@@ -74,7 +76,15 @@ function startSignalingServer(port: number): WebSocketServer {
     }
   }
 
-  const wss = new WebSocketServer({ port, host: '0.0.0.0' });
+  const httpServer = http.createServer(async (req, res) => {
+    const handled = await handleContactRequest(req, res);
+    if (handled) return;
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  const wss = new WebSocketServer({ server: httpServer });
+  httpServer.listen(port, '127.0.0.1');
 
   wss.on('connection', (ws: WebSocket) => {
     console.log('[Signaling Server] New peer connected');
@@ -137,7 +147,7 @@ function startSignalingServer(port: number): WebSocketServer {
     ws.on('error', () => removePeer(ws));
   });
 
-  return wss;
+  return { httpServer, wss };
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +155,7 @@ function startSignalingServer(port: number): WebSocketServer {
 // ---------------------------------------------------------------------------
 
 async function run(): Promise<void> {
+  process.env.CONTACT_DRY_RUN = '1';
   console.log('--- PINNPOINTT E2E VERIFICATION TEST ---');
   console.log(`Using browser: ${CHROME_PATH}`);
 
@@ -170,14 +181,22 @@ async function run(): Promise<void> {
   if (safeAssessment.riskLevel !== 'safe') throw new Error('Flagged clean PNG as unsafe');
   console.log('✓ Verified client-side file safety triage engine (executables, double extensions, clean files).');
 
-  // 2. Start signaling server in-process
-  console.log('Starting signaling server on ws://127.0.0.1:8789...');
-  const wss = startSignalingServer(8789);
+  // 2. Start signaling + Contact API server in-process
+  console.log('Starting signaling & contact API server on 127.0.0.1:8789...');
+  const { httpServer, wss } = startSignalingServer(8789);
 
   // 3. Start Vite dev server in-process
   console.log('Starting Vite server on http://127.0.0.1:5174...');
   const viteServer: ViteDevServer = await createServer({
-    server: { host: '127.0.0.1', port: 5174, strictPort: true },
+    server: {
+      host: '127.0.0.1',
+      port: 5174,
+      strictPort: true,
+      proxy: {
+        '/ws': { target: 'ws://127.0.0.1:8789', ws: true, changeOrigin: true },
+        '/api': { target: 'http://127.0.0.1:8789', changeOrigin: true },
+      },
+    },
   });
   await viteServer.listen();
   console.log('Vite server running at http://127.0.0.1:5174');
@@ -227,91 +246,379 @@ async function run(): Promise<void> {
     // Verify PinnPointt Product Website (Homepage /)
     console.log('Step A.1: Opening PinnPointt Product Website (Homepage /)...');
     const pageWebsite = await browser.newPage();
+    const websiteErrors: string[] = [];
+    pageWebsite.on('pageerror', (err) => websiteErrors.push(String(err)));
+    pageWebsite.on('console', (msg) => {
+      if (msg.type() === 'error' && !msg.text().includes('429')) {
+        websiteErrors.push(msg.text());
+      }
+    });
+
+    await pageWebsite.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
     await pageWebsite.goto('http://127.0.0.1:5174/', { waitUntil: 'networkidle0' });
     await pageWebsite.waitForSelector('.hero-title');
 
-    const heroTitle = await pageWebsite.$eval('.hero-title', (el) => el.textContent || '');
-    console.log(`✓ Website hero title: "${heroTitle.replace(/\s+/g, ' ').trim()}"`);
+    const siteAudit = await pageWebsite.evaluate(() => {
+      const bodyBg = getComputedStyle(document.body).backgroundColor;
+      const bodyFont = getComputedStyle(document.body).fontFamily;
+      const bodyText = document.body.innerText || '';
+      const htmlContent = document.documentElement.innerHTML;
+      const navLinks = Array.from(document.querySelectorAll('header nav a')).map((el) => el.textContent?.trim());
+      const h1 = document.querySelector('.hero-title')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+      const serifCount = document.querySelectorAll('.font-editorial-serif').length;
+      const serifEl = document.querySelector('.font-editorial-serif') as HTMLElement | null;
+      const serifFont = serifEl ? getComputedStyle(serifEl).fontFamily : '';
+      const monoEl = document.querySelector('.font-mono-data') as HTMLElement | null;
+      const monoFont = monoEl ? getComputedStyle(monoEl).fontFamily : '';
+      const startBtn = document.querySelector('[data-testid="hero-start-sharing"]') as HTMLElement | null;
+      const startBtnBg = startBtn ? getComputedStyle(startBtn).backgroundColor : '';
+      const marginChips = document.querySelectorAll('[data-testid="hero-margin-chip"]').length;
+      const storySection = document.querySelector('#how-it-works') as HTMLElement | null;
+      const storyBg = storySection ? getComputedStyle(storySection).backgroundColor : '';
+      const beatCount = document.querySelectorAll('.story-beat-btn').length;
+      const roadmapSection = document.querySelector('#roadmap') as HTMLElement | null;
+      const roadmapBg = roadmapSection ? getComputedStyle(roadmapSection).backgroundColor : '';
+      const roadmapCols = document.querySelectorAll('.wc-roadmap-col').length;
+      const founderCard = document.querySelector('[data-testid="founder-stationery-card"]') as HTMLElement | null;
+      const founderCardBg = founderCard ? getComputedStyle(founderCard).backgroundColor : '';
+      const founderSignoff = document.querySelector('.wc-founder-signoff')?.textContent?.trim() || '';
+      const navWidth = document.querySelector('header > div')?.getBoundingClientRect().width || 0;
+      const safetySection = document.querySelector('#safety') as HTMLElement | null;
+      const safetyBg = safetySection ? getComputedStyle(safetySection).backgroundColor : '';
+      const xrayStageBg = getComputedStyle(document.querySelector('#xray-privacy-stage')!).backgroundColor;
+      const sandboxBg = getComputedStyle(document.querySelector('#threat-sandbox')!).backgroundColor;
+      const coloredSafetyPills = safetySection
+        ? Array.from(safetySection.querySelectorAll('span')).filter((el) => {
+            const cls = el.className || '';
+            return cls.includes('rounded-full') && (el.textContent?.trim().length || 0) > 0 && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+          }).length
+        : 0;
+      const perfTier = document.querySelector('[data-performance-tier]')?.getAttribute('data-performance-tier') || '';
+      return {
+        bodyBg,
+        bodyFont,
+        serifCount,
+        serifFont,
+        monoFont,
+        startBtnBg,
+        marginChips,
+        storyBg,
+        roadmapBg,
+        founderCardBg,
+        navWidth,
+        safetyBg,
+        xrayStageBg,
+        sandboxBg,
+        coloredSafetyPills,
+        perfTier,
+        hasGoogleSans: htmlContent.includes('Google Sans') || bodyFont.includes('Google Sans'),
+        hasLiteralArrow: bodyText.includes('->'),
+        hasSingleTPinnPoint: /\bPinnPoint\b/.test(bodyText),
+        hasLeakedEmail: htmlContent.toLowerCase().includes('gmail.com') || htmlContent.toLowerCase().includes('mailto:'),
+        hasHeroFreeBadge: bodyText.includes('Free forever'),
+        navLinks,
+        h1,
+        beatCount,
+        roadmapCols,
+        founderSignoff,
+      };
+    });
 
-    // Verify "Why PinnPointt Exists" section
-    const whyExists = await pageWebsite.$eval('#why .section-title', (el) => el.textContent || '');
-    console.log(`✓ Verified section: "${whyExists.trim()}"`);
-
-    // Verify "How PinnPointt Compares to the Rest" comparison matrix & superiority pillars
-    const comparisonTitle = await pageWebsite.$eval('#comparison .section-title', (el) => el.textContent || '');
-    console.log(`✓ Verified comparison section: "${comparisonTitle.trim()}"`);
-    const comparisonRows = await pageWebsite.$$eval('.comparison-table tbody tr', (els) => els.length);
-    console.log(`✓ Verified ${comparisonRows} comparison matrix rows.`);
-    if (comparisonRows < 5) throw new Error(`Expected at least 5 comparison rows, got ${comparisonRows}`);
-
-    // Verify "Path to Open Source & Global Launch" roadmap
-    const roadmapTitle = await pageWebsite.$eval('#roadmap .section-title', (el) => el.textContent || '');
-    console.log(`✓ Verified roadmap: "${roadmapTitle.trim()}"`);
-
-    // Verify Roadmap "subject to change" disclaimer
-    const roadmapDisclaimer = await pageWebsite.$eval('.roadmap-disclaimer-pill', (el) => el.textContent || '');
-    console.log(`✓ Verified roadmap disclaimer: "${roadmapDisclaimer.trim()}"`);
-    if (!roadmapDisclaimer.toLowerCase().includes('subject to change')) {
-      throw new Error(`Expected roadmap disclaimer to mention 'subject to change', got: ${roadmapDisclaimer}`);
+    if (
+      siteAudit.bodyBg !== 'rgb(255, 255, 255)' ||
+      siteAudit.storyBg !== 'rgb(243, 239, 230)' ||
+      siteAudit.safetyBg !== 'rgb(17, 18, 20)' ||
+      siteAudit.roadmapBg !== 'rgb(240, 244, 255)' ||
+      siteAudit.founderCardBg !== 'rgb(250, 246, 236)'
+    ) {
+      throw new Error(`Expected chapter color identity (#FFFFFF/#F3EFE6/#111214/#F0F4FF/#FAF6EC), got: ${JSON.stringify(siteAudit)}`);
     }
+    if (siteAudit.navWidth < 1260 || siteAudit.marginChips !== 5) {
+      throw new Error(`Expected max-w-7xl width and 5 desktop margin chips, got width=${siteAudit.navWidth}, chips=${siteAudit.marginChips}`);
+    }
+    if (siteAudit.startBtnBg !== 'rgb(17, 18, 20)') {
+      throw new Error(`Expected Matte Ink Black #111214 Start Sharing button, got: ${siteAudit.startBtnBg}`);
+    }
+    if (siteAudit.xrayStageBg !== 'rgba(0, 0, 0, 0)' || siteAudit.sandboxBg !== 'rgba(0, 0, 0, 0)' || siteAudit.coloredSafetyPills !== 0) {
+      throw new Error(`Expected unboxed Studio-Black Safety section with zero outer boxes or colored pills, got: ${JSON.stringify(siteAudit)}`);
+    }
+    if (
+      siteAudit.serifCount !== 2 ||
+      !siteAudit.bodyFont.includes('Plus Jakarta Sans') ||
+      !siteAudit.serifFont.includes('Instrument Serif') ||
+      !siteAudit.monoFont.includes('JetBrains Mono') ||
+      siteAudit.hasGoogleSans
+    ) {
+      throw new Error(`Expected Plus Jakarta Sans, 2 Instrument Serif moments, JetBrains Mono, and zero Google Sans: ${JSON.stringify(siteAudit)}`);
+    }
+    if (siteAudit.hasLiteralArrow || siteAudit.hasSingleTPinnPoint || siteAudit.hasLeakedEmail) {
+      throw new Error(`Banned raw arrow, spelling typo, or email leak found: ${JSON.stringify(siteAudit)}`);
+    }
+    if (!siteAudit.hasHeroFreeBadge || siteAudit.navLinks.length !== 3 || siteAudit.beatCount !== 3 || siteAudit.roadmapCols !== 3) {
+      throw new Error(`Unexpected homepage structure counts: ${JSON.stringify(siteAudit)}`);
+    }
+    if (!siteAudit.founderSignoff.includes('Ankit Patra — Creator of PinnPointt')) {
+      throw new Error(`Unexpected Founder signoff: ${siteAudit.founderSignoff}`);
+    }
+    console.log(`✓ Verified chapter-blocked homepage (${siteAudit.h1}, marginChips=${siteAudit.marginChips}, serifCount=${siteAudit.serifCount}, pills=0)`);
 
-    // Verify Founder's Note by Ankit Patra
-    const devNote = await pageWebsite.$eval('#developer-note .dev-info h3', (el) => el.textContent || '');
-    console.log(`✓ Verified Founder's Note author: "${devNote.trim()}"`);
-    if (devNote.trim() !== 'Ankit Patra') throw new Error(`Expected Ankit Patra, got: ${devNote}`);
+    // Test Interactive Hero Demo Buttons
+    await pageWebsite.click('[data-testid="demo-send-message"]');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('[data-testid="hero-live-bubble"]')?.textContent || '').includes('Got them'),
+      { timeout: 3000 }
+    );
+    await pageWebsite.click('[data-testid="demo-send-video"]');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('[data-testid="hero-video-percent"]')?.textContent || '').includes('100%'),
+      { timeout: 3000 }
+    );
+    console.log('✓ Verified Hero interactive message & 4K video transfer demos.');
 
-    // Verify Security & Cryptographic Verification section on website
-    const secTitle = await pageWebsite.$eval('#security .section-title', (el) => el.textContent || '');
-    console.log(`✓ Verified Security section title: "${secTitle}"`);
-    const proofCardsCount = await pageWebsite.$$eval('.security-proof-grid .proof-card', (els) => els.length);
-    console.log(`✓ Verified ${proofCardsCount} live cryptographic proof metric cards.`);
-    if (proofCardsCount !== 4) throw new Error(`Expected 4 proof cards, got ${proofCardsCount}`);
+    // Test Movement 2: 3-Beat Scroll/Click Product Story
+    await pageWebsite.click('[data-story-beat="02"]');
+    await pageWebsite.waitForSelector('[data-testid="story-visual-02"]', { timeout: 2500 });
+    await pageWebsite.click('[data-story-beat="03"]');
+    await pageWebsite.waitForSelector('[data-testid="story-visual-03"]', { timeout: 2500 });
+    const beat03Text = await pageWebsite.$eval('[data-testid="story-visual-03"]', (el) => el.textContent || '');
+    if (!beat03Text.includes('0 bytes stored')) {
+      throw new Error(`Story Beat 03 missing zero-trace dissolve state: ${beat03Text}`);
+    }
+    await pageWebsite.click('[data-story-beat="01"]');
+    await pageWebsite.waitForSelector('[data-testid="story-visual-01"]', { timeout: 2500 });
+    console.log('✓ Verified Warm Sand 3-Beat Product Story transitions (01 -> 02 -> 03).');
 
-    // Verify Interactive Threat Sandbox on website
+    await pageWebsite.evaluate(async () => {
+      for (const id of ['#how-it-works', '#safety', '#roadmap', '#faq', '#developer-note']) {
+        document.querySelector(id)?.scrollIntoView({ behavior: 'instant', block: 'center' });
+        await new Promise((r) => setTimeout(r, 90));
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const hiddenHeadings = await pageWebsite.evaluate(() => {
+      return Array.from(document.querySelectorAll('h1, h2')).filter(
+        (h) => parseFloat(getComputedStyle(h).opacity || '1') < 0.99
+      ).length;
+    });
+    if (hiddenHeadings > 0) {
+      throw new Error(`Found ${hiddenHeadings} heading(s) stuck below opacity 1 after scroll!`);
+    }
+    console.log('✓ Verified zero stuck opacity: 0 headings across all sections.');
+
+    try {
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_final_1440p.png'), fullPage: true });
+    } catch {}
+
+    // Test Unboxed Interactive X-Ray Privacy Lens & Tactile 4-Card File Deck
+    await pageWebsite.waitForSelector('#xray-privacy-stage');
+    await pageWebsite.evaluate(() => {
+      document.querySelector('#safety')?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    const trackBox = await pageWebsite.$eval('[data-testid="xray-track"]', (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    });
+    await pageWebsite.mouse.move(trackBox.left + trackBox.width * 0.25, trackBox.top + trackBox.height * 0.5);
+    await new Promise((r) => setTimeout(r, 200));
+    const cipherCheck = await pageWebsite.evaluate(() => {
+      const lens = document.querySelector('[data-testid="xray-glass-lens"]') as HTMLElement | null;
+      const cipherText = document.querySelector('[data-testid="xray-cipher-text"]')?.textContent || '';
+      return {
+        lensLeft: lens?.style.left || '',
+        cipherText,
+      };
+    });
+    if (!cipherCheck.lensLeft.includes('25') || !cipherCheck.cipherText.includes('9f#K2')) {
+      throw new Error(`X-Ray Privacy Lens failed pointer tracking or cipher check: ${JSON.stringify(cipherCheck)}`);
+    }
+    console.log(`✓ Verified Interactive X-Ray Privacy Lens (left=${cipherCheck.lensLeft}, cipher=${cipherCheck.cipherText}).`);
+
     await pageWebsite.waitForSelector('#threat-sandbox');
     const sandboxButtons = await pageWebsite.$$eval('.sandbox-btn', (els) => els.length);
-    console.log(`✓ Verified ${sandboxButtons} live interactive threat sandbox test presets.`);
-    if (sandboxButtons < 4) throw new Error(`Expected at least 4 sandbox buttons, got ${sandboxButtons}`);
+    if (sandboxButtons !== 4) throw new Error(`Expected 4 horizontal file deck cards, got ${sandboxButtons}`);
 
-    // Click double-extension test button and verify output badge
     await pageWebsite.click('.sandbox-btn[data-sample="double-ext"]');
-    const sandboxOutput = await pageWebsite.$eval('#sandbox-output', (el) => el.textContent || '');
-    if (!sandboxOutput.includes('Blocked') || !sandboxOutput.includes('double extension')) {
-      throw new Error(`Threat sandbox failed to flag double-extension: ${sandboxOutput}`);
+    await new Promise((r) => setTimeout(r, 450));
+    const sandboxBadge = await pageWebsite.$eval('#sandbox-badge', (el) => el.textContent || '');
+    if (!sandboxBadge.includes('disguised program')) {
+      throw new Error(`Safety deck failed to flag double-extension: ${sandboxBadge}`);
     }
-    console.log('✓ Verified interactive threat sandbox detects double-extension deception in real-time.');
+    try {
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_final_xray_1440p.png') });
+    } catch {}
+    console.log('✓ Verified Tactile 4-Card File Deck scan & pill-free readout.');
 
-    // Test Narrow Mobile Viewport Responsive Navbar
-    console.log('Testing narrow mobile viewport navbar adjustment (375px)...');
-    await pageWebsite.setViewport({ width: 375, height: 667 });
-    const mobileToggleVisible = await pageWebsite.$eval('.nav-mobile-toggle', (el) => {
-      const style = window.getComputedStyle(el);
-      return style.display !== 'none';
+    // Verify Private Contact Form & 2/week Rate Limit on Tactile Pop Minimal website
+    console.log('Testing Private Contact Modal & 2/week API relay...');
+    await pageWebsite.click('button[data-open-modal="contact"]');
+    await pageWebsite.waitForSelector('#pinnpointt-contact-form', { timeout: 5000 });
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('2 of 2 messages available this week'),
+      { timeout: 3000 }
+    );
+
+    const contactAudit = await pageWebsite.evaluate(() => {
+      const modalText = document.querySelector('.modal-body')?.innerHTML || '';
+      const activeTab = document.querySelector('.modal-tab.active') as HTMLElement | null;
+      const submitBtn = document.querySelector('#btn-submit-contact') as HTMLElement | null;
+      return {
+        hasLeakedAt: modalText.toLowerCase().includes('gmail.com') || modalText.toLowerCase().includes('mailto:'),
+        hasCopyEmailBtn: document.querySelector('#btn-copy-email') !== null,
+        hasTopicSelect: document.querySelector('#contact-category') !== null,
+        hasOptionalName: document.querySelector('#contact-name') !== null,
+        hasOptionalEmail: document.querySelector('#contact-reply-email') !== null,
+        activeTabBorder: activeTab ? getComputedStyle(activeTab).borderBottomColor : '',
+        submitBg: submitBtn ? getComputedStyle(submitBtn).backgroundColor : '',
+      };
     });
-    console.log(`✓ Verified mobile menu toggle button appears on narrow screens: ${mobileToggleVisible}`);
-    if (!mobileToggleVisible) throw new Error('Mobile menu toggle button not visible on 375px viewport');
+    if (
+      contactAudit.hasLeakedAt ||
+      contactAudit.hasCopyEmailBtn ||
+      !contactAudit.hasTopicSelect ||
+      !contactAudit.hasOptionalName ||
+      !contactAudit.hasOptionalEmail ||
+      contactAudit.activeTabBorder !== 'rgb(225, 29, 72)' ||
+      contactAudit.submitBg !== 'rgb(17, 18, 20)'
+    ) {
+      throw new Error(`Contact modal privacy/theme check failed: ${JSON.stringify(contactAudit)}`);
+    }
 
-    // Click mobile toggle to open menu
+    // 1. Short message validation (<10 chars)
+    await pageWebsite.type('#contact-message', 'short');
+    await pageWebsite.click('#btn-submit-contact');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('#contact-feedback-box')?.textContent || '').includes('at least 10 characters'),
+      { timeout: 3000 }
+    );
+
+    // 2. First valid submission (2 -> 1 remaining)
+    await pageWebsite.evaluate(() => {
+      (document.querySelector('#contact-message') as HTMLTextAreaElement).value = '';
+    });
+    await pageWebsite.type('#contact-name', 'Alex');
+    await pageWebsite.type('#contact-reply-email', 'alex@example.com');
+    await pageWebsite.type('#contact-message', 'Really love the Tactile Pop Minimal file & chat workflow!');
+    await pageWebsite.click('#btn-submit-contact');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('#contact-feedback-box')?.textContent || '').includes('Message sent') &&
+            (document.querySelector('#contact-allowance-text')?.textContent || '').includes('1 of 2 messages available this week'),
+      { timeout: 5000 }
+    );
+
+    try {
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_editorial_contact_1440p.png') });
+    } catch {}
+
+    // 3. Second valid submission (1 -> 0 remaining)
+    await pageWebsite.type('#contact-message', 'Follow-up note: dark safety slate card looks clean.');
+    await pageWebsite.click('#btn-submit-contact');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('#contact-allowance-text')?.textContent || '').includes('0 of 2 messages available this week') &&
+            (document.querySelector('#btn-submit-contact') as HTMLButtonElement | null)?.disabled === true,
+      { timeout: 5000 }
+    );
+
+    // 4. Third API request directly checks HTTP 429 enforcement and zero email leakage in JSON
+    const thirdAttempt = await pageWebsite.evaluate(async () => {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: 'General Feedback',
+          message: 'Third test message that should be rate limited cleanly.',
+          website: '',
+        }),
+      });
+      const text = await res.text();
+      return { status: res.status, text };
+    });
+    if (thirdAttempt.status !== 429 || thirdAttempt.text.toLowerCase().includes('gmail')) {
+      throw new Error(`Expected 429 rate limit without email leak, got: ${JSON.stringify(thirdAttempt)}`);
+    }
+    console.log('✓ Private Contact relay verified: Matte Ink CTA, Crimson active tab, 2/week quota, and 429 limit.');
+
+    await pageWebsite.click('button[data-tab-target="fair-usage"]');
+    const fairUsageText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
+    if (fairUsageText.includes('Strictly Enforced')) {
+      throw new Error('Fair Usage tab still contains contradictory "Strictly Enforced" badge');
+    }
+    console.log('✓ Fair Usage tab verified clean.');
+    await pageWebsite.click('.modal-close-btn');
+    await pageWebsite.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
+
+    // Test Narrow Mobile Viewport (390px) -> Lite Mode
+    console.log('Testing narrow mobile viewport layout, Lite Mode & menu drawer (390px)...');
+    await pageWebsite.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
+    await pageWebsite.evaluate(() => window.scrollTo(0, 0));
+    await new Promise((r) => setTimeout(r, 250));
+    const mobileAudit = await pageWebsite.evaluate(() => {
+      const toggle = document.querySelector('.nav-mobile-toggle') as HTMLElement;
+      const toggleRect = toggle.getBoundingClientRect();
+      const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+      const startHref = document.querySelector('[data-testid="hero-start-sharing"]')?.getAttribute('href') || '';
+      const perfTier = document.querySelector('[data-performance-tier]')?.getAttribute('data-performance-tier') || '';
+      const marginChips = document.querySelectorAll('[data-testid="hero-margin-chip"]').length;
+      return {
+        toggleVisible: getComputedStyle(toggle).display !== 'none',
+        toggleFits: toggleRect.right <= window.innerWidth - 10,
+        overflow,
+        startHref,
+        perfTier,
+        marginChips,
+      };
+    });
+    if (!mobileAudit.toggleVisible || !mobileAudit.toggleFits || mobileAudit.overflow || mobileAudit.startHref !== '/app' || mobileAudit.perfTier !== 'lite' || mobileAudit.marginChips !== 0) {
+      throw new Error(`Mobile 390px Lite Mode layout check failed: ${JSON.stringify(mobileAudit)}`);
+    }
+
+    await pageWebsite.click('[data-testid="mobile-demo-send-video"]');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('[data-testid="mobile-video-percent"]')?.textContent || '').includes('100%'),
+      { timeout: 3000 }
+    );
+    await pageWebsite.click('[data-testid="mobile-lens-toggle"]');
+    await new Promise((r) => setTimeout(r, 200));
+    const lensToggleLabel = await pageWebsite.$eval('[data-testid="mobile-lens-toggle"]', (el) => el.textContent || '');
+    if (!lensToggleLabel.includes('Toggle Encrypted View')) {
+      throw new Error(`Mobile X-Ray Lens toggle failed: ${lensToggleLabel}`);
+    }
+    await pageWebsite.click('[data-testid="mobile-lens-toggle"]');
+    await new Promise((r) => setTimeout(r, 250));
+    await pageWebsite.evaluate(async () => {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await new Promise((r) => setTimeout(r, 150));
+
+    try {
+      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_final_390p.png'), fullPage: true });
+    } catch {}
+
     await pageWebsite.click('.nav-mobile-toggle');
-    const menuOpen = await pageWebsite.$eval('#site-nav-links', (el) => el.classList.contains('mobile-open'));
-    console.log(`✓ Mobile menu opened on toggle click: ${menuOpen}`);
-    if (!menuOpen) throw new Error('Mobile menu failed to open on toggle click');
+    await pageWebsite.waitForSelector('#site-nav-links', { timeout: 2000 });
+    await pageWebsite.click('#site-nav-links a[href="#safety"]');
+    await pageWebsite.waitForSelector('#site-nav-links', { hidden: true, timeout: 2000 });
 
-    // Click link inside mobile menu to verify it auto-closes
-    await pageWebsite.click('#site-nav-links a[href="#why"]');
-    const menuClosed = await pageWebsite.$eval('#site-nav-links', (el) => !el.classList.contains('mobile-open'));
-    console.log(`✓ Mobile menu auto-closed on link selection: ${menuClosed}`);
-    if (!menuClosed) throw new Error('Mobile menu failed to auto-close after link click');
+    // Test smooth Start Sharing route glide from / -> /app
+    await pageWebsite.evaluate(() => window.scrollTo(0, 0));
+    await new Promise((r) => setTimeout(r, 150));
+    await Promise.all([
+      pageWebsite.waitForNavigation({ waitUntil: 'networkidle0', timeout: 8000 }),
+      pageWebsite.click('[data-testid="hero-start-sharing"]'),
+    ]);
+    await pageWebsite.waitForSelector('.nav-title', { timeout: 5000 });
+    if (websiteErrors.length > 0) {
+      throw new Error(`Unexpected console/page errors on website -> /app transition: ${JSON.stringify(websiteErrors)}`);
+    }
+    console.log('✓ Mobile 390px Lite Mode, zero horizontal overflow, drawer, and smooth / -> /app glide verified.');
 
-    // Restore desktop viewport
-    await pageWebsite.setViewport({ width: 1280, height: 800 });
-
-    // Verify PWA installation triggers exist
-    const pwaTriggers = await pageWebsite.$$eval('.trigger-pwa-install', (els) => els.length);
-    console.log(`✓ Verified ${pwaTriggers} PWA install triggers on website.`);
     await pageWebsite.close();
+    await pageSender.bringToFront();
 
-    // Check navbar and brand on web app
+    // Check navbar and brand on web app (/app)
     const brandTitle = await pageSender.$eval('.nav-title', (el) => el.textContent?.trim());
     console.log(`✓ Found navbar brand: "${brandTitle}"`);
     if (brandTitle !== 'PinnPointt') throw new Error(`Unexpected brand title: ${brandTitle}`);
@@ -332,8 +639,7 @@ async function run(): Promise<void> {
       throw new Error(`Expected ${expectedVersion}, got: ${versionText}`);
     }
 
-    // Test Contact Form Modal with Rate Limiting (email hidden from DOM)
-    console.log('Testing Contact modal with in-app submission & rate limit...');
+    // Test Privacy Policy & Changelog tabs from /app footer modal
     await pageSender.evaluate(() => {
       const contactBtn = Array.from(document.querySelectorAll('button.footer-link')).find(
         (b) => b.textContent?.trim() === 'Contact'
@@ -341,52 +647,19 @@ async function run(): Promise<void> {
       contactBtn?.click();
     });
     await pageSender.waitForSelector('#pinnpointt-contact-form', { timeout: 5000 });
-
-    // Assert raw email is hidden from view
-    const contactDomText = await pageSender.$eval('.modal-body', (el) => el.textContent || '');
-    if (contactDomText.includes('work.ankitpatra@gmail.com')) {
-      throw new Error('Security check failed: developer email is exposed in contact DOM');
-    }
-    console.log('✓ Security verified: Raw email is hidden from plain view in contact modal.');
-
-    // Assert rate limit indicator shows 2 remaining
-    const rateLimitPillText = await pageSender.$eval('.rate-limit-pill', (el) => el.textContent || '');
-    console.log(`✓ Found rate limit indicator: "${rateLimitPillText.trim()}"`);
-    if (!rateLimitPillText.includes('2 of 2')) {
-      throw new Error(`Expected 2 of 2 submissions remaining, got: ${rateLimitPillText}`);
-    }
-
-    // Test Privacy Policy tab in modal
-    console.log('Testing Privacy Policy tab in modal...');
-    await pageSender.evaluate(() => {
-      const privacyTab = document.querySelector('button[data-tab-target="privacy"]') as HTMLElement;
-      privacyTab?.click();
-    });
+    await pageSender.click('button[data-tab-target="privacy"]');
     const privacyText = await pageSender.$eval('.modal-body', (el) => el.textContent || '');
     if (!privacyText.includes('Zero Cloud Storage')) {
-      throw new Error('Privacy Policy modal missing zero cloud storage term');
+      throw new Error('Privacy Policy modal missing Zero Cloud Storage term');
     }
-    console.log('✓ Privacy policy verified: zero cloud storage & transport encryption explained.');
-
-    // Switch to Changelog tab in modal
-    console.log('Testing Changelog tab in modal...');
-    await pageSender.evaluate(() => {
-      const changelogTab = document.querySelector('button[data-tab-target="changelog"]') as HTMLElement;
-      changelogTab?.click();
-    });
+    await pageSender.click('button[data-tab-target="changelog"]');
     const changelogText = await pageSender.$eval('.modal-body', (el) => el.textContent || '');
     if (!changelogText.includes(expectedVersion)) {
       throw new Error(`Changelog tab missing ${expectedVersion} section`);
     }
-    console.log(`✓ Changelog tab verified with ${expectedVersion} release notes.`);
-
-    // Close modal
-    await pageSender.evaluate(() => {
-      const closeBtn = document.querySelector('.modal-close-btn') as HTMLElement;
-      closeBtn?.click();
-    });
+    await pageSender.click('.modal-close-btn');
     await pageSender.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
-    console.log('✓ Modal closed successfully.');
+    console.log('✓ App footer Legal/Privacy/Changelog modal verified.');
 
     // Verify simplified 3-step intuitive onboarding & interactive navigation
     const onboardingStepCount = await pageSender.$$eval('.onboarding-step', (steps) => steps.length);
@@ -805,6 +1078,7 @@ async function run(): Promise<void> {
     if (browser) await browser.close();
     await viteServer.close();
     wss.close();
+    httpServer.close();
     if (fs.existsSync(TEST_FILE_PATH)) fs.unlinkSync(TEST_FILE_PATH);
     const vfsCleanup = path.resolve('test/vfs-sample.md');
     if (fs.existsSync(vfsCleanup)) {

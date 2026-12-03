@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@import "./styles/modal.css";
+
+@theme {
+  --color-gallery: #FFFFFF;
+  --color-sand: #F3EFE6;
+  --color-cobalt: #2546FF;
+  --color-butter: #FFE66D;
+  --color-coral: #FF4757;
+  --color-studio: #111214;
+  --color-ice: #F0F4FF;
+  --color-cream: #FAF6EC;
+  --color-cream-border: #EBE4D1;
+  --color-border-hairline: #E8E6DF;
+  --color-ink: #111214;
+  --color-slate: #565961;
+
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #FFFFFF;
+    color: #111214;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    margin: 0;
+    background-color: #FFFFFF;
+    color: #111214;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    letter-spacing: -0.025em;
+  }
+}
+
+.font-editorial-serif {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.font-mono-data {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
