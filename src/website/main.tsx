@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useScroll } from 'framer-motion';
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { ThemeProvider, useTheme } from '../context/ThemeProvider';
 import { usePerformanceTier } from '../hooks/usePerformanceTier';
 import { openDocModal, type DocTab } from '../ui/legalModal';
 import { MagneticButton } from './components/MagneticButton';
 import { HeroStage } from './components/HeroStage';
+import { ComparisonSection } from './components/ComparisonSection';
 import { ProductStorySection } from './components/ProductStorySection';
 import { SafetySection } from './components/SafetySection';
 import { RoadmapSection } from './components/RoadmapSection';
@@ -31,6 +32,7 @@ const PinnPointtLogo: React.FC = () => (
 const WebsiteShell: React.FC = () => {
   const tier = usePerformanceTier();
   const { theme, toggleTheme } = useTheme();
+  const { scrollYProgress } = useScroll();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wipingToApp, setWipingToApp] = useState(false);
 
@@ -76,7 +78,15 @@ const WebsiteShell: React.FC = () => {
 
       {/* Sticky Editorial Glass Navbar */}
       <header className="sticky top-0 z-50 backdrop-blur-md bg-white/80 dark:bg-[#0E0F12]/80 border-b border-[#E8E6DF] dark:border-white/10">
-        <div className="max-w-[1400px] w-[92vw] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
+        {tier === 'full' && (
+          <motion.div
+            aria-hidden="true"
+            data-testid="scroll-progress-hairline"
+            style={{ scaleX: scrollYProgress }}
+            className="h-[2px] w-full origin-left bg-gradient-to-r from-[#FF4757] via-[#2546FF] to-[#FF4757]"
+          />
+        )}
+        <div data-testid="website-nav-inner" className="max-w-[1400px] w-[92vw] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
           <a href="/" className="inline-flex items-center gap-2.5 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0">
             <PinnPointtLogo />
             <span className="text-lg font-extrabold tracking-tight text-[#111214] dark:text-[#F5F4F0]">
@@ -202,6 +212,7 @@ const WebsiteShell: React.FC = () => {
 
       <main>
         <HeroStage tier={tier} onStartSharing={navigateToApp} />
+        <ComparisonSection tier={tier} />
         <ProductStorySection tier={tier} />
         <SafetySection tier={tier} />
         <RoadmapSection tier={tier} />

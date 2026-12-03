@@ -2,8 +2,8 @@
  * PinnPointt Tabbed Legal, Changelog & Private Contact Modal
  *
  * Strictly zero hardcoded emails in client code:
- *   - GET /api/contact/status checks rolling 7-day remaining messages (3 max)
- *   - POST /api/contact forwards feedback to server-side Discord webhook proxy
+ *   - Checks rolling 7-day remaining messages (3 max)
+ *   - Forwards feedback through private server-side notification relay
  */
 
 import {
@@ -134,54 +134,54 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'privacy':
       container.innerHTML = `
         <h3>Privacy Policy</h3>
-        <p>PinnPointt is built so your files, photos, and messages stay strictly between the two browsers in your room, never stored on a server.</p>
+        <p>PinnPointt is built so your files, photos, and messages stay strictly between the two browsers in your room, never saved on a server.</p>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconHardDrive({ size: 15 })}</span>
             <h4>1. Zero Cloud Storage &amp; Direct Device Link</h4>
           </div>
-          <p>PinnPointt does not operate file servers, cloud drives, or databases. When you drop files or send messages, bytes stream straight from your browser to the other person's browser over WebRTC. Closing your tab erases the room and memory buffers immediately.</p>
+          <p>PinnPointt does not run file servers, cloud drives, or databases. When you share files or send messages, everything moves straight from your browser to the other person's browser. Closing your tab clears the room completely.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconLock({ size: 15 })}</span>
-            <h4>2. End-to-End Transport Encryption (DTLS / SRTP)</h4>
+            <h4>2. Encrypted Direct Transfer &amp; Chat</h4>
           </div>
-          <p>Every peer-to-peer connection uses WebRTC native DTLS transport encryption. Public Wi-Fi networks, ISPs, and the pairing server cannot read your file contents or live chat notes while they travel between devices.</p>
+          <p>Every room connects two browsers directly using encrypted browser-to-browser connections. Outside networks, internet providers, and our pairing helper cannot read the files or messages you send.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconRefresh({ size: 15 })}</span>
-            <h4>3. Ephemeral Signaling &amp; Public STUN Discovery</h4>
+            <h4>3. Temporary Room Pairing Only</h4>
           </div>
-          <p>Opening a room uses a lightweight ephemeral WebSocket signaling relay (with decentralized Nostr fallback and public STUN discovery via Google and Cloudflare) purely to help your two browsers find a direct path. <strong>No file bytes, filenames, or chat messages ever pass through signaling or STUN.</strong> Rooms clear automatically when either peer leaves or goes inactive.</p>
+          <p>When you open a room, a lightweight pairing helper introduces your two devices so they can link directly. <strong>No file contents, filenames, or chat messages pass through that pairing helper.</strong> Temporary room entries clear automatically as soon as you disconnect.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconMail({ size: 15 })}</span>
-            <h4>4. Private Contact Relay &amp; Anti-Spam IP Hashing</h4>
+            <h4>4. Private Feedback Form &amp; Anti-Spam Counter</h4>
           </div>
-          <p>When you send feedback using the Contact tab (<code>POST /api/contact</code>), your note is forwarded directly through our server proxy to the creator's private Discord alerts. Your name and reply email are completely optional. We do not log contact histories or store your raw IP address; only a one-way SHA-256 hash of your IP address is held temporarily in memory for 7 days solely to enforce the 3-messages-per-week anti-spam limit.</p>
+          <p>When you send a note in the Contact tab, your message goes through a private server relay straight to the creator without exposing any personal inbox. Name and reply email fields are optional. We do not save contact histories or store your raw address; only an anonymous one-way spam counter stays temporarily in memory for 7 days to enforce the 3-messages-per-week limit.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconCheck({ size: 15 })}</span>
-            <h4>5. Local OPFS Streaming, Safety Checks &amp; Integrity</h4>
+            <h4>5. On-Device Safety Checks &amp; Direct Saving</h4>
           </div>
-          <p>Large videos and archives stream directly to your browser's local Origin Private File System (OPFS) without cloud buffering. Incoming filenames are inspected locally on your device for disguised double extensions and executable scripts before saving, and transfers are verified using SHA-256 checksums.</p>
+          <p>Large videos and archives stream directly to your device storage instead of piling up in memory. Incoming filenames are checked locally right inside your browser for disguised double extensions or risky scripts before saving, and received files are checked intact before you download them.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconEye({ size: 15 })}</span>
-            <h4>6. Zero Trackers, Zero Ad Pixels &amp; Browser Preferences</h4>
+            <h4>6. Zero Trackers, Zero Ad Pixels &amp; Local Settings</h4>
           </div>
-          <p>PinnPointt uses zero third-party analytics trackers, zero advertising scripts, and zero tracking cookies. Only your display name, onboarding dismissal, and Light or Dark theme setting (<code>pinnpointt-theme</code>) stay locally inside your browser storage.</p>
+          <p>PinnPointt uses zero third-party analytics trackers, zero ad pixels, and zero tracking cookies. Only your display name, onboarding dismissal, and Light or Dark theme choice stay locally in your browser.</p>
         </div>
       `;
       break;
@@ -196,7 +196,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconCheck({ size: 15 })}</span>
             <h4>Permitted Everyday Use</h4>
           </div>
-          <p>You can use PinnPointt as much as you want for personal photo and 4K video transfers, moving documents across your own devices, sharing study notes, sending quick links, and collaborating directly with friends or teammates.</p>
+          <p>You can use PinnPointt freely for personal photo and 4K video transfers, moving documents across your own devices, sharing study notes, sending quick links, and collaborating directly with friends or teammates.</p>
         </div>
 
         <div class="policy-card prohibited-activities-card">
@@ -219,8 +219,8 @@ function renderTabContent(tab: DocTab): HTMLElement {
               <p>Leaked personal records, stolen credentials, or unauthorized distributions of copyrighted software or media.</p>
             </div>
             <div class="prohibited-item">
-              <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Signaling &amp; Contact Spam</strong></div>
-              <p>Automated scripts, flood traffic, or abusive bots hitting the WebSocket pairing server or Discord feedback proxy.</p>
+              <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Pairing &amp; Contact Spam</strong></div>
+              <p>Automated scripts, flood traffic, or abusive bots overloading room creation or the Contact form.</p>
             </div>
           </div>
         </div>
@@ -228,9 +228,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconShield({ size: 15 })}</span>
-            <h4>Shared Relay Limits &amp; User Responsibility</h4>
+            <h4>Shared Limits &amp; User Responsibility</h4>
           </div>
-          <p>To keep this free tool fast without logins, Contact submissions are limited to 3 messages per week per network, and abusive room-creation spikes may be throttled automatically. Because PinnPointt never reads or stores what you send, only you and your recipient are responsible for the files and messages you share.</p>
+          <p>To keep this free tool fast without logins, Contact submissions are limited to 3 messages per week per network, and abusive room-creation spikes may be slowed automatically. Because PinnPointt never reads or stores what you send, only you and your recipient are responsible for the files and messages you share.</p>
         </div>
       `;
       break;
@@ -243,9 +243,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconShield({ size: 15 })}</span>
-            <h4>Neutral Peer Conduit</h4>
+            <h4>Neutral Direct Tool</h4>
           </div>
-          <p>PinnPointt acts purely as a technical conduit enabling direct browser to browser transfers. We do not host, store, inspect, curate, or have access to transferred files or messages.</p>
+          <p>PinnPointt acts purely as a direct browser-to-browser connection tool. We do not host, store, inspect, curate, or have access to any transferred files or messages.</p>
         </div>
 
         <div class="policy-card">
@@ -261,15 +261,15 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconAlertTriangle({ size: 15 })}</span>
             <h4>Limitation of Liability</h4>
           </div>
-          <p>To the maximum extent permitted by law, Ankit Patra and contributors disclaim liability for any direct, indirect, incidental, or consequential damages arising from peer transfers, network drops, or user shared payloads.</p>
+          <p>To the maximum extent permitted by law, Ankit Patra and contributors disclaim liability for any direct, indirect, incidental, or consequential damages arising from direct transfers, network drops, or user shared files.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconWifi({ size: 15 })}</span>
-            <h4>Direct Network Traversal</h4>
+            <h4>Network &amp; Firewall Conditions</h4>
           </div>
-          <p>Connections use free public STUN discovery without centralized file relays. Restrictive VPNs, browser shields, or symmetric NAT firewalls may prevent direct peer links unless both devices share local WiFi or a hotspot.</p>
+          <p>Direct browser links work best across everyday home, mobile, and office connections. Very strict corporate VPNs, privacy shields, or tightly locked firewalls may block direct device-to-device connections unless both screens share the same Wi-Fi or hotspot.</p>
         </div>
       `;
       break;
@@ -277,41 +277,101 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Recent engineering and interface updates for PinnPointt.</p>
+        <p>What changed across beta releases, from design improvements to bug fixes.</p>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.8-beta</span>
-            <span class="changelog-date">Build v0.8.0-beta · Authentic Release &amp; Privacy Update</span>
+            <span class="changelog-date">Build v0.8.0-beta · Homepage Refresh &amp; Privacy Polish</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Human Voice &amp; Warm Product Stage:</strong> Rewrote homepage copy in direct, plain-spoken language with diffused ambient hero lighting, four live floating device pop-ups, illustrated Roadmap milestone cards, and a balanced FAQ contact card.</li>
-            <li><strong>Circular Ripple Theme Transition &amp; Adaptive Favicon:</strong> Added a native View Transitions API circular wipe from the theme toggle across Light and Dark modes, paired with light and dark adaptive SVG favicons.</li>
-            <li><strong>Discord Contact Proxy &amp; Transparent Policies:</strong> Routed all contact submissions through a private server proxy with a 3-messages-per-week SHA-256 IP-hash rate limit and expanded Privacy Policy and Fair Usage disclosures.</li>
+            <li><strong>New Interactive Comparison &amp; Playful Hero Demo:</strong> Added the side-by-side chat comparison section, live chat typing bubbles, video demo trigger, reaction burst, and floating desktop cards.</li>
+            <li><strong>Smooth Light &amp; Dark Theme Polish:</strong> Refined theme switching with a clean circular reveal, adaptive light and dark tab icon, balanced FAQ contact card, and updated milestone cards.</li>
+            <li><strong>Private Feedback Relay &amp; Policy Updates:</strong> Updated the in-app Contact form with weekly spam protection, expanded Privacy and Fair Usage notes in plain language, and fixed narrow mobile menu spacing.</li>
+          </ul>
+        </div>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v0.7-beta</span>
+            <span class="changelog-date">Widescreen Layout &amp; Interactive Privacy Tour</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Widescreen Editorial Redesign:</strong> Widened desktop sections, introduced serif display headlines, and cleaned up visual clutter across the landing page.</li>
+            <li><strong>Interactive Privacy Lens &amp; Safety Previews:</strong> Added the draggable privacy lens slider and four sample files to preview local warning checks before saving.</li>
+            <li><strong>Heading Visibility &amp; Scroll Fixes:</strong> Fixed an issue where fast scrolling could leave some section headings hidden off-screen.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.6-beta</span>
-            <span class="changelog-date">Editorial Light &amp; Dark Release</span>
+            <span class="changelog-date">Chat &amp; Large File Stability Update</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Two Lane WebRTC Transfer Engine:</strong> Dedicated ordered <code>control</code> channel for Live Notes chat and unordered reliable <code>file</code> channel with 16 byte DataView framing and zero copy disk streaming for files over 50 MB.</li>
-            <li><strong>Free STUN Direct Discovery:</strong> Direct browser pairing with live ICE and DataChannel diagnostics during connection setup.</li>
-            <li><strong>X-Ray Privacy Lens &amp; Private Feedback Proxy:</strong> Interactive website showcase in Editorial Light and Dark modes plus a private server side feedback relay.</li>
+            <li><strong>Live Chat Stay-Responsive Fix:</strong> Separated chat delivery from big file sending so messages arrive immediately even while transferring multi-gigabyte videos.</li>
+            <li><strong>Reliable Pairing &amp; Connection Diagnostics:</strong> Fixed stalls during initial phone-to-laptop room connection and added clearer status feedback.</li>
+            <li><strong>Large File Memory Fix:</strong> Improved direct-to-disk saving so huge files do not freeze or crash mobile browser tabs.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
-            <span class="changelog-version">v0.0.66-beta</span>
-            <span class="changelog-date">Workspace Alignment &amp; Stability</span>
+            <span class="changelog-version">v0.5-beta</span>
+            <span class="changelog-date">Studio Workspace &amp; Safety Warnings</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Clean 2 Column Studio Workspace:</strong> Consolidated desktop peer header, Live Notes stream, and aligned transfer table with responsive 2 tab mobile navigation (<em>Files</em> and <em>Messages</em>).</li>
-            <li><strong>Local File Triage &amp; Verification:</strong> Added automatic double extension trap detection and local integrity checks before saving received files.</li>
-            <li><strong>Network First PWA Updates:</strong> Updated Service Worker caching to prevent stale mobile bundles after deployments.</li>
+            <li><strong>Clean 2-Column Workspace:</strong> Organized the connected room into a clear files area beside the live notes feed with a simpler two-tab mobile view.</li>
+            <li><strong>Suspicious File Checks:</strong> Added local warnings for disguised double extensions and executable scripts before saving downloaded files.</li>
+            <li><strong>Mobile Cache Refresh Fix:</strong> Fixed an issue where phones sometimes loaded older app screens after an update.</li>
+          </ul>
+        </div>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v0.4-beta</span>
+            <span class="changelog-date">QR Pairing &amp; Clipboard Sharing</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Built-In Camera QR Scanner:</strong> Added point-and-scan room joining alongside the 6-character code input.</li>
+            <li><strong>One-Tap Clipboard Sync &amp; Link Previews:</strong> Made URLs clickable in chat and added quick copy-to-clipboard with confirmation feedback.</li>
+            <li><strong>Connection Drop Recovery:</strong> Fixed layout overlapping on smaller phone screens and improved reconnect handling.</li>
+          </ul>
+        </div>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v0.3-beta</span>
+            <span class="changelog-date">Unlimited File Sizes &amp; Speed Gauge</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Smooth Progress &amp; Speed Display:</strong> Added live transfer speed, remaining time estimates, and pause/cancel controls for outgoing and incoming files.</li>
+            <li><strong>Zero-Trace Tab Exit:</strong> Ensured closing the browser tab clears room sessions and buffered items immediately.</li>
+            <li><strong>Multi-File Queue Fix:</strong> Fixed progress bar flickering when dropping several photos and videos together.</li>
+          </ul>
+        </div>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v0.2-beta</span>
+            <span class="changelog-date">Live Room Chat &amp; Device Nicknames</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Live Browser Chat:</strong> Added real-time text messaging inside every shared room alongside file drops.</li>
+            <li><strong>Editable Device Names &amp; Sound Cues:</strong> Added customizable nicknames shown on both screens and subtle opt-in notification sounds.</li>
+            <li><strong>Message Wrapping Bug Fix:</strong> Fixed long links stretching mobile chat bubbles horizontally.</li>
+          </ul>
+        </div>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v0.1-beta</span>
+            <span class="changelog-date">First Public Beta Launch</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Initial Direct File Sharing:</strong> Launched instant room creation and direct phone-to-computer file transfers with no login required.</li>
+            <li><strong>Pre-Queue Support:</strong> Added the ability to pick files while waiting for your second device to join the room.</li>
+            <li><strong>Early Layout Bug Fixes:</strong> Smoothed dark and light contrast on desktop and mobile browsers.</li>
           </ul>
         </div>
       `;

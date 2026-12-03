@@ -284,7 +284,7 @@ async function run(): Promise<void> {
       const founderCard = document.querySelector('[data-testid="founder-stationery-card"]') as HTMLElement | null;
       const founderCardBg = founderCard ? getComputedStyle(founderCard).backgroundColor : '';
       const founderSignoff = document.querySelector('.wc-founder-signoff')?.textContent?.trim() || '';
-      const navWidth = document.querySelector('header > div')?.getBoundingClientRect().width || 0;
+      const navWidth = document.querySelector('[data-testid="website-nav-inner"]')?.getBoundingClientRect().width || 0;
       const safetySection = document.querySelector('#safety') as HTMLElement | null;
       const safetyBg = safetySection ? getComputedStyle(safetySection).backgroundColor : '';
       const coloredSafetyPills = safetySection
@@ -316,6 +316,8 @@ async function run(): Promise<void> {
         hasLiteralArrow: bodyText.includes('->'),
         hasSingleTPinnPoint: /\bPinnPoint\b/.test(bodyText),
         hasLeakedEmail: htmlContent.toLowerCase().includes('gmail.com') || htmlContent.toLowerCase().includes('mailto:'),
+        hasPublicDiscordMention: bodyText.toLowerCase().includes('discord') || htmlContent.toLowerCase().includes('discord'),
+        hasScrollHairline: document.querySelector('[data-testid="scroll-progress-hairline"]') !== null,
         hasHeroFreeBadge: bodyText.includes('Free forever'),
         navLinks,
         h1,
@@ -351,10 +353,16 @@ async function run(): Promise<void> {
     ) {
       throw new Error(`Expected Plus Jakarta Sans, 2 Instrument Serif moments, JetBrains Mono, and zero Google Sans: ${JSON.stringify(siteAudit)}`);
     }
-    if (siteAudit.hasEmOrEnDash || siteAudit.hasLiteralArrow || siteAudit.hasSingleTPinnPoint || siteAudit.hasLeakedEmail) {
-      throw new Error(`Banned em/en dash, arrow, typo, or email leak found: ${JSON.stringify(siteAudit)}`);
+    if (
+      siteAudit.hasEmOrEnDash ||
+      siteAudit.hasLiteralArrow ||
+      siteAudit.hasSingleTPinnPoint ||
+      siteAudit.hasLeakedEmail ||
+      siteAudit.hasPublicDiscordMention
+    ) {
+      throw new Error(`Banned em/en dash, arrow, typo, Discord text, or email leak found: ${JSON.stringify(siteAudit)}`);
     }
-    if (!siteAudit.hasHeroFreeBadge || siteAudit.navLinks.length !== 3 || siteAudit.roadmapCols !== 3) {
+    if (!siteAudit.hasHeroFreeBadge || !siteAudit.hasScrollHairline || siteAudit.navLinks.length !== 3 || siteAudit.roadmapCols !== 3) {
       throw new Error(`Unexpected homepage structure counts: ${JSON.stringify(siteAudit)}`);
     }
     if (!siteAudit.founderSignoff.includes('Ankit Patra, Creator of PinnPointt')) {
@@ -362,10 +370,10 @@ async function run(): Promise<void> {
     }
     console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, dashes=0, marginChips=0, serifCount=2)`);
 
-    // Test Interactive Hero Demo Buttons
+    // Test Interactive Hero Demo Buttons (Chat, 4K Video, Reaction Burst)
     await pageWebsite.click('[data-testid="demo-send-message"]');
     await pageWebsite.waitForFunction(
-      () => (document.querySelector('[data-testid="hero-live-bubble"]')?.textContent || '').includes('Got them'),
+      () => (document.querySelector('[data-testid="hero-live-bubble"]')?.textContent || '').includes('Drop the Goa clips'),
       { timeout: 3000 }
     );
     await pageWebsite.click('[data-testid="demo-send-video"]');
@@ -373,7 +381,19 @@ async function run(): Promise<void> {
       () => (document.querySelector('[data-testid="hero-video-percent"]')?.textContent || '').includes('100%'),
       { timeout: 3000 }
     );
-    console.log('✓ Verified Hero interactive message & 4K video transfer demos.');
+    await pageWebsite.click('[data-testid="demo-react-burst"]');
+    await pageWebsite.waitForSelector('[data-testid="hero-reaction-burst"]', { timeout: 2000 });
+    console.log('✓ Verified Hero interactive chat, 4K video, and reaction burst demos.');
+
+    // Test Comparison Chat Section
+    await pageWebsite.waitForSelector('[data-testid="comparison-usual-card"]', { timeout: 2500 });
+    await pageWebsite.waitForSelector('[data-testid="comparison-pinnpointt-card"]', { timeout: 2500 });
+    await pageWebsite.click('[data-testid="comparison-copy-link"]');
+    await pageWebsite.waitForFunction(
+      () => (document.querySelector('[data-testid="comparison-copy-link"]')?.textContent || '').includes('Copied'),
+      { timeout: 2000 }
+    );
+    console.log('✓ Verified Comparison Chat section and interactive link copy chip.');
 
     // Test Movement 2: Sticky 3-Step Product Story
     await pageWebsite.click('[data-story-beat="02"]');
@@ -389,7 +409,7 @@ async function run(): Promise<void> {
     console.log('✓ Verified Sticky 3-Step Story progression & jump clicks (01 -> 02 -> 03).');
 
     await pageWebsite.evaluate(async () => {
-      for (const id of ['#how-it-works', '#safety', '#roadmap', '#faq', '#developer-note']) {
+      for (const id of ['#comparison', '#how-it-works', '#safety', '#roadmap', '#faq', '#developer-note']) {
         document.querySelector(id)?.scrollIntoView({ behavior: 'instant', block: 'center' });
         await new Promise((r) => setTimeout(r, 90));
       }
@@ -592,10 +612,11 @@ async function run(): Promise<void> {
     const privacyBodyText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
     if (
       /[\u2013\u2014]/.test(privacyBodyText) ||
-      !privacyBodyText.includes('Discord alerts') ||
-      !privacyBodyText.includes('SHA-256 hash')
+      /discord|webrtc|dtls|opfs|nostr|stun|sha-256/i.test(privacyBodyText) ||
+      !privacyBodyText.includes('Zero Cloud Storage') ||
+      !privacyBodyText.includes('3-messages-per-week limit')
     ) {
-      throw new Error('Privacy modal tab failed dash-zero or updated relay disclosure check');
+      throw new Error('Privacy modal tab failed dash-zero, secrecy, or relay disclosure check');
     }
 
     await pageWebsite.click('button[data-tab-target="fair-usage"]');
@@ -603,17 +624,24 @@ async function run(): Promise<void> {
     if (
       fairUsageText.includes('Strictly Enforced') ||
       /[\u2013\u2014]/.test(fairUsageText) ||
+      /discord|websocket|webrtc|stun|opfs/i.test(fairUsageText) ||
       !fairUsageText.includes('3 messages per week')
     ) {
-      throw new Error('Fair Usage tab failed dash-zero, badge, or relay limit check');
+      throw new Error('Fair Usage tab failed dash-zero, secrecy, badge, or relay limit check');
     }
 
     await pageWebsite.click('button[data-tab-target="changelog"]');
     const siteChangelogText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
-    if (!siteChangelogText.includes('v0.8-beta') || /[\u2013\u2014]/.test(siteChangelogText)) {
-      throw new Error('Changelog tab missing v0.8-beta or contained dash');
+    const missingReleases = ['v0.8-beta', 'v0.7-beta', 'v0.6-beta', 'v0.5-beta', 'v0.4-beta', 'v0.3-beta', 'v0.2-beta', 'v0.1-beta']
+      .filter((v) => !siteChangelogText.includes(v));
+    if (
+      missingReleases.length > 0 ||
+      /[\u2013\u2014]/.test(siteChangelogText) ||
+      /discord|webrtc|dtls|opfs|nostr|stun|sha-256|dataview|datachannel|websocket|view transitions/i.test(siteChangelogText)
+    ) {
+      throw new Error(`Changelog tab missing releases (${missingReleases.join(',')}) or exposed technical/dash text`);
     }
-    console.log('✓ Privacy, Fair Usage, & v0.8-beta Changelog modal tabs verified.');
+    console.log('✓ Privacy, Fair Usage, & complete v0.1-v0.8 Changelog tabs verified clean.');
     await pageWebsite.click('.modal-close-btn');
     await pageWebsite.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
 

@@ -35,7 +35,7 @@ const BEATS: StoryBeat[] = [
   {
     id: '02',
     title: 'Share files and chat live',
-    body: 'Drop in photos, 4K videos of any size, or paste a link. Everything streams directly across your local connection without quality compression or monthly limits.',
+    body: 'Chat back and forth, paste quick links, or drop 20 GB videos at full quality in the exact same private room.',
     targetProgress: 0.5,
   },
   {
@@ -121,7 +121,15 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                 transition={{ type: 'spring', stiffness: 320, damping: 20 }}
                 className="relative w-40 h-40 rounded-3xl bg-[#2546FF] dark:bg-[#4B6BFF] p-4 flex items-center justify-center shadow-[0_20px_40px_-14px_rgba(37,70,255,0.4)]"
               >
-                <div className="w-full h-full bg-white rounded-2xl flex items-center justify-center">
+                {tier === 'full' && (
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ scale: [1, 1.09, 1], opacity: [0.4, 0, 0.4] }}
+                    transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                    className="absolute inset-0 rounded-3xl border-2 border-[#2546FF] dark:border-[#4B6BFF]"
+                  />
+                )}
+                <div className="relative z-10 w-full h-full bg-white rounded-2xl flex items-center justify-center">
                   <QrCode size={78} strokeWidth={1.7} className="text-[#111214]" aria-hidden="true" />
                 </div>
               </motion.div>
@@ -180,8 +188,15 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
               </div>
 
               <div className="flex flex-col gap-2.5">
-                <div className="self-start bg-[#F1F5F9] dark:bg-[#252833] rounded-2xl rounded-bl-sm px-4 py-2.5 text-[13.5px] font-medium text-[#111214] dark:text-[#F5F4F0]">
-                  Video is streaming straight to your Downloads!
+                <div className="self-start inline-flex items-center gap-2 bg-[#F1F5F9] dark:bg-[#252833] rounded-2xl rounded-bl-sm px-4 py-2.5 text-[13.5px] font-medium text-[#111214] dark:text-[#F5F4F0]">
+                  <span>Video is streaming straight to your Downloads!</span>
+                  {tier === 'full' && (
+                    <span className="inline-flex items-center gap-0.5 pl-1 opacity-70" aria-hidden="true">
+                      <span className="w-1 h-1 rounded-full bg-current animate-bounce" />
+                      <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:120ms]" />
+                      <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:240ms]" />
+                    </span>
+                  )}
                 </div>
                 <div className="self-end bg-[#FFE66D] rounded-2xl rounded-br-sm px-4 py-2 flex items-center gap-2.5 text-[13px]">
                   <span className="font-mono-data font-medium text-[#111214] truncate max-w-[230px]">

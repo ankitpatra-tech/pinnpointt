@@ -28,7 +28,7 @@ const FAQS = [
   },
   {
     q: 'Are my chats or files saved anywhere?',
-    a: 'Never. Once two browsers connect, files and messages travel straight from device to device over encrypted WebRTC channels. Close the tab and your room disappears completely with nothing saved online.',
+    a: 'Never. Once two browsers connect, files and messages travel straight from device to device over encrypted browser-to-browser connections. Close the tab and your room disappears completely with nothing saved online.',
   },
   {
     q: 'Does it work between iPhone, Android, Mac, and Windows?',
@@ -80,14 +80,11 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                   type="button"
                   data-testid="faq-send-note"
                   onClick={() => onOpenModal('contact')}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-5 py-2.5 text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 transition-opacity"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-5 py-2.5 text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 active:scale-[0.96] transition"
                 >
                   <MessageCircle size={15} aria-hidden="true" />
                   <span>Send a note</span>
                 </button>
-                <span className="font-mono-data text-[12px] text-[#52555C] dark:text-[#A1A3AA]">
-                  Goes straight to my Discord alerts, no account needed.
-                </span>
               </div>
             </SpotlightCard>
           </div>
@@ -146,8 +143,11 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
       {/* Full-Width 2-Column Editorial Founder Banner (max-w-[1320px]) */}
       <section id="developer-note" className="bg-white dark:bg-[#0E0F12] py-16 sm:py-24">
         <div className="max-w-[1320px] w-[92vw] mx-auto">
-          <div
+          <motion.div
             data-testid="founder-stationery-card"
+            initial={tier === 'full' ? { rotate: -0.8 } : undefined}
+            whileHover={tier === 'full' ? { rotate: 0 } : undefined}
+            transition={{ type: 'spring', stiffness: 220, damping: 24 }}
             className="bg-[#FAF6EC] dark:bg-[#191815] border border-[#EBE4D1] dark:border-[#2B2923] rounded-3xl p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-[0_20px_50px_-18px_rgba(17,18,20,0.08)] dark:shadow-none"
           >
             {/* Left Column: Signature Serif Moment + Open a room CTA */}
@@ -177,7 +177,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 Ankit Patra, Creator of PinnPointt
               </div>
             </div>
-          </div>
+          </motion.div>
         </div>
       </section>
 

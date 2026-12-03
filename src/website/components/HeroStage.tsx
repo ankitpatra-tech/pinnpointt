@@ -16,7 +16,6 @@ import {
   Image as ImageIcon,
   Link2,
   MessageSquare,
-  Send,
   Wifi,
 } from 'lucide-react';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
@@ -29,6 +28,13 @@ interface HeroStageProps {
 }
 
 type PacketKind = 'message' | 'video' | null;
+
+const CHAT_QUIPS = [
+  'Got them, dropping the link too',
+  'Drop the Goa clips! 🎬',
+  'Pasted the Wi-Fi link here 🔗',
+  'Zero login is actually wild ⚡',
+];
 
 const SunsetThumb: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => (
   <div
@@ -59,7 +65,10 @@ const OceanThumb: React.FC = () => (
 export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) => {
   const heroRootRef = useRef<HTMLElement>(null);
   const [packetInFlight, setPacketInFlight] = useState<PacketKind>(null);
-  const [messageCount, setMessageCount] = useState(1);
+  const [typingInFlight, setTypingInFlight] = useState(false);
+  const [messageCount, setMessageCount] = useState(0);
+  const [reactionRunId, setReactionRunId] = useState(0);
+  const [showReactionBurst, setShowReactionBurst] = useState(false);
   const [videoProgress, setVideoProgress] = useState(100);
   const [videoRunCount, setVideoRunCount] = useState(1);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -83,11 +92,15 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
   const pointerRotateX = useTransform(smoothY, [-0.5, 0.5], [3.5, -3.5]);
 
   const triggerMessageDemo = () => {
-    setPacketInFlight('message');
+    setTypingInFlight(true);
     window.setTimeout(() => {
-      setMessageCount((c) => c + 1);
-      setPacketInFlight((curr) => (curr === 'message' ? null : curr));
-    }, 520);
+      setTypingInFlight(false);
+      setPacketInFlight('message');
+      window.setTimeout(() => {
+        setMessageCount((c) => c + 1);
+        setPacketInFlight((curr) => (curr === 'message' ? null : curr));
+      }, 360);
+    }, 300);
   };
 
   const triggerVideoDemo = () => {
@@ -100,6 +113,14 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
       setPacketInFlight((curr) => (curr === 'video' ? null : curr));
     }, 620);
   };
+
+  const triggerReactionDemo = () => {
+    setReactionRunId((n) => n + 1);
+    setShowReactionBurst(true);
+    window.setTimeout(() => setShowReactionBurst(false), 1100);
+  };
+
+  const activeChatQuip = CHAT_QUIPS[messageCount % CHAT_QUIPS.length];
 
   useEffect(() => {
     if (tier !== 'full') return;
@@ -159,13 +180,13 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               }`}
               aria-hidden="true"
             />
-            <span>Free forever · Works in your browser · No sign-up required</span>
+            <span>Free forever · Live browser chat + unlimited files · No sign-up</span>
           </p>
 
           <EditorialHeading
             as="h1"
             tier={tier}
-            className="hero-title text-[2.65rem] sm:text-[3.8rem] lg:text-[clamp(2.9rem,5vw,4.55rem)] font-black leading-[1.06] tracking-[-0.025em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-5 max-w-[20ch] mx-auto"
+            className="hero-title text-[2.65rem] sm:text-[3.8rem] lg:text-[clamp(2.9rem,5vw,4.55rem)] font-black leading-[1.06] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-5 max-w-[20ch] mx-auto"
           >
             Send files and chat{' '}
             <span className="font-editorial-serif font-normal inline-block px-0.5">directly.</span>{' '}
@@ -178,7 +199,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
             transition={{ duration: 0.45, delay: 0.08 }}
             className="text-[16px] sm:text-[18px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] max-w-2xl mx-auto m-0 mb-8"
           >
-            No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer, connect in a second, and move photos, huge videos, and messages straight between them. When you close the tab, everything is gone.
+            No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer, connect in a second, and chat live while moving photos, links, and huge videos straight between them. When you close the tab, everything is gone.
           </motion.p>
 
           <div className="flex flex-wrap items-center justify-center gap-4 mb-12 sm:mb-16">
@@ -232,15 +253,15 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="hero-floating-popup"
                   initial={{ opacity: 0, y: 14, scale: 0.94 }}
                   animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  whileHover={{ scale: 1.05, rotate: -1.5, y: -4 }}
                   transition={{
                     opacity: { duration: 0.45, delay: 0.35 },
                     scale: { duration: 0.45, delay: 0.35 },
                     y: { duration: 5.2, repeat: Infinity, ease: 'easeInOut', delay: 0.35 },
                   }}
-                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -left-8 -top-5 z-30 bg-[#FFE66D] text-[#111214] border border-[#F2D54B] rounded-2xl px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(17,18,20,0.22)] whitespace-nowrap"
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -left-8 -top-5 z-30 bg-[#FFE66D] text-[#111214] border border-[#F2D54B] rounded-2xl px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(17,18,20,0.22)] whitespace-nowrap cursor-default"
                 >
-                  <ImageIcon size={14} strokeWidth={2.2} aria-hidden="true" />
-                  <span>Sending 42 full-res photos</span>
+                  <span>Sending 42 raw photos 📸</span>
                 </motion.div>
               )}
 
@@ -250,15 +271,16 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="hero-floating-popup"
                   initial={{ opacity: 0, y: 14, scale: 0.94 }}
                   animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  whileHover={{ scale: 1.05, rotate: 1.2, y: -4 }}
                   transition={{
                     opacity: { duration: 0.45, delay: 0.55 },
                     scale: { duration: 0.45, delay: 0.55 },
                     y: { duration: 5.8, repeat: Infinity, ease: 'easeInOut', delay: 1.1 },
                   }}
-                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -left-6 -bottom-4 z-30 bg-white/95 dark:bg-[#191A20]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/12 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(17,18,20,0.18)] whitespace-nowrap"
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -left-6 -bottom-4 z-30 bg-white/95 dark:bg-[#191A20]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/12 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(17,18,20,0.18)] whitespace-nowrap cursor-default"
                 >
                   <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse shrink-0" aria-hidden="true" />
-                  <span>Connected in 1 second</span>
+                  <span>Linked in 1 second ⚡</span>
                 </motion.div>
               )}
 
@@ -360,7 +382,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                     aria-hidden="true"
                   >
                     <Film size={11} />
-                    <span>Sunset_4K.mp4</span>
+                    <span>Trip_4K_Raw.mp4</span>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -369,25 +391,31 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 <motion.button
                   type="button"
                   onClick={triggerMessageDemo}
-                  whileTap={{ scale: 0.97 }}
+                  whileTap={{ scale: 0.96 }}
                   data-testid="demo-send-message"
                   className="inline-flex items-center gap-2 rounded-xl bg-[#F3EFE6] dark:bg-[#191A20] hover:bg-[#EAE4D7] dark:hover:bg-[#23252D] border border-[#E8E6DF] dark:border-white/10 px-3.5 py-2 text-[12.5px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer shadow-[0_2px_0_#E8E6DF] dark:shadow-[0_2px_0_rgba(255,255,255,0.08)] active:translate-y-[1px] active:shadow-none transition whitespace-nowrap"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" aria-hidden="true" />
-                  <Send size={12} aria-hidden="true" />
-                  <span>Send a message</span>
+                  <span>Send a chat 💬</span>
                 </motion.button>
 
                 <motion.button
                   type="button"
                   onClick={triggerVideoDemo}
-                  whileTap={{ scale: 0.97 }}
+                  whileTap={{ scale: 0.96 }}
                   data-testid="demo-send-video"
                   className="inline-flex items-center gap-2 rounded-xl bg-[#F3EFE6] dark:bg-[#191A20] hover:bg-[#EAE4D7] dark:hover:bg-[#23252D] border border-[#E8E6DF] dark:border-white/10 px-3.5 py-2 text-[12.5px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer shadow-[0_2px_0_#E8E6DF] dark:shadow-[0_2px_0_rgba(255,255,255,0.08)] active:translate-y-[1px] active:shadow-none transition whitespace-nowrap"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF4757] dark:bg-[#FF5464]" aria-hidden="true" />
-                  <Film size={12} className="text-[#FF4757] dark:text-[#FF5464]" aria-hidden="true" />
-                  <span>Drop a 4K video</span>
+                  <span>Drop a 4K video 🎥</span>
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  onClick={triggerReactionDemo}
+                  whileTap={{ scale: 0.96 }}
+                  data-testid="demo-react-burst"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFFBEB] dark:bg-[#231F16] hover:bg-[#FEF3C7] dark:hover:bg-[#2E281B] border border-[#FDE68A] dark:border-[#FFE66D]/25 px-3.5 py-1.5 text-[12.5px] font-semibold text-[#111214] dark:text-[#FFE66D] cursor-pointer shadow-[0_2px_0_#FDE68A] dark:shadow-none active:translate-y-[1px] transition whitespace-nowrap"
+                >
+                  <span>React 🔥</span>
                 </motion.button>
               </div>
             </div>
@@ -403,15 +431,16 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="hero-floating-popup"
                   initial={{ opacity: 0, y: 14, scale: 0.94 }}
                   animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  whileHover={{ scale: 1.05, rotate: 1.2, y: -4 }}
                   transition={{
                     opacity: { duration: 0.45, delay: 0.45 },
                     scale: { duration: 0.45, delay: 0.45 },
                     y: { duration: 5.5, repeat: Infinity, ease: 'easeInOut', delay: 0.7 },
                   }}
-                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -right-4 -top-6 z-30 bg-white/95 dark:bg-[#191A20]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#DCE3F4] dark:border-[#4B6BFF]/35 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(37,70,255,0.22)] whitespace-nowrap"
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -right-4 -top-6 z-30 bg-white/95 dark:bg-[#191A20]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#DCE3F4] dark:border-[#4B6BFF]/35 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(37,70,255,0.22)] whitespace-nowrap cursor-default"
                 >
                   <span className="w-2 h-2 rounded-full bg-[#2546FF] dark:bg-[#4B6BFF] shrink-0" aria-hidden="true" />
-                  <span className="font-mono-data text-[12px]">Trip_Footage_4K.mp4 · 4.8 GB done</span>
+                  <span className="font-mono-data text-[12px]">Goa_Reel_4K.mp4 · 4.8 GB done ✨</span>
                 </motion.div>
               )}
 
@@ -421,15 +450,16 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="hero-floating-popup"
                   initial={{ opacity: 0, y: 14, scale: 0.94 }}
                   animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  whileHover={{ scale: 1.05, rotate: -1.4, y: -4 }}
                   transition={{
                     opacity: { duration: 0.45, delay: 0.65 },
                     scale: { duration: 0.45, delay: 0.65 },
                     y: { duration: 6.0, repeat: Infinity, ease: 'easeInOut', delay: 1.4 },
                   }}
-                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -right-5 -bottom-3 z-30 bg-[#FFF1F2] dark:bg-[#2A151B] text-[#111214] dark:text-[#FFE4E6] border border-[#FECDD3] dark:border-[#FF5464]/35 rounded-2xl px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(255,71,87,0.2)] whitespace-nowrap"
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -right-5 -bottom-3 z-30 bg-[#FFF1F2] dark:bg-[#2A151B] text-[#111214] dark:text-[#FFE4E6] border border-[#FECDD3] dark:border-[#FF5464]/35 rounded-2xl px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(255,71,87,0.2)] whitespace-nowrap cursor-default"
                 >
                   <Link2 size={14} className="text-[#FF4757] dark:text-[#FF5464]" strokeWidth={2.2} aria-hidden="true" />
-                  <span>Got it! Opening now</span>
+                  <span>Wait, full 4K?! Link copied 🔗</span>
                 </motion.div>
               )}
 
@@ -453,9 +483,9 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <span className="text-[13.5px] font-bold text-[#111214] dark:text-[#F5F4F0] truncate">
-                            Sunset_4K.mp4{' '}
+                            Trip_4K_Raw.mp4{' '}
                             <span className="font-mono-data font-normal text-[#52555C] dark:text-[#A1A3AA] text-[12px]">
-                              • 1.8 GB
+                              • 4.8 GB
                             </span>
                           </span>
                           <span
@@ -508,23 +538,52 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2 pt-2 border-t border-[#E8E6DF] dark:border-white/10">
+                  <div className="relative flex flex-col gap-2 pt-2 border-t border-[#E8E6DF] dark:border-white/10">
                     <div className="self-start bg-[#F1F5F9] dark:bg-[#23262F] rounded-2xl rounded-bl-sm px-3.5 py-2 text-[12.5px] font-medium text-[#111214] dark:text-[#F5F4F0]">
                       Sending the raw clips!
                     </div>
 
-                    <AnimatePresence mode="popLayout">
-                      <motion.div
-                        key={`laptop-msg-${messageCount}`}
-                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-                        className="self-end bg-[#FFE66D] rounded-2xl rounded-br-sm px-3.5 py-2 text-[12.5px] font-semibold text-[#111214]"
-                        data-testid="hero-live-bubble"
-                      >
-                        Got them, dropping the link too {messageCount > 1 ? `(${messageCount})` : ''}
-                      </motion.div>
-                    </AnimatePresence>
+                    <div className="relative self-end flex items-center gap-2">
+                      {/* Playful Floating 3-Emoji Reaction Burst */}
+                      <AnimatePresence>
+                        {showReactionBurst && (
+                          <motion.div
+                            key={`react-${reactionRunId}`}
+                            data-testid="hero-reaction-burst"
+                            initial={{ opacity: 0, y: 6, scale: 0.7 }}
+                            animate={{ opacity: 1, y: -30, scale: 1 }}
+                            exit={{ opacity: 0, y: -44, scale: 0.8 }}
+                            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                            className="pointer-events-none absolute -top-3 right-2 flex items-center gap-1.5 bg-white dark:bg-[#1C1E26] border border-[#E8E6DF] dark:border-white/15 rounded-full px-2.5 py-0.5 shadow-md text-[13px] z-20"
+                          >
+                            <span>🔥</span>
+                            <span>⚡</span>
+                            <span>🙌</span>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
+                      {typingInFlight ? (
+                        <div className="bg-[#FFFBEB] dark:bg-[#232018] border border-[#FDE68A] dark:border-[#FFE66D]/25 rounded-2xl rounded-br-sm px-3.5 py-2 inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#111214] dark:bg-[#FFE66D] animate-bounce" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#111214] dark:bg-[#FFE66D] animate-bounce [animation-delay:110ms]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#111214] dark:bg-[#FFE66D] animate-bounce [animation-delay:220ms]" />
+                        </div>
+                      ) : (
+                        <AnimatePresence mode="popLayout">
+                          <motion.div
+                            key={`laptop-msg-${messageCount}`}
+                            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+                            className="bg-[#FFE66D] rounded-2xl rounded-br-sm px-3.5 py-2 text-[12.5px] font-semibold text-[#111214]"
+                            data-testid="hero-live-bubble"
+                          >
+                            {activeChatQuip}
+                          </motion.div>
+                        </AnimatePresence>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -548,7 +607,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               <SunsetThumb size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2 text-[12.5px] mb-1">
-                  <span className="font-bold text-[#111214] dark:text-[#F5F4F0] truncate">Sunset_4K.mp4</span>
+                  <span className="font-bold text-[#111214] dark:text-[#F5F4F0] truncate">Trip_4K_Raw.mp4</span>
                   <span
                     className="font-mono-data text-[11px] font-semibold text-[#FF4757] dark:text-[#FF5464] shrink-0"
                     data-testid="mobile-video-percent"
@@ -570,7 +629,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 Sending the raw clips!
               </div>
               <div className="self-end bg-[#FFE66D] rounded-2xl rounded-br-sm px-3 py-2 font-semibold text-[#111214]">
-                Got them, dropping the link too {messageCount > 1 ? `(${messageCount})` : ''}
+                {activeChatQuip}
               </div>
             </div>
 
@@ -580,8 +639,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 onClick={triggerMessageDemo}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#F3EFE6] dark:bg-[#1D1F26] border border-[#E8E6DF] dark:border-white/10 px-3.5 py-2 text-[12.5px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer active:scale-[0.97]"
               >
-                <Send size={12} aria-hidden="true" />
-                <span>Send a message</span>
+                <span>Send a chat 💬</span>
               </button>
               <button
                 type="button"
@@ -589,8 +647,14 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 data-testid="mobile-demo-send-video"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#F3EFE6] dark:bg-[#1D1F26] border border-[#E8E6DF] dark:border-white/10 px-3.5 py-2 text-[12.5px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer active:scale-[0.97]"
               >
-                <Film size={12} className="text-[#FF4757] dark:text-[#FF5464]" aria-hidden="true" />
-                <span>Drop a 4K video</span>
+                <span>Drop a 4K video 🎥</span>
+              </button>
+              <button
+                type="button"
+                onClick={triggerReactionDemo}
+                className="inline-flex items-center gap-1 rounded-xl bg-[#FFFBEB] dark:bg-[#231F16] border border-[#FDE68A] dark:border-[#FFE66D]/25 px-3 py-2 text-[12.5px] font-semibold text-[#111214] dark:text-[#FFE66D] cursor-pointer active:scale-[0.97]"
+              >
+                <span>React 🔥</span>
               </button>
             </div>
           </div>
