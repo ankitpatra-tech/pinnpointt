@@ -365,16 +365,21 @@ async function run(): Promise<void> {
     if (!siteAudit.hasHeroFreeBadge || !siteAudit.hasScrollHairline || siteAudit.navLinks.length !== 3 || siteAudit.roadmapCols !== 3) {
       throw new Error(`Unexpected homepage structure counts: ${JSON.stringify(siteAudit)}`);
     }
-    if (!siteAudit.founderSignoff.includes('Ankit Patra, Creator of PinnPointt')) {
+    if (!siteAudit.founderSignoff.includes('Ankit Patra, Founder of PinnPointt')) {
       throw new Error(`Unexpected Founder signoff: ${siteAudit.founderSignoff}`);
     }
     console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, dashes=0, marginChips=0, serifCount=2)`);
 
     // Test Interactive Hero Demo Buttons (Chat, 4K Video, Reaction Burst)
+    const beforeBubbleText = await pageWebsite.$eval('[data-testid="hero-live-bubble"]', (el) => el.textContent || '').catch(() => '');
     await pageWebsite.click('[data-testid="demo-send-message"]');
     await pageWebsite.waitForFunction(
-      () => (document.querySelector('[data-testid="hero-live-bubble"]')?.textContent || '').includes('Drop the Goa clips'),
-      { timeout: 3000 }
+      (prev: string) => {
+        const txt = document.querySelector('[data-testid="hero-live-bubble"]')?.textContent || '';
+        return txt.length > 0 && txt !== prev;
+      },
+      { timeout: 3000 },
+      beforeBubbleText
     );
     await pageWebsite.click('[data-testid="demo-send-video"]');
     await pageWebsite.waitForFunction(

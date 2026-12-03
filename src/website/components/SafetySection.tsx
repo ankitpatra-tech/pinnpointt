@@ -134,17 +134,35 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
       className="bg-[#111214] dark:bg-[#08090B] dark:border-y dark:border-white/10 text-[#F5F4F0] py-20 sm:py-28"
     >
       <div className="max-w-[1400px] w-[92vw] mx-auto">
-        <div className="max-w-3xl mb-14">
-          <EditorialHeading
-            as="h2"
-            tier={tier}
-            className="section-title text-[2.2rem] sm:text-[3.3rem] font-extrabold text-[#F5F4F0] m-0 mb-4 tracking-[-0.02em] leading-[1.1]"
-          >
-            Built for privacy because it is your data, not ours.
-          </EditorialHeading>
-          <p className="text-[16px] leading-[1.65] text-[#A1A3AA] m-0 max-w-2xl">
-            Your files and messages stream directly from your device to theirs, scrambled the whole way. Slide the lens below to see what the internet sees versus what you and your friend actually unlock.
-          </p>
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-14">
+          <div className="max-w-3xl">
+            <EditorialHeading
+              as="h2"
+              tier={tier}
+              className="section-title text-[2.2rem] sm:text-[3.3rem] font-extrabold text-[#F5F4F0] m-0 mb-4 tracking-[-0.02em] leading-[1.1]"
+            >
+              Built for privacy because it is your data, not ours.
+            </EditorialHeading>
+            <p className="text-[16px] leading-[1.65] text-[#A1A3AA] m-0 max-w-2xl">
+              Your files and messages stream directly from your device to theirs, scrambled the whole way. Slide the lens below to see what the internet sees versus what you and your friend actually unlock.
+            </p>
+          </div>
+
+          {/* Unboxed Architectural Metrics Filling Widescreen Header */}
+          <div className="hidden lg:grid grid-cols-3 gap-6 border-l border-white/15 pl-8 shrink-0 pb-1">
+            <div>
+              <div className="font-mono-data text-[22px] font-bold text-[#F5F4F0] mb-0.5">0 KB</div>
+              <div className="text-[12px] text-[#A1A3AA]">Stored in cloud ☁️</div>
+            </div>
+            <div>
+              <div className="font-mono-data text-[22px] font-bold text-[#F5F4F0] mb-0.5">100%</div>
+              <div className="text-[12px] text-[#A1A3AA]">Local safety scan 🛡️</div>
+            </div>
+            <div>
+              <div className="font-mono-data text-[22px] font-bold text-[#F5F4F0] mb-0.5">E2E</div>
+              <div className="text-[12px] text-[#A1A3AA]">Private stream 🔐</div>
+            </div>
+          </div>
         </div>
 
         {/* PART A: Dual-Layer Interactive X-Ray Privacy Lens */}

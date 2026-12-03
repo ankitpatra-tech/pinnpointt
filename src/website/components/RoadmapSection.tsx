@@ -50,7 +50,7 @@ const BadgeOpenSource: React.FC = () => (
 const MILESTONES: MilestoneCard[] = [
   {
     id: 'now',
-    label: 'Live today in beta (v0.8)',
+    label: 'Live today in beta (v0.8) 🚀',
     active: true,
     items: [
       { text: 'Direct file sharing with no file size limits', icon: <HardDriveUpload size={14} className="text-[#10B981] shrink-0 mt-0.5" /> },
@@ -61,7 +61,7 @@ const MILESTONES: MilestoneCard[] = [
   },
   {
     id: 'next',
-    label: 'What I am adding next (v0.8 to v0.9)',
+    label: 'What we are adding next (v0.8 to v0.9) 🛠️',
     active: false,
     items: [
       { text: 'Full folder sharing keeping your subfolder structure intact', icon: <FolderTree size={14} className="text-[#2546FF] dark:text-[#4B6BFF] shrink-0 mt-0.5" /> },
@@ -71,7 +71,7 @@ const MILESTONES: MilestoneCard[] = [
   },
   {
     id: 'oss',
-    label: 'What open source v1.0 looks like',
+    label: 'What open source v1.0 looks like 🌍',
     active: false,
     items: [
       { text: '100% free and MIT open-source code on GitHub', icon: <GitBranch size={14} className="text-[#FF4757] dark:text-[#FF5464] shrink-0 mt-0.5" /> },
@@ -88,17 +88,25 @@ export const RoadmapSection: React.FC<RoadmapSectionProps> = ({ tier }) => {
       className="bg-[#F0F4FF] dark:bg-[#121520] py-20 sm:py-28 border-b border-[#DCE3F4] dark:border-white/10"
     >
       <div className="max-w-[1400px] w-[92vw] mx-auto">
-        <div className="max-w-2xl mb-12 sm:mb-14">
-          <EditorialHeading
-            as="h2"
-            tier={tier}
-            className="section-title text-[2.1rem] sm:text-[3.1rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
-          >
-            What I am building next for you.
-          </EditorialHeading>
-          <p className="text-[16px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] m-0">
-            PinnPointt is a free, independent project. Here is what works today in beta and what is coming next before the full codebase is open sourced on GitHub.
-          </p>
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-12 sm:mb-14">
+          <div className="max-w-2xl">
+            <EditorialHeading
+              as="h2"
+              tier={tier}
+              className="section-title text-[2.1rem] sm:text-[3.1rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
+            >
+              What we are building next for you.
+            </EditorialHeading>
+            <p className="text-[16px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] m-0">
+              PinnPointt is a free, independent project. Here is what works today in beta and what is coming next before our full codebase is open sourced on GitHub.
+            </p>
+          </div>
+
+          <div className="hidden lg:flex items-center gap-3 bg-white/85 dark:bg-[#181C2B] border border-[#DCE3F4] dark:border-white/10 rounded-2xl px-4 py-2.5 text-[13px] font-semibold text-[#111214] dark:text-[#F5F4F0] shrink-0">
+            <span>🚧 Beta v0.8 Live</span>
+            <span className="text-[#2546FF] dark:text-[#4B6BFF]">→</span>
+            <span>🌍 Open Source v1.0</span>
+          </div>
         </div>
 
         <div className="relative">

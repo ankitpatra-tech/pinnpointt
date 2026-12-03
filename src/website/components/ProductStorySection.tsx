@@ -303,17 +303,30 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
           className="hidden lg:block relative min-h-[155vh]"
         >
           <div className="sticky top-0 h-screen flex flex-col justify-center max-w-[1400px] w-[92vw] mx-auto py-10">
-            <div className="max-w-3xl mb-7">
-              <EditorialHeading
-                as="h2"
-                tier={tier}
-                className="section-title text-[3rem] xl:text-[3.65rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-3"
-              >
-                Why this exists. And how you use it.
-              </EditorialHeading>
-              <p className="text-[16px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
-                Sending a photo or video to the device sitting right next to you should not take five minutes or require uploading to someone else's server. Here is how simple it actually is.
-              </p>
+            <div className="flex items-end justify-between gap-8 mb-7">
+              <div className="max-w-3xl">
+                <EditorialHeading
+                  as="h2"
+                  tier={tier}
+                  className="section-title text-[3rem] xl:text-[3.65rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-3"
+                >
+                  Why this exists. And how you use it.
+                </EditorialHeading>
+                <p className="text-[16px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
+                  Sending a photo or video to the device sitting right next to you should not take five minutes or require uploading to someone else's server. Here is how simple it actually is.
+                </p>
+              </div>
+
+              <div className="hidden xl:flex items-center gap-2 shrink-0 pb-1">
+                {['📱 Scan code', '💬 Chat + drop files', '🧹 Clears on exit'].map((chip) => (
+                  <span
+                    key={chip}
+                    className="inline-flex items-center bg-white/80 dark:bg-[#1E2028] border border-[#E1DACB] dark:border-white/10 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-[#111214] dark:text-[#F5F4F0] whitespace-nowrap"
+                  >
+                    {chip}
+                  </span>
+                ))}
+              </div>
             </div>
 
             {/* Animated Progress Rail */}

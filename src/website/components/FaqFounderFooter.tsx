@@ -58,10 +58,10 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 tier={tier}
                 className="section-title text-[2.1rem] sm:text-[2.75rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
               >
-                Questions people usually ask me.
+                Questions people usually ask us.
               </EditorialHeading>
               <p className="text-[15.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
-                Everything you need to know before opening a room.
+                Everything you need to know before opening your first room.
               </p>
             </div>
 
@@ -70,21 +70,28 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
               className="bg-[#F9F8F4] dark:bg-[#171920] border border-[#E8E6DF] dark:border-white/10 rounded-3xl p-6 sm:p-7"
             >
               <h3 className="text-[18px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 mb-2 tracking-[-0.015em]">
-                Still have a question?
+                💬 Still have a question?
               </h3>
               <p className="text-[14.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0 mb-5">
-                Found a weird bug, have an idea to make this better, or just want to ask something? Send me a quick note directly. I read every message.
+                Found a weird bug, have an idea to make this better, or just want to ask something? Send us a quick note directly. We read every message.
               </p>
-              <div className="flex flex-col items-start gap-3">
-                <button
+              <div className="flex flex-col items-start gap-4">
+                <motion.button
                   type="button"
+                  whileHover={tier === 'full' ? { scale: 1.02 } : undefined}
+                  whileTap={{ scale: 0.96 }}
                   data-testid="faq-send-note"
                   onClick={() => onOpenModal('contact')}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-5 py-2.5 text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 active:scale-[0.96] transition"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-5 py-2.5 text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 transition-opacity"
                 >
                   <MessageCircle size={15} aria-hidden="true" />
-                  <span>Send a note</span>
-                </button>
+                  <span>Send a note ✉️</span>
+                </motion.button>
+                <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#E8E6DF] dark:border-white/10 w-full text-[12px] font-medium text-[#52555C] dark:text-[#A1A3AA]">
+                  <span>⚡ Direct team inbox</span>
+                  <span>·</span>
+                  <span>🌍 Works on every browser</span>
+                </div>
               </div>
             </SpotlightCard>
           </div>
@@ -94,8 +101,10 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
               const isOpen = openIndex === idx;
               return (
                 <div key={item.q} className="border-b border-[#E8E6DF] dark:border-white/10">
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={tier === 'full' ? { x: 4 } : undefined}
+                    transition={{ duration: 0.16 }}
                     onClick={() => setOpenIndex(isOpen ? null : idx)}
                     aria-expanded={isOpen}
                     className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-left bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214] dark:text-[#F5F4F0]"
@@ -112,7 +121,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                     >
                       <Plus size={18} strokeWidth={2} aria-hidden="true" />
                     </motion.span>
-                  </button>
+                  </motion.button>
 
                   <AnimatePresence initial={false}>
                     {isOpen && (
@@ -155,26 +164,29 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
               <h2 className="text-[2rem] sm:text-[2.55rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.02em] leading-[1.12]">
                 A personal note on why{' '}
                 <span className="font-editorial-serif font-normal inline-block px-0.5">PinnPointt</span>{' '}
-                is free
+                is free ✍️
               </h2>
               <MagneticButton href="/app" onClick={onStartSharing} tier={tier} size="lg">
-                Open a room
+                Open a room 🚀
               </MagneticButton>
             </div>
 
-            {/* Right Column: 3 Honest Human Paragraphs */}
+            {/* Right Column: 3 Honest Team Paragraphs */}
             <div className="lg:col-span-7 flex flex-col gap-4 text-[16px] leading-[1.7] text-[#52555C] dark:text-[#A1A3AA]">
               <p className="m-0">
-                I built PinnPointt because moving a simple video, photo album, or text note between my own phone and laptop was driving me crazy. You shouldn't have to email files to yourself, watch messaging apps crush 4K videos into low resolution, or pay a subscription just to move a file across your own desk.
+                We built PinnPointt because moving a simple video, photo album, or text note between our own phones and laptops was driving us crazy. You shouldn't have to email files to yourself, watch messaging apps crush 4K videos into low resolution, or pay a subscription just to move a file across your own desk.
               </p>
               <p className="m-0">
                 PinnPointt connects your browsers directly. Your data travels straight from device to device at full local speed, completely skipping the cloud. There are no tracking scripts, no ads, and no hidden catches.
               </p>
               <p className="m-0">
-                I am keeping PinnPointt completely free, and when version 1.0 is ready, the entire project will be released as open source software so the community owns it forever. Thank you for testing it out and helping make it better.
+                We are keeping PinnPointt completely free, and when version 1.0 is ready, the entire project will be released as open source software so the community owns it forever. Thank you for testing it out and helping us make it better.
               </p>
-              <div className="wc-founder-signoff mt-4 pt-5 border-t border-[#E6DFCB] dark:border-[#2B2923] text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0]">
-                Ankit Patra, Creator of PinnPointt
+              <div className="wc-founder-signoff mt-4 pt-5 border-t border-[#E6DFCB] dark:border-[#2B2923] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0]">
+                <span>Ankit Patra, Founder of PinnPointt</span>
+                <span className="text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA]">
+                  Built with ❤️ by the PinnPointt Team
+                </span>
               </div>
             </div>
           </motion.div>
@@ -187,7 +199,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-[#52555C] dark:text-[#A1A3AA]">
             <span className="font-semibold text-[#111214] dark:text-[#F5F4F0]">PinnPointt · Free and Direct</span>
             <span aria-hidden="true">·</span>
-            <span>Built by Ankit Patra</span>
+            <span>Founded by Ankit Patra · PinnPointt Team</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-5">

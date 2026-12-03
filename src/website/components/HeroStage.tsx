@@ -202,7 +202,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
             No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer, connect in a second, and chat live while moving photos, links, and huge videos straight between them. When you close the tab, everything is gone.
           </motion.p>
 
-          <div className="flex flex-wrap items-center justify-center gap-4 mb-12 sm:mb-16">
+          <div className="flex flex-wrap items-center justify-center gap-4 mb-6 sm:mb-7">
             <MagneticButton
               href="/app"
               onClick={onStartSharing}
@@ -210,16 +210,42 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               size="lg"
               dataTestId="hero-start-sharing"
             >
-              Open a room
+              Open a room 🚀
             </MagneticButton>
-            <a
+            <motion.a
               href="#how-it-works"
-              className="inline-flex items-center gap-1.5 text-[14.5px] font-semibold text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline px-2 py-2 transition-colors"
+              whileHover={tier === 'full' ? { y: -1 } : undefined}
+              whileTap={{ scale: 0.96 }}
+              className="inline-flex items-center gap-1.5 text-[14.5px] font-semibold text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline px-3 py-2 rounded-full hover:bg-[#F3EFE6]/70 dark:hover:bg-white/5 transition-colors"
             >
               <span>How it works</span>
               <ArrowDown size={15} strokeWidth={2.2} aria-hidden="true" />
-            </a>
+            </motion.a>
           </div>
+
+          {/* Desktop Highlight Strip: Fills Space Above 3D Stage With Real Value */}
+          <motion.div
+            initial={tier === 'full' ? { opacity: 0, y: 10 } : { opacity: 1 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.16 }}
+            className="hidden sm:flex flex-wrap items-center justify-center gap-2.5 mb-10 sm:mb-12"
+          >
+            {[
+              '⚡ Instant direct speed',
+              '🔒 Private by default',
+              '💬 Live chat + links',
+              '📦 Any file size',
+            ].map((item) => (
+              <motion.span
+                key={item}
+                whileHover={tier === 'full' ? { y: -2, scale: 1.03 } : undefined}
+                transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+                className="inline-flex items-center gap-1.5 bg-[#FAF9F6] dark:bg-[#16181F] border border-[#E8E6DF] dark:border-white/10 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-[#52555C] dark:text-[#A1A3AA] cursor-default"
+              >
+                {item}
+              </motion.span>
+            ))}
+          </motion.div>
         </motion.div>
 
         {/* Wide Unboxed 3D Hardware Stage */}

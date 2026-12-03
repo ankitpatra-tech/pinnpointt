@@ -21,13 +21,20 @@ if (incomingRoom && /^[A-Za-z0-9]{4,8}$/.test(incomingRoom.replace(/\s+/g, '')))
 }
 
 const PinnPointtLogo: React.FC = () => (
-  <svg width="26" height="26" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <circle cx="16" cy="16" r="13" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.5" />
-    <path d="M7 16C7 11.0294 11.0294 7 16 7" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-    <path d="M25 16C25 20.9706 20.9706 25 16 25" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-    <circle cx="16" cy="16" r="3.6" fill="#FF4757" />
+  <svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <rect width="32" height="32" rx="8" fill="#090A0F" className="stroke-white/10" strokeWidth="1" />
+    <circle cx="16" cy="16" r="11.5" stroke="#38BDF8" strokeOpacity="0.3" strokeWidth="1.2" />
+    <path d="M8 16C8 11.5817 11.5817 8 16 8" stroke="#F8FAFC" strokeWidth="2.3" strokeLinecap="round" />
+    <path d="M24 16C24 20.4183 20.4183 24 16 24" stroke="#F8FAFC" strokeWidth="2.3" strokeLinecap="round" />
+    <circle cx="16" cy="16" r="3.3" fill="#38BDF8" />
   </svg>
 );
+
+const NAV_ITEMS = [
+  ['#how-it-works', 'How it works'],
+  ['#safety', 'Safety'],
+  ['#roadmap', 'Roadmap'],
+] as const;
 
 const WebsiteShell: React.FC = () => {
   const tier = usePerformanceTier();
@@ -35,6 +42,7 @@ const WebsiteShell: React.FC = () => {
   const { scrollYProgress } = useScroll();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wipingToApp, setWipingToApp] = useState(false);
+  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
 
   const navigateToApp = (e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
@@ -87,35 +95,54 @@ const WebsiteShell: React.FC = () => {
           />
         )}
         <div data-testid="website-nav-inner" className="max-w-[1400px] w-[92vw] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
-          <a href="/" className="inline-flex items-center gap-2.5 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0">
-            <PinnPointtLogo />
+          <motion.a
+            href="/"
+            whileHover={tier === 'full' ? { scale: 1.02 } : undefined}
+            whileTap={{ scale: 0.98 }}
+            className="group inline-flex items-center gap-2.5 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0"
+          >
+            <motion.span
+              className="inline-flex"
+              whileHover={tier === 'full' ? { rotate: 18 } : undefined}
+              transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+            >
+              <PinnPointtLogo />
+            </motion.span>
             <span className="text-lg font-extrabold tracking-tight text-[#111214] dark:text-[#F5F4F0]">
               PinnPointt
             </span>
             <span className="hidden sm:inline-flex text-[10px] font-bold tracking-[0.06em] uppercase text-[#52555C] dark:text-[#A1A3AA] bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 rounded-full px-2 py-0.5 leading-tight">
               BETA
             </span>
-          </a>
+          </motion.a>
 
-          <nav className="hidden md:flex items-center gap-9" aria-label="Primary Navigation">
-            <a
-              href="#how-it-works"
-              className="text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
-            >
-              How it works
-            </a>
-            <a
-              href="#safety"
-              className="text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
-            >
-              Safety
-            </a>
-            <a
-              href="#roadmap"
-              className="text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
-            >
-              Roadmap
-            </a>
+          <nav
+            onMouseLeave={() => setHoveredNav(null)}
+            className="hidden md:flex items-center gap-2"
+            aria-label="Primary Navigation"
+          >
+            {NAV_ITEMS.map(([href, label]) => {
+              const isHovered = hoveredNav === href;
+              return (
+                <motion.a
+                  key={href}
+                  href={href}
+                  onMouseEnter={() => setHoveredNav(href)}
+                  whileTap={{ scale: 0.96 }}
+                  className="relative px-4 py-1.5 rounded-full text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
+                >
+                  {isHovered && tier === 'full' && (
+                    <motion.span
+                      layoutId="nav-hover-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-[#F3EFE6] dark:bg-[#1E2028] -z-10"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{label}</span>
+                </motion.a>
+              );
+            })}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">

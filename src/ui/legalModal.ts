@@ -165,7 +165,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconMail({ size: 15 })}</span>
             <h4>4. Private Feedback Form &amp; Anti-Spam Counter</h4>
           </div>
-          <p>When you send a note in the Contact tab, your message goes through a private server relay straight to the creator without exposing any personal inbox. Name and reply email fields are optional. We do not save contact histories or store your raw address; only an anonymous one-way spam counter stays temporarily in memory for 7 days to enforce the 3-messages-per-week limit.</p>
+          <p>When you send a note in the Contact tab, your message goes through a private server relay straight to our team without exposing any personal inbox. Name and reply email fields are optional. We do not save contact histories or store your raw address; only an anonymous one-way spam counter stays temporarily in memory for 7 days to enforce the 3-messages-per-week limit.</p>
         </div>
 
         <div class="policy-card">
@@ -261,7 +261,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon">${iconAlertTriangle({ size: 15 })}</span>
             <h4>Limitation of Liability</h4>
           </div>
-          <p>To the maximum extent permitted by law, Ankit Patra and contributors disclaim liability for any direct, indirect, incidental, or consequential damages arising from direct transfers, network drops, or user shared files.</p>
+          <p>To the maximum extent permitted by law, founder Ankit Patra and the PinnPointt team disclaim liability for any direct, indirect, incidental, or consequential damages arising from direct transfers, network drops, or user shared files.</p>
         </div>
 
         <div class="policy-card">
