@@ -58,7 +58,7 @@ const WebsiteShell: React.FC = () => {
   return (
     <div
       data-performance-tier={tier}
-      className="min-h-screen bg-white dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0] transition-colors duration-200"
+      className="min-h-screen bg-white dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]"
     >
       {/* Silky 300ms Matte Wipe Route Transition into /app */}
       <AnimatePresence>
@@ -112,7 +112,7 @@ const WebsiteShell: React.FC = () => {
             {/* Tactile Spring Sun/Moon Toggle */}
             <motion.button
               type="button"
-              onClick={toggleTheme}
+              onClick={(e) => toggleTheme(e)}
               whileTap={{ scale: 0.92 }}
               data-testid="website-theme-toggle"
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -153,7 +153,7 @@ const WebsiteShell: React.FC = () => {
                 size="sm"
                 dataTestId="nav-start-sharing"
               >
-                Start Sharing
+                Open a room
               </MagneticButton>
             </div>
 

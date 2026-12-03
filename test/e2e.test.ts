@@ -274,6 +274,7 @@ async function run(): Promise<void> {
       const startBtn = document.querySelector('[data-testid="hero-start-sharing"]') as HTMLElement | null;
       const startBtnBg = startBtn ? getComputedStyle(startBtn).backgroundColor : '';
       const marginChips = document.querySelectorAll('[data-testid="hero-margin-chip"]').length;
+      const floatingPopups = document.querySelectorAll('[data-testid="hero-floating-popup"]').length;
       const storySection = document.querySelector('#how-it-works') as HTMLElement | null;
       const storyBg = storySection ? getComputedStyle(storySection).backgroundColor : '';
       const stickyChapterExists = document.querySelector('[data-testid="sticky-story-chapter"]') !== null;
@@ -301,6 +302,7 @@ async function run(): Promise<void> {
         monoFont,
         startBtnBg,
         marginChips,
+        floatingPopups,
         storyBg,
         stickyChapterExists,
         roadmapBg,
@@ -331,8 +333,8 @@ async function run(): Promise<void> {
     ) {
       throw new Error(`Expected Light Mode palette (#FFFFFF/#F3EFE6/#111214/#F0F4FF/#FAF6EC), got: ${JSON.stringify(siteAudit)}`);
     }
-    if (siteAudit.navWidth < 1300 || siteAudit.marginChips !== 0 || !siteAudit.stickyChapterExists) {
-      throw new Error(`Expected wide stage (>=1300px), zero margin chips, and sticky chapter: ${JSON.stringify(siteAudit)}`);
+    if (siteAudit.navWidth < 1300 || siteAudit.marginChips !== 0 || siteAudit.floatingPopups !== 4 || !siteAudit.stickyChapterExists) {
+      throw new Error(`Expected wide stage (>=1300px), zero margin chips, 4 floating popups, and sticky chapter: ${JSON.stringify(siteAudit)}`);
     }
     if (siteAudit.startBtnBg !== 'rgb(17, 18, 20)') {
       throw new Error(`Expected Matte Ink Black #111214 Start Sharing button, got: ${siteAudit.startBtnBg}`);
@@ -412,14 +414,14 @@ async function run(): Promise<void> {
     // Test Unboxed Interactive Dual-Layer X-Ray Privacy Lens & Tactile 4-Card File Deck
     await pageWebsite.waitForSelector('#xray-privacy-stage');
     await pageWebsite.evaluate(() => {
-      document.querySelector('#safety')?.scrollIntoView({ behavior: 'instant', block: 'start' });
+      document.querySelector('[data-testid="xray-track"]')?.scrollIntoView({ behavior: 'instant', block: 'center' });
     });
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 300));
     const trackBox = await pageWebsite.$eval('[data-testid="xray-track"]', (el) => {
       const r = el.getBoundingClientRect();
       return { left: r.left, top: r.top, width: r.width, height: r.height };
     });
-    await pageWebsite.mouse.move(trackBox.left + trackBox.width * 0.25, trackBox.top + trackBox.height * 0.5);
+    await pageWebsite.mouse.move(trackBox.left + trackBox.width * 0.25, trackBox.top + trackBox.height * 0.5, { steps: 5 });
     await new Promise((r) => setTimeout(r, 200));
     const cipherCheck = await pageWebsite.evaluate(() => {
       const lens = document.querySelector('[data-testid="xray-glass-lens"]') as HTMLElement | null;
@@ -454,7 +456,7 @@ async function run(): Promise<void> {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     });
     await pageWebsite.click('[data-testid="website-theme-toggle"]');
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 650));
     const darkAudit = await pageWebsite.evaluate(() => ({
       hasDarkClass: document.documentElement.classList.contains('dark'),
       heroBg: getComputedStyle(document.body).backgroundColor,
@@ -480,7 +482,7 @@ async function run(): Promise<void> {
     } catch {}
     // Toggle back to Light Mode before testing Light Contact Modal
     await pageWebsite.click('[data-testid="website-theme-toggle"]');
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 650));
     console.log('✓ Verified Editorial Dark Mode palette (#0E0F12/#15161A/#08090B/#121520/#191815) & toggle.');
 
     // Verify Private Discord Webhook Contact Form & 3/week Rate Limit
@@ -587,19 +589,40 @@ async function run(): Promise<void> {
     console.log('✓ Private Discord Contact relay verified: zero dashes, 3/week quota, and 429 limit.');
 
     await pageWebsite.click('button[data-tab-target="privacy"]');
-    const allTabsHaveZeroDashes = await pageWebsite.evaluate(() => {
-      return !/[\u2013\u2014]/.test(document.querySelector('.modal-body')?.textContent || '');
-    });
-    if (!allTabsHaveZeroDashes) throw new Error('Privacy modal tab contained em/en dash');
+    const privacyBodyText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
+    if (
+      /[\u2013\u2014]/.test(privacyBodyText) ||
+      !privacyBodyText.includes('Discord alerts') ||
+      !privacyBodyText.includes('SHA-256 hash')
+    ) {
+      throw new Error('Privacy modal tab failed dash-zero or updated relay disclosure check');
+    }
 
     await pageWebsite.click('button[data-tab-target="fair-usage"]');
     const fairUsageText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
-    if (fairUsageText.includes('Strictly Enforced') || /[\u2013\u2014]/.test(fairUsageText)) {
-      throw new Error('Fair Usage tab failed dash-zero or badge check');
+    if (
+      fairUsageText.includes('Strictly Enforced') ||
+      /[\u2013\u2014]/.test(fairUsageText) ||
+      !fairUsageText.includes('3 messages per week')
+    ) {
+      throw new Error('Fair Usage tab failed dash-zero, badge, or relay limit check');
     }
-    console.log('✓ Privacy & Fair Usage modal tabs verified clean with zero dashes.');
+
+    await pageWebsite.click('button[data-tab-target="changelog"]');
+    const siteChangelogText = await pageWebsite.$eval('.modal-body', (el) => el.textContent || '');
+    if (!siteChangelogText.includes('v0.8-beta') || /[\u2013\u2014]/.test(siteChangelogText)) {
+      throw new Error('Changelog tab missing v0.8-beta or contained dash');
+    }
+    console.log('✓ Privacy, Fair Usage, & v0.8-beta Changelog modal tabs verified.');
     await pageWebsite.click('.modal-close-btn');
     await pageWebsite.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
+
+    // Verify FAQ "Still have a question?" Send a note button opens Contact modal
+    await pageWebsite.click('[data-testid="faq-send-note"]');
+    await pageWebsite.waitForSelector('#pinnpointt-contact-form', { timeout: 3000 });
+    await pageWebsite.click('.modal-close-btn');
+    await pageWebsite.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
+    console.log('✓ Verified FAQ balance card "Send a note" opens Contact modal.');
 
     // Test Narrow Mobile Viewport (390px) -> Lite Mode
     console.log('Testing narrow mobile viewport layout, Lite Mode & menu drawer (390px)...');

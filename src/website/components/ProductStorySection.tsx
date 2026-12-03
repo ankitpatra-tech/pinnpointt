@@ -28,20 +28,20 @@ interface StoryBeat {
 const BEATS: StoryBeat[] = [
   {
     id: '01',
-    title: 'Open and pair in a second',
-    body: 'Open PinnPointt on any phone, laptop, or tablet. Scan the QR code or type the 6 character code, linked instantly with zero accounts.',
+    title: 'Open on both devices',
+    body: 'Open PinnPointt in any browser on your phone and laptop. Point your camera at the QR code or type the short 6-letter room code. You are connected.',
     targetProgress: 0.12,
   },
   {
     id: '02',
-    title: 'Drop huge files and chat live',
-    body: 'Send 20 GB videos at full quality, share links, or chat back and forth inside the exact same private room. Completely free.',
+    title: 'Share files and chat live',
+    body: 'Drop in photos, 4K videos of any size, or paste a link. Everything streams directly across your local connection without quality compression or monthly limits.',
     targetProgress: 0.5,
   },
   {
     id: '03',
-    title: 'Close the tab and leave zero trace',
-    body: 'Data travels straight from screen to screen, skipping cloud servers completely. Close the tab and everything vanishes.',
+    title: 'Close the tab when you are done',
+    body: 'Your files and messages move straight between your two screens and never touch a cloud storage server. When you close the tab, your room disappears completely.',
     targetProgress: 0.85,
   },
 ];
@@ -280,21 +280,26 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
 
   return (
     <section id="how-it-works" className="bg-[#F3EFE6] dark:bg-[#15161A] border-b border-[#E5DFD3] dark:border-white/10">
-      {/* Desktop ('full') Apple-Style 240vh Sticky Scroll Chapter */}
+      {/* Desktop ('full') Tightened Sticky Scroll Chapter */}
       {tier === 'full' ? (
         <div
           ref={stickyContainerRef}
           data-testid="sticky-story-chapter"
-          className="hidden lg:block relative min-h-[240vh]"
+          className="hidden lg:block relative min-h-[155vh]"
         >
-          <div className="sticky top-0 h-screen flex flex-col justify-center max-w-[1400px] w-[92vw] mx-auto py-12">
-            <EditorialHeading
-              as="h2"
-              tier={tier}
-              className="section-title text-[3.3rem] xl:text-[4rem] font-extrabold leading-[1.06] tracking-[-0.03em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-10 max-w-4xl"
-            >
-              How it works. No cloud in the middle.
-            </EditorialHeading>
+          <div className="sticky top-0 h-screen flex flex-col justify-center max-w-[1400px] w-[92vw] mx-auto py-10">
+            <div className="max-w-3xl mb-7">
+              <EditorialHeading
+                as="h2"
+                tier={tier}
+                className="section-title text-[3rem] xl:text-[3.65rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-3"
+              >
+                Why this exists. And how you use it.
+              </EditorialHeading>
+              <p className="text-[16px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
+                Sending a photo or video to the device sitting right next to you should not take five minutes or require uploading to someone else's server. Here is how simple it actually is.
+              </p>
+            </div>
 
             {/* Animated Progress Rail */}
             <div className="h-[2px] w-full bg-[#E1DACB] dark:bg-white/10 mb-10 overflow-hidden" aria-hidden="true">
@@ -361,13 +366,18 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
       {/* Mobile & Lite Clean Natural Vertical Stack */}
       <div className={tier === 'full' ? 'lg:hidden py-16' : 'py-16 sm:py-24'}>
         <div className="max-w-[1400px] w-[92vw] mx-auto">
-          <EditorialHeading
-            as="h2"
-            tier={tier}
-            className="section-title text-[2.2rem] sm:text-[3rem] font-extrabold leading-[1.08] tracking-[-0.025em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-10 max-w-3xl"
-          >
-            How it works. No cloud in the middle.
-          </EditorialHeading>
+          <div className="mb-8 max-w-3xl">
+            <EditorialHeading
+              as="h2"
+              tier={tier}
+              className="section-title text-[2.1rem] sm:text-[2.9rem] font-extrabold leading-[1.1] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-3"
+            >
+              Why this exists. And how you use it.
+            </EditorialHeading>
+            <p className="text-[15.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
+              Sending a photo or video to the device sitting right next to you should not take five minutes or require uploading to someone else's server. Here is how simple it actually is.
+            </p>
+          </div>
 
           <div className="flex flex-col divide-y divide-[#E1DACB] dark:divide-white/10 border-t border-b border-[#E1DACB] dark:border-white/10 mb-8">
             {BEATS.map((beat) => {

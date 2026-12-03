@@ -138,12 +138,12 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
           <EditorialHeading
             as="h2"
             tier={tier}
-            className="section-title text-[2.2rem] sm:text-[3.4rem] font-extrabold text-[#F5F4F0] m-0 mb-4 tracking-[-0.03em] leading-[1.08]"
+            className="section-title text-[2.2rem] sm:text-[3.3rem] font-extrabold text-[#F5F4F0] m-0 mb-4 tracking-[-0.02em] leading-[1.1]"
           >
-            Private by design. Checked before you save.
+            Built for privacy because it is your data, not ours.
           </EditorialHeading>
-          <p className="text-[16px] leading-[1.6] text-[#A1A3AA] m-0 max-w-2xl">
-            Move the privacy lens across your live stream to see what crosses the internet versus what only you and your friend unlock.
+          <p className="text-[16px] leading-[1.65] text-[#A1A3AA] m-0 max-w-2xl">
+            Your files and messages stream directly from your device to theirs, scrambled the whole way. Slide the lens below to see what the internet sees versus what you and your friend actually unlock.
           </p>
         </div>
 
@@ -277,11 +277,11 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
           </div>
 
           <div className="pt-5 flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-[13px] font-medium text-[#A1A3AA]">
-            <span>Locked on your screen</span>
+            <span>Encrypted on your screen</span>
             <span className="text-white/30">·</span>
-            <span className="font-mono-data text-white">0 bytes saved to cloud</span>
+            <span className="font-mono-data text-white">Never stored on any cloud server</span>
             <span className="text-white/30">·</span>
-            <span>Unlocked only on their screen</span>
+            <span>Decrypted only on their screen</span>
           </div>
         </div>
 
@@ -289,10 +289,10 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
         <div id="threat-sandbox" className="pt-6">
           <div className="max-w-2xl mb-7">
             <h3 className="text-[1.45rem] sm:text-[1.75rem] font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.02em]">
-              Quietly checked before you save.
+              Checking incoming files before you open them.
             </h3>
             <p className="text-[14.5px] text-[#A1A3AA] m-0">
-              Tap any incoming file to watch your browser inspect it locally. Nothing is ever uploaded.
+              If someone sends you a file with a disguised extension or suspicious script, your browser checks it locally and warns you before you save it.
             </p>
           </div>
 

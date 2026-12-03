@@ -134,56 +134,54 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'privacy':
       container.innerHTML = `
         <h3>Privacy Policy</h3>
-        <p>PinnPointt is engineered on a zero cloud storage foundation. Your files and notes stay strictly between your paired devices.</p>
+        <p>PinnPointt is built so your files, photos, and messages stay strictly between the two browsers in your room, never stored on a server.</p>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconHardDrive({ size: 15 })}</span>
             <h4>1. Zero Cloud Storage &amp; Direct Device Link</h4>
           </div>
-          <p>PinnPointt does not maintain file servers, databases, or intermediary cloud storage. When you send files or chat messages, data streams straight from your browser to your recipient's browser via WebRTC.</p>
+          <p>PinnPointt does not operate file servers, cloud drives, or databases. When you drop files or send messages, bytes stream straight from your browser to the other person's browser over WebRTC. Closing your tab erases the room and memory buffers immediately.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconLock({ size: 15 })}</span>
-            <h4>2. Transport Layer Encryption (DTLS / SRTP)</h4>
+            <h4>2. End-to-End Transport Encryption (DTLS / SRTP)</h4>
           </div>
-          <p>Every direct peer connection uses WebRTC's native DTLS transport encryption. Intermediary networks, ISPs, and the signaling server cannot read transferred file payloads or chat notes.</p>
+          <p>Every peer-to-peer connection uses WebRTC native DTLS transport encryption. Public Wi-Fi networks, ISPs, and the pairing server cannot read your file contents or live chat notes while they travel between devices.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconRefresh({ size: 15 })}</span>
-            <h4>3. Ephemeral Signaling Relay</h4>
+            <h4>3. Ephemeral Signaling &amp; Public STUN Discovery</h4>
           </div>
-          <p>The lightweight signaling relay only introduces devices during initial pairing. <strong>No file bytes, filenames, or chat messages pass through the signaling server.</strong> Rooms clear automatically upon disconnect or inactivity.</p>
+          <p>Opening a room uses a lightweight ephemeral WebSocket signaling relay (with decentralized Nostr fallback and public STUN discovery via Google and Cloudflare) purely to help your two browsers find a direct path. <strong>No file bytes, filenames, or chat messages ever pass through signaling or STUN.</strong> Rooms clear automatically when either peer leaves or goes inactive.</p>
+        </div>
+
+        <div class="policy-card">
+          <div class="policy-card-header">
+            <span class="policy-icon">${iconMail({ size: 15 })}</span>
+            <h4>4. Private Contact Relay &amp; Anti-Spam IP Hashing</h4>
+          </div>
+          <p>When you send feedback using the Contact tab (<code>POST /api/contact</code>), your note is forwarded directly through our server proxy to the creator's private Discord alerts. Your name and reply email are completely optional. We do not log contact histories or store your raw IP address; only a one-way SHA-256 hash of your IP address is held temporarily in memory for 7 days solely to enforce the 3-messages-per-week anti-spam limit.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconCheck({ size: 15 })}</span>
-            <h4>4. Local Integrity Verification &amp; Safety Checks</h4>
+            <h4>5. Local OPFS Streaming, Safety Checks &amp; Integrity</h4>
           </div>
-          <p>Transfers are verified in browser using SHA256 checksums where applicable, and incoming filenames are screened locally inside your browser before saving to disk.</p>
+          <p>Large videos and archives stream directly to your browser's local Origin Private File System (OPFS) without cloud buffering. Incoming filenames are inspected locally on your device for disguised double extensions and executable scripts before saving, and transfers are verified using SHA-256 checksums.</p>
         </div>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconEye({ size: 15 })}</span>
-            <h4>5. Zero Tracking &amp; No Analytics Cookies</h4>
+            <h4>6. Zero Trackers, Zero Ad Pixels &amp; Browser Preferences</h4>
           </div>
-          <p>PinnPointt contains no third party analytics trackers, advertising pixels, or profiling cookies. Local preferences (display name and theme) stay in browser storage on your device.</p>
-        </div>
-
-        <div class="policy-card">
-          <div class="policy-card-header">
-            <span class="policy-icon">${iconShare({ size: 15 })}</span>
-            <h4>6. Intended Use Cases</h4>
-          </div>
-          <p>• <strong>Private Documents:</strong> Share sensitive files between devices without uploading to cloud drives.<br/>
-          • <strong>Uncompressed Media:</strong> Move original photos, 4K video reels, and archives directly across OS boundaries.<br/>
-          • <strong>Quick Links &amp; Chat:</strong> Message or pass URLs between phone and desktop in real time.</p>
+          <p>PinnPointt uses zero third-party analytics trackers, zero advertising scripts, and zero tracking cookies. Only your display name, onboarding dismissal, and Light or Dark theme setting (<code>pinnpointt-theme</code>) stay locally inside your browser storage.</p>
         </div>
       `;
       break;
@@ -191,14 +189,14 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'fair-usage':
       container.innerHTML = `
         <h3>Fair Usage Policy</h3>
-        <p>PinnPointt provides a direct peer transport utility for lawful personal, academic, and professional file exchange between consenting devices.</p>
+        <p>PinnPointt is a free, independent browser-to-browser tool built for everyday file sharing, creative workflows, and private conversations between people you trust.</p>
 
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconCheck({ size: 15 })}</span>
-            <h4>Permitted Usage</h4>
+            <h4>Permitted Everyday Use</h4>
           </div>
-          <p>You may use PinnPointt for personal backups, creative media workflows, cross device links, research, and legitimate team collaboration.</p>
+          <p>You can use PinnPointt as much as you want for personal photo and 4K video transfers, moving documents across your own devices, sharing study notes, sending quick links, and collaborating directly with friends or teammates.</p>
         </div>
 
         <div class="policy-card prohibited-activities-card">
@@ -206,23 +204,23 @@ function renderTabContent(tab: DocTab): HTMLElement {
             <span class="policy-icon warning">${iconAlertTriangle({ size: 15 })}</span>
             <h4>Prohibited Activities</h4>
           </div>
-          <p class="prohibited-intro">You agree not to use PinnPointt to transmit, distribute, or facilitate any unlawful or harmful material, including:</p>
+          <p class="prohibited-intro">Please keep PinnPointt safe for everyone. Do not use it to send, share, or assist with any harmful or unlawful activity:</p>
           <div class="prohibited-grid">
             <div class="prohibited-item">
               <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Malware &amp; Exploits</strong></div>
-              <p>Viruses, ransomware, spyware, keyloggers, or payloads intended to compromise another device or network.</p>
+              <p>Viruses, ransomware, spyware, keyloggers, or disguised scripts meant to harm or access someone else's device.</p>
             </div>
             <div class="prohibited-item">
               <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Abusive or Illegal Content</strong></div>
-              <p>Any unlawful exploitation material, nonconsensual imagery, or harassment prohibited by applicable law.</p>
+              <p>Any exploitative material, nonconsensual imagery, harassment, or content prohibited under applicable law.</p>
             </div>
             <div class="prohibited-item">
-              <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Stolen Credentials &amp; Data</strong></div>
-              <p>Exfiltrated personal records, stolen login databases, or unauthorized copyrighted distributions.</p>
+              <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Stolen Data &amp; Piracy</strong></div>
+              <p>Leaked personal records, stolen credentials, or unauthorized distributions of copyrighted software or media.</p>
             </div>
             <div class="prohibited-item">
-              <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Signaling Abuse</strong></div>
-              <p>Automated bots, flooding, or denial of service traffic targeting the public WebSocket pairing relay.</p>
+              <div class="prohibited-item-head">${iconAlertCircle({ size: 14 })} <strong>Signaling &amp; Contact Spam</strong></div>
+              <p>Automated scripts, flood traffic, or abusive bots hitting the WebSocket pairing server or Discord feedback proxy.</p>
             </div>
           </div>
         </div>
@@ -230,9 +228,9 @@ function renderTabContent(tab: DocTab): HTMLElement {
         <div class="policy-card">
           <div class="policy-card-header">
             <span class="policy-icon">${iconShield({ size: 15 })}</span>
-            <h4>User Responsibility</h4>
+            <h4>Shared Relay Limits &amp; User Responsibility</h4>
           </div>
-          <p>Because PinnPointt operates strictly peer to peer with zero centralized content inspection or storage, users remain solely responsible for the files and messages they exchange.</p>
+          <p>To keep this free tool fast without logins, Contact submissions are limited to 3 messages per week per network, and abusive room-creation spikes may be throttled automatically. Because PinnPointt never reads or stores what you send, only you and your recipient are responsible for the files and messages you share.</p>
         </div>
       `;
       break;
@@ -280,6 +278,18 @@ function renderTabContent(tab: DocTab): HTMLElement {
       container.innerHTML = `
         <h3>Changelog</h3>
         <p>Recent engineering and interface updates for PinnPointt.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v0.8-beta</span>
+            <span class="changelog-date">Build v0.8.0-beta · Authentic Release &amp; Privacy Update</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Human Voice &amp; Warm Product Stage:</strong> Rewrote homepage copy in direct, plain-spoken language with diffused ambient hero lighting, four live floating device pop-ups, illustrated Roadmap milestone cards, and a balanced FAQ contact card.</li>
+            <li><strong>Circular Ripple Theme Transition &amp; Adaptive Favicon:</strong> Added a native View Transitions API circular wipe from the theme toggle across Light and Dark modes, paired with light and dark adaptive SVG favicons.</li>
+            <li><strong>Discord Contact Proxy &amp; Transparent Policies:</strong> Routed all contact submissions through a private server proxy with a 3-messages-per-week SHA-256 IP-hash rate limit and expanded Privacy Policy and Fair Usage disclosures.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

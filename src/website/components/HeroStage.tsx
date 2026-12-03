@@ -14,6 +14,7 @@ import {
   Copy,
   Film,
   Image as ImageIcon,
+  Link2,
   MessageSquare,
   Send,
   Wifi,
@@ -133,7 +134,19 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
       ref={heroRootRef}
       className="relative overflow-hidden bg-white dark:bg-[#0E0F12] pt-10 pb-20 sm:pt-16 sm:pb-28 border-b border-[#E8E6DF] dark:border-white/10"
     >
-      <div className="max-w-[1320px] w-[92vw] mx-auto">
+      {/* Diffused Optical Ambient Wash Behind Devices (Zero Neon Glows) */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-[34%] flex justify-center overflow-hidden"
+        aria-hidden="true"
+      >
+        <div className="relative w-full max-w-[1180px] h-[420px]">
+          <div className="absolute left-[4%] top-[8%] w-[380px] h-[300px] rounded-full bg-[#FFE66D]/[0.12] dark:bg-transparent blur-[115px]" />
+          <div className="absolute left-[26%] top-[4%] w-[420px] h-[340px] rounded-full bg-[#FF4757]/[0.07] dark:bg-[#FF4757]/[0.08] blur-[115px]" />
+          <div className="absolute right-[6%] top-[10%] w-[440px] h-[340px] rounded-full bg-[#2546FF]/[0.07] dark:bg-[#2546FF]/[0.12] blur-[115px]" />
+        </div>
+      </div>
+
+      <div className="relative z-10 max-w-[1320px] w-[92vw] mx-auto">
         {/* Centered Bold Display Hero */}
         <motion.div
           style={tier === 'full' ? { y: heroCopyY, opacity: heroCopyOpacity } : undefined}
@@ -146,25 +159,26 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               }`}
               aria-hidden="true"
             />
-            <span>Free forever • Browser to browser • No sign up</span>
+            <span>Free forever · Works in your browser · No sign-up required</span>
           </p>
 
           <EditorialHeading
             as="h1"
             tier={tier}
-            className="hero-title text-[3.1rem] sm:text-[4.6rem] lg:text-[clamp(3.25rem,6.8vw,6.25rem)] font-black leading-[1.01] tracking-[-0.04em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-5"
+            className="hero-title text-[2.65rem] sm:text-[3.8rem] lg:text-[clamp(2.9rem,5vw,4.55rem)] font-black leading-[1.06] tracking-[-0.025em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-5 max-w-[20ch] mx-auto"
           >
-            Send anything. Chat <span className="font-editorial-serif font-normal">live</span>
-            <span className="text-[#FF4757]">.</span>
+            Send files and chat{' '}
+            <span className="font-editorial-serif font-normal inline-block px-0.5">directly.</span>{' '}
+            Just open the page on both screens.
           </EditorialHeading>
 
           <motion.p
             initial={tier === 'full' ? { opacity: 0, y: 12 } : { opacity: 1 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.08 }}
-            className="text-[16px] sm:text-[18.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] max-w-2xl mx-auto m-0 mb-8"
+            className="text-[16px] sm:text-[18px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] max-w-2xl mx-auto m-0 mb-8"
           >
-            Full quality photos, massive videos, links, and live messages straight between your devices. Free forever, private by default, and gone the moment you close the tab.
+            No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer, connect in a second, and move photos, huge videos, and messages straight between them. When you close the tab, everything is gone.
           </motion.p>
 
           <div className="flex flex-wrap items-center justify-center gap-4 mb-12 sm:mb-16">
@@ -175,7 +189,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               size="lg"
               dataTestId="hero-start-sharing"
             >
-              Start Sharing
+              Open a room
             </MagneticButton>
             <a
               href="#how-it-works"
@@ -205,13 +219,50 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   }
                 : undefined
             }
-            className="hidden lg:grid lg:grid-cols-[268px_minmax(170px,1fr)_640px] xl:grid-cols-[284px_minmax(200px,1fr)_700px] items-center gap-2 py-4"
+            className="hidden lg:grid lg:grid-cols-[268px_minmax(170px,1fr)_640px] xl:grid-cols-[284px_minmax(200px,1fr)_700px] items-center gap-2 py-8"
           >
             {/* Tall Modern Smartphone */}
             <motion.div
               style={tier === 'full' ? { x: phoneConvergeX } : undefined}
-              className="aspect-[9/17] w-full bg-[#111214] dark:bg-[#191B20] rounded-[42px] p-[9px] shadow-[0_34px_75px_-18px_rgba(17,18,20,0.28)] dark:shadow-[0_34px_75px_-18px_rgba(0,0,0,0.65)] border border-[#2B2E36] flex flex-col"
+              className="relative"
             >
+              {/* Friendly Pop-Up 1: Warm Butter Photo Note Near Phone */}
+              {tier === 'full' && (
+                <motion.div
+                  data-testid="hero-floating-popup"
+                  initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                  animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  transition={{
+                    opacity: { duration: 0.45, delay: 0.35 },
+                    scale: { duration: 0.45, delay: 0.35 },
+                    y: { duration: 5.2, repeat: Infinity, ease: 'easeInOut', delay: 0.35 },
+                  }}
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -left-8 -top-5 z-30 bg-[#FFE66D] text-[#111214] border border-[#F2D54B] rounded-2xl px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(17,18,20,0.22)] whitespace-nowrap"
+                >
+                  <ImageIcon size={14} strokeWidth={2.2} aria-hidden="true" />
+                  <span>Sending 42 full-res photos</span>
+                </motion.div>
+              )}
+
+              {/* Friendly Pop-Up 2: Frosted Connection Pill Near Phone */}
+              {tier === 'full' && (
+                <motion.div
+                  data-testid="hero-floating-popup"
+                  initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                  animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  transition={{
+                    opacity: { duration: 0.45, delay: 0.55 },
+                    scale: { duration: 0.45, delay: 0.55 },
+                    y: { duration: 5.8, repeat: Infinity, ease: 'easeInOut', delay: 1.1 },
+                  }}
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -left-6 -bottom-4 z-30 bg-white/95 dark:bg-[#191A20]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/12 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(17,18,20,0.18)] whitespace-nowrap"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse shrink-0" aria-hidden="true" />
+                  <span>Connected in 1 second</span>
+                </motion.div>
+              )}
+
+              <div className="aspect-[9/17] w-full bg-[#111214] dark:bg-[#191B20] rounded-[42px] p-[9px] shadow-[0_34px_75px_-18px_rgba(17,18,20,0.28)] dark:shadow-[0_34px_75px_-18px_rgba(0,0,0,0.65)] border border-[#2B2E36] flex flex-col">
               <div className="mx-auto w-14 h-1 rounded-full bg-[#2B2E36] my-2 shrink-0" aria-hidden="true" />
 
               <div className="flex-1 bg-white dark:bg-[#141519] rounded-[31px] p-4 flex flex-col justify-between overflow-hidden">
@@ -252,6 +303,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                     Sending the raw clips!
                   </div>
                 </div>
+              </div>
               </div>
             </motion.div>
 
@@ -345,6 +397,42 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               style={tier === 'full' ? { x: laptopConvergeX } : undefined}
               className="relative w-full"
             >
+              {/* Friendly Pop-Up 3: Cobalt-Accented Transfer Pill Near Laptop */}
+              {tier === 'full' && (
+                <motion.div
+                  data-testid="hero-floating-popup"
+                  initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                  animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  transition={{
+                    opacity: { duration: 0.45, delay: 0.45 },
+                    scale: { duration: 0.45, delay: 0.45 },
+                    y: { duration: 5.5, repeat: Infinity, ease: 'easeInOut', delay: 0.7 },
+                  }}
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -right-4 -top-6 z-30 bg-white/95 dark:bg-[#191A20]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#DCE3F4] dark:border-[#4B6BFF]/35 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(37,70,255,0.22)] whitespace-nowrap"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#2546FF] dark:bg-[#4B6BFF] shrink-0" aria-hidden="true" />
+                  <span className="font-mono-data text-[12px]">Trip_Footage_4K.mp4 · 4.8 GB done</span>
+                </motion.div>
+              )}
+
+              {/* Friendly Pop-Up 4: Soft Coral Bubble Near Laptop */}
+              {tier === 'full' && (
+                <motion.div
+                  data-testid="hero-floating-popup"
+                  initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                  animate={{ opacity: 1, y: [0, -6, 0], scale: 1 }}
+                  transition={{
+                    opacity: { duration: 0.45, delay: 0.65 },
+                    scale: { duration: 0.45, delay: 0.65 },
+                    y: { duration: 6.0, repeat: Infinity, ease: 'easeInOut', delay: 1.4 },
+                  }}
+                  className="hidden min-[1180px]:inline-flex items-center gap-2 absolute -right-5 -bottom-3 z-30 bg-[#FFF1F2] dark:bg-[#2A151B] text-[#111214] dark:text-[#FFE4E6] border border-[#FECDD3] dark:border-[#FF5464]/35 rounded-2xl px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_34px_-12px_rgba(255,71,87,0.2)] whitespace-nowrap"
+                >
+                  <Link2 size={14} className="text-[#FF4757] dark:text-[#FF5464]" strokeWidth={2.2} aria-hidden="true" />
+                  <span>Got it! Opening now</span>
+                </motion.div>
+              )}
+
               <div className="aspect-[16/10] w-full bg-[#111214] dark:bg-[#191B20] rounded-t-[24px] rounded-b-[10px] p-[11px] shadow-[0_38px_90px_-22px_rgba(17,18,20,0.26)] dark:shadow-[0_38px_90px_-22px_rgba(0,0,0,0.7)] border border-[#2B2E36] flex flex-col">
                 <div className="mx-auto w-1.5 h-1.5 rounded-full bg-[#3A3D46] mb-2 shrink-0" aria-hidden="true" />
 

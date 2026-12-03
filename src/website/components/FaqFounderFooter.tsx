@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Plus } from 'lucide-react';
+import { MessageCircle, Plus } from 'lucide-react';
 import type { DocTab } from '../../ui/legalModal';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { EditorialHeading } from './EditorialHeading';
 import { MagneticButton } from './MagneticButton';
+import { SpotlightCard } from './SpotlightCard';
 
 interface FaqFounderFooterProps {
   tier: PerformanceTier;
@@ -15,23 +16,23 @@ interface FaqFounderFooterProps {
 const FAQS = [
   {
     q: 'Is PinnPointt really free?',
-    a: 'Yes, 100% free with no account, no file caps, and no paid tiers. Because files and chats flow straight between your own devices instead of sitting on cloud storage servers, there is no server bill to pass on.',
+    a: 'Yes, 100% free with no account, no file caps, and no paid tiers. Because your files and messages stream straight between your own devices instead of sitting on cloud storage servers, there is no server storage bill to pass on.',
   },
   {
     q: 'Can I just use it to chat or send links between my devices?',
-    a: 'Yes. Every room includes an instant live chat space. Pair your phone and laptop in seconds to pass links, quick notes, or messages back and forth without logging into any messaging app.',
+    a: 'Yes. Every room includes a live chat and link box right beside the file drop zone. Pair your phone and laptop in seconds to move URLs, quick notes, or snippets back and forth without logging into another chat app.',
   },
   {
     q: 'How big can a file be?',
-    a: 'There is no file size cap. Full resolution photos, 4K videos, and large archives stream piece by piece directly to your device disk so your browser stays fast and responsive.',
+    a: 'There is no artificial file size cap. Full-resolution photos, multi-gigabyte 4K videos, and large archives stream piece by piece directly to your device storage so browser memory stays smooth.',
   },
   {
     q: 'Are my chats or files saved anywhere?',
-    a: 'Never. Once two browsers connect, files and messages travel straight from device to device. Close the tab and your room disappears completely with nothing saved online.',
+    a: 'Never. Once two browsers connect, files and messages travel straight from device to device over encrypted WebRTC channels. Close the tab and your room disappears completely with nothing saved online.',
   },
   {
     q: 'Does it work between iPhone, Android, Mac, and Windows?',
-    a: 'Yes. PinnPointt runs directly in Chrome, Safari, Edge, and Firefox across phones, tablets, and desktops with zero downloads or installs required.',
+    a: 'Yes. PinnPointt runs directly in Chrome, Safari, Edge, and Firefox across phones, tablets, and desktops with zero downloads or app installs required.',
   },
 ];
 
@@ -44,26 +45,54 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
 
   return (
     <>
-      {/* Bold 2-Column Common Questions (max-w-[1400px]) */}
+      {/* Bold 2-Column FAQ + Balanced Contact Spotlight Card (max-w-[1400px]) */}
       <section
         id="faq"
         className="bg-white dark:bg-[#0E0F12] py-20 sm:py-24 border-b border-[#E8E6DF] dark:border-white/10"
       >
-        <div className="max-w-[1400px] w-[92vw] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16">
-          <div className="lg:col-span-4">
-            <EditorialHeading
-              as="h2"
+        <div className="max-w-[1400px] w-[92vw] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
+          <div className="lg:col-span-5 flex flex-col gap-7">
+            <div>
+              <EditorialHeading
+                as="h2"
+                tier={tier}
+                className="section-title text-[2.1rem] sm:text-[2.75rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
+              >
+                Questions people usually ask me.
+              </EditorialHeading>
+              <p className="text-[15.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
+                Everything you need to know before opening a room.
+              </p>
+            </div>
+
+            <SpotlightCard
               tier={tier}
-              className="section-title text-[2.1rem] sm:text-[2.75rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.025em] leading-[1.08]"
+              className="bg-[#F9F8F4] dark:bg-[#171920] border border-[#E8E6DF] dark:border-white/10 rounded-3xl p-6 sm:p-7"
             >
-              Common questions
-            </EditorialHeading>
-            <p className="text-[15.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
-              Plain answers before you open your first room.
-            </p>
+              <h3 className="text-[18px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 mb-2 tracking-[-0.015em]">
+                Still have a question?
+              </h3>
+              <p className="text-[14.5px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0 mb-5">
+                Found a weird bug, have an idea to make this better, or just want to ask something? Send me a quick note directly. I read every message.
+              </p>
+              <div className="flex flex-col items-start gap-3">
+                <button
+                  type="button"
+                  data-testid="faq-send-note"
+                  onClick={() => onOpenModal('contact')}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-5 py-2.5 text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 transition-opacity"
+                >
+                  <MessageCircle size={15} aria-hidden="true" />
+                  <span>Send a note</span>
+                </button>
+                <span className="font-mono-data text-[12px] text-[#52555C] dark:text-[#A1A3AA]">
+                  Goes straight to my Discord alerts, no account needed.
+                </span>
+              </div>
+            </SpotlightCard>
           </div>
 
-          <div className="lg:col-span-8 flex flex-col border-t border-[#E8E6DF] dark:border-white/10">
+          <div className="lg:col-span-7 flex flex-col border-t border-[#E8E6DF] dark:border-white/10">
             {FAQS.map((item, idx) => {
               const isOpen = openIndex === idx;
               return (
@@ -121,26 +150,28 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
             data-testid="founder-stationery-card"
             className="bg-[#FAF6EC] dark:bg-[#191815] border border-[#EBE4D1] dark:border-[#2B2923] rounded-3xl p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-[0_20px_50px_-18px_rgba(17,18,20,0.08)] dark:shadow-none"
           >
-            {/* Left Column: Signature Serif Moment + Start Sharing CTA */}
+            {/* Left Column: Signature Serif Moment + Open a room CTA */}
             <div className="lg:col-span-5 flex flex-col items-start gap-6">
-              <h2 className="text-[2rem] sm:text-[2.6rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.03em] leading-[1.08]">
-                Why I built <span className="font-editorial-serif font-normal">PinnPointt</span>
+              <h2 className="text-[2rem] sm:text-[2.55rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.02em] leading-[1.12]">
+                A personal note on why{' '}
+                <span className="font-editorial-serif font-normal inline-block px-0.5">PinnPointt</span>{' '}
+                is free
               </h2>
               <MagneticButton href="/app" onClick={onStartSharing} tier={tier} size="lg">
-                Start Sharing
+                Open a room
               </MagneticButton>
             </div>
 
-            {/* Right Column: 3 Warm Dash-Free Paragraphs */}
+            {/* Right Column: 3 Honest Human Paragraphs */}
             <div className="lg:col-span-7 flex flex-col gap-4 text-[16px] leading-[1.7] text-[#52555C] dark:text-[#A1A3AA]">
               <p className="m-0">
-                Sending a video from your phone to your laptop, or sharing links and chatting with someone across the table, should not require cloud accounts, app downloads, or 2 GB limits.
+                I built PinnPointt because moving a simple video, photo album, or text note between my own phone and laptop was driving me crazy. You shouldn't have to email files to yourself, watch messaging apps crush 4K videos into low resolution, or pay a subscription just to move a file across your own desk.
               </p>
               <p className="m-0">
-                I built PinnPointt so any two screens with a web browser can open a private room in seconds, chat naturally, and transfer full quality files straight across without leaving anything online.
+                PinnPointt connects your browsers directly. Your data travels straight from device to device at full local speed, completely skipping the cloud. There are no tracking scripts, no ads, and no hidden catches.
               </p>
               <p className="m-0">
-                PinnPointt is completely free today and moving toward an open source v1.0 launch so anyone can inspect, trust, and host it.
+                I am keeping PinnPointt completely free, and when version 1.0 is ready, the entire project will be released as open source software so the community owns it forever. Thank you for testing it out and helping make it better.
               </p>
               <div className="wc-founder-signoff mt-4 pt-5 border-t border-[#E6DFCB] dark:border-[#2B2923] text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0]">
                 Ankit Patra, Creator of PinnPointt

@@ -435,7 +435,7 @@ const server = http.createServer(async (req, res) => {
         status: 'healthy',
         service: 'pinnpointt',
         version: SERVER_VERSION,
-        appVersion: '0.0.66-beta',
+        appVersion: '0.8.0-beta',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -454,7 +454,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '0.0.66-beta',
+        version: '0.8.0-beta',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })

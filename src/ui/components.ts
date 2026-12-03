@@ -489,8 +489,8 @@ export function createFooter(onOpenDocModal?: (tab: DocTab) => void): HTMLElemen
   subtitle.innerHTML = `${iconLock({ size: 12, className: 'trust-lock-icon' })} <span>Encrypted Direct P2P · Zero Server Storage</span>`;
   const version = el('span', {
     className: 'footer-version tabular-nums',
-    textContent: 'v0.0.66-beta',
-    title: 'PinnPointt Version 0.0.66 Beta',
+    textContent: 'v0.8.0-beta',
+    title: 'PinnPointt Version 0.8.0 Beta',
   });
   meta.append(subtitle, version);
 
