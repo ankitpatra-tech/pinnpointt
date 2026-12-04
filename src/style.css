@@ -20,6 +20,21 @@
   animation: appEnterGlide 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes ppLaunchGlide {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+#app.pp-launch-enter {
+  animation: ppLaunchGlide 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 :root {
   /* ═══════════════════════════════════════════════════
      NEUTRAL STUDIO CHARCOAL (Dark)

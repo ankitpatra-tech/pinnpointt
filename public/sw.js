@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pinnpointt-v5';
+const CACHE_NAME = 'pinnpointt-v6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

@@ -48,6 +48,14 @@ function getRoomFromURL(): string | null {
 // Initialize app
 const rootEl = document.getElementById('app');
 if (rootEl) {
+  try {
+    if (sessionStorage.getItem('pp-launch-glide') === '1') {
+      sessionStorage.removeItem('pp-launch-glide');
+      rootEl.classList.add('pp-launch-enter');
+    }
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
   const roomCode = getRoomFromURL();
   if (roomCode) {
     // Suppress onboarding popup on direct room join

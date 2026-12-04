@@ -287,6 +287,18 @@ async function run(): Promise<void> {
       const navWidth = document.querySelector('[data-testid="website-nav-inner"]')?.getBoundingClientRect().width || 0;
       const safetySection = document.querySelector('#safety') as HTMLElement | null;
       const safetyBg = safetySection ? getComputedStyle(safetySection).backgroundColor : '';
+      const faqCardEl = document.querySelector('[data-testid="faq-send-note"]')?.closest('.rounded-\\[2rem\\]') as HTMLElement | null;
+      const faqCardBg = faqCardEl ? getComputedStyle(faqCardEl).backgroundColor : '';
+      const roadmapColEl = document.querySelector('.wc-roadmap-col') as HTMLElement | null;
+      const roadmapGlassFilter = roadmapColEl ? getComputedStyle(roadmapColEl).backdropFilter || (getComputedStyle(roadmapColEl) as unknown as { webkitBackdropFilter?: string }).webkitBackdropFilter || '' : '';
+      const hasHomepageEmojis = /\p{Extended_Pictographic}/u.test(bodyText);
+      const marqueeExists = document.querySelector('[data-testid="marquee-ribbon"]') !== null;
+      const miniSceneCount =
+        (document.querySelector('[data-testid="gif-potato-video"]') ? 1 : 0) +
+        (document.querySelector('[data-testid="gif-4k-reel"]') ? 1 : 0) +
+        (document.querySelector('[data-testid="gif-tab-poof"]') ? 1 : 0) +
+        (document.querySelector('[data-testid="safety-radar-scanner"]') ? 1 : 0);
+      const hasSoloPronounInWebsite = bodyText.includes('What I am') || bodyText.includes('I built') || bodyText.includes('A personal note');
       const coloredSafetyPills = safetySection
         ? Array.from(safetySection.querySelectorAll('span')).filter((el) => {
             const cls = el.className || '';
@@ -306,7 +318,13 @@ async function run(): Promise<void> {
         storyBg,
         stickyChapterExists,
         roadmapBg,
+        roadmapGlassFilter,
         founderCardBg,
+        faqCardBg,
+        hasHomepageEmojis,
+        marqueeExists,
+        miniSceneCount,
+        hasSoloPronounInWebsite,
         navWidth,
         safetyBg,
         coloredSafetyPills,
@@ -330,10 +348,15 @@ async function run(): Promise<void> {
       siteAudit.bodyBg !== 'rgb(255, 255, 255)' ||
       siteAudit.storyBg !== 'rgb(243, 239, 230)' ||
       siteAudit.safetyBg !== 'rgb(17, 18, 20)' ||
-      siteAudit.roadmapBg !== 'rgb(240, 244, 255)' ||
-      siteAudit.founderCardBg !== 'rgb(250, 246, 236)'
+      siteAudit.roadmapBg !== 'rgb(250, 249, 245)' ||
+      !siteAudit.roadmapGlassFilter.includes('blur') ||
+      !siteAudit.founderCardBg.includes('0.9') ||
+      !siteAudit.faqCardBg.includes('0.35')
     ) {
-      throw new Error(`Expected Light Mode palette (#FFFFFF/#F3EFE6/#111214/#F0F4FF/#FAF6EC), got: ${JSON.stringify(siteAudit)}`);
+      throw new Error(`Expected Light Mode muted glass palette (#FFFFFF/#F3EFE6/#111214/#FAF9F5 + frosted glass), got: ${JSON.stringify(siteAudit)}`);
+    }
+    if (!siteAudit.marqueeExists || siteAudit.miniSceneCount < 3 || siteAudit.hasSoloPronounInWebsite || !siteAudit.hasHomepageEmojis) {
+      throw new Error(`Expected marquee ribbon, 3 mounted mini-scenes, emojis, and team voice: ${JSON.stringify(siteAudit)}`);
     }
     if (siteAudit.navWidth < 1300 || siteAudit.marginChips !== 0 || siteAudit.floatingPopups !== 4 || !siteAudit.stickyChapterExists) {
       throw new Error(`Expected wide stage (>=1300px), zero margin chips, 4 floating popups, and sticky chapter: ${JSON.stringify(siteAudit)}`);
@@ -368,7 +391,42 @@ async function run(): Promise<void> {
     if (!siteAudit.founderSignoff.includes('Ankit Patra, Founder of PinnPointt')) {
       throw new Error(`Unexpected Founder signoff: ${siteAudit.founderSignoff}`);
     }
-    console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, dashes=0, marginChips=0, serifCount=2)`);
+
+    const polishAudit = await pageWebsite.evaluate(() => {
+      const storyRect = document.querySelector('#how-it-works')?.getBoundingClientRect();
+      const headingsAndButtonsText = Array.from(
+        document.querySelectorAll('h1, h2, h3, h4, button, [data-testid="hero-start-sharing"]')
+      )
+        .map((el) => el.textContent || '')
+        .join(' ');
+      const hasEmojiInUiControls = /\p{Extended_Pictographic}/u.test(headingsAndButtonsText);
+      const popups = Array.from(document.querySelectorAll('[data-testid="hero-floating-popup"]')).map((el) =>
+        el.getBoundingClientRect()
+      );
+      const frames = Array.from(
+        document.querySelectorAll('.aspect-\\[9\\/17\\], .aspect-\\[16\\/10\\]')
+      ).map((el) => el.getBoundingClientRect());
+      let popupOverlapsBezel = false;
+      for (const p of popups) {
+        for (const f of frames) {
+          const overlaps =
+            p.left < f.right + 12 &&
+            p.right > f.left - 12 &&
+            p.top < f.bottom + 12 &&
+            p.bottom > f.top - 12;
+          if (overlaps) popupOverlapsBezel = true;
+        }
+      }
+      return {
+        storyHeight: storyRect?.height || 0,
+        hasEmojiInUiControls,
+        popupOverlapsBezel,
+      };
+    });
+    if (polishAudit.popupOverlapsBezel || polishAudit.storyHeight > 950) {
+      throw new Error(`Surgical polish layout check failed: ${JSON.stringify(polishAudit)}`);
+    }
+    console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, storyH=${Math.round(polishAudit.storyHeight)}px, zero bezel overlap, glass=${siteAudit.roadmapGlassFilter})`);
 
     // Test Interactive Hero Demo Buttons (Chat, 4K Video, Reaction Burst)
     const beforeBubbleText = await pageWebsite.$eval('[data-testid="hero-live-bubble"]', (el) => el.textContent || '').catch(() => '');
@@ -405,6 +463,7 @@ async function run(): Promise<void> {
     await pageWebsite.waitForSelector('[data-testid="story-visual-02"]', { timeout: 2500 });
     await pageWebsite.click('[data-story-beat="03"]');
     await pageWebsite.waitForSelector('[data-testid="story-visual-03"]', { timeout: 2500 });
+    await pageWebsite.waitForSelector('[data-testid="gif-tab-poof"]', { timeout: 2000 });
     const beat03Text = await pageWebsite.$eval('[data-testid="story-visual-03"]', (el) => el.textContent || '');
     if (!beat03Text.includes('0 bytes stored')) {
       throw new Error(`Story Step 03 missing zero-trace dissolve state: ${beat03Text}`);
@@ -494,10 +553,10 @@ async function run(): Promise<void> {
     if (
       !darkAudit.hasDarkClass ||
       darkAudit.heroBg !== 'rgb(14, 15, 18)' ||
-      darkAudit.storyBg !== 'rgb(21, 22, 26)' ||
+      darkAudit.storyBg !== 'rgb(21, 23, 28)' ||
       darkAudit.safetyBg !== 'rgb(8, 9, 11)' ||
-      darkAudit.roadmapBg !== 'rgb(18, 21, 32)' ||
-      darkAudit.founderBg !== 'rgb(25, 24, 21)' ||
+      darkAudit.roadmapBg !== 'rgb(19, 21, 27)' ||
+      !darkAudit.founderBg.includes('0.85') ||
       darkAudit.startBtnBg !== 'rgb(245, 244, 240)'
     ) {
       throw new Error(`Editorial Dark Mode token verification failed: ${JSON.stringify(darkAudit)}`);
@@ -542,7 +601,7 @@ async function run(): Promise<void> {
       !contactAudit.hasTopicSelect ||
       !contactAudit.hasOptionalName ||
       !contactAudit.hasOptionalEmail ||
-      contactAudit.activeTabBorder !== 'rgb(37, 70, 255)' ||
+      contactAudit.activeTabBorder !== 'rgb(255, 79, 0)' ||
       contactAudit.submitBg !== 'rgb(17, 18, 20)'
     ) {
       throw new Error(`Contact modal privacy/dash/theme check failed: ${JSON.stringify(contactAudit)}`);

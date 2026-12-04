@@ -6,7 +6,9 @@ import { ThemeProvider, useTheme } from '../context/ThemeProvider';
 import { usePerformanceTier } from '../hooks/usePerformanceTier';
 import { openDocModal, type DocTab } from '../ui/legalModal';
 import { MagneticButton } from './components/MagneticButton';
+import { PinnPointtLogo } from '../components/PinnPointtLogo';
 import { HeroStage } from './components/HeroStage';
+import { MarqueeRibbon } from './components/MarqueeRibbon';
 import { ComparisonSection } from './components/ComparisonSection';
 import { ProductStorySection } from './components/ProductStorySection';
 import { SafetySection } from './components/SafetySection';
@@ -19,16 +21,6 @@ const incomingRoom = searchParams.get('room');
 if (incomingRoom && /^[A-Za-z0-9]{4,8}$/.test(incomingRoom.replace(/\s+/g, ''))) {
   window.location.replace(`/app?room=${encodeURIComponent(incomingRoom.replace(/\s+/g, '').toUpperCase())}`);
 }
-
-const PinnPointtLogo: React.FC = () => (
-  <svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <rect width="32" height="32" rx="8" fill="#090A0F" className="stroke-white/10" strokeWidth="1" />
-    <circle cx="16" cy="16" r="11.5" stroke="#38BDF8" strokeOpacity="0.3" strokeWidth="1.2" />
-    <path d="M8 16C8 11.5817 11.5817 8 16 8" stroke="#F8FAFC" strokeWidth="2.3" strokeLinecap="round" />
-    <path d="M24 16C24 20.4183 20.4183 24 16 24" stroke="#F8FAFC" strokeWidth="2.3" strokeLinecap="round" />
-    <circle cx="16" cy="16" r="3.3" fill="#38BDF8" />
-  </svg>
-);
 
 const NAV_ITEMS = [
   ['#how-it-works', 'How it works'],
@@ -43,6 +35,7 @@ const WebsiteShell: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wipingToApp, setWipingToApp] = useState(false);
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
+  const [logoHovered, setLogoHovered] = useState(false);
 
   const navigateToApp = (e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
@@ -52,13 +45,14 @@ const WebsiteShell: React.FC = () => {
     try {
       window.localStorage.setItem('pinnpointt-theme', theme);
       window.localStorage.setItem('pinnpointt_theme', theme);
+      window.sessionStorage.setItem('pp-launch-glide', '1');
     } catch {
       // Ignore storage error
     }
 
     window.setTimeout(() => {
       window.location.assign('/app');
-    }, tier === 'full' ? 290 : 150);
+    }, tier === 'full' ? 380 : 180);
   };
 
   const handleOpenModal = (tab: DocTab) => {
@@ -70,44 +64,63 @@ const WebsiteShell: React.FC = () => {
       data-performance-tier={tier}
       className="min-h-screen bg-white dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]"
     >
-      {/* Silky 300ms Matte Wipe Route Transition into /app */}
-      <AnimatePresence>
+      {/* Flagship Muted Liquid-Glass Curtain Transition into /app */}
+      <AnimatePresence mode="wait">
         {wipingToApp && (
           <motion.div
-            key="matte-wipe-overlay"
-            initial={{ clipPath: 'circle(0% at 50% 45%)', opacity: 0.96 }}
-            animate={{ clipPath: 'circle(150% at 50% 45%)', opacity: 1 }}
-            transition={{ duration: tier === 'full' ? 0.3 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[9998] bg-[#111214] dark:bg-[#08090B] pointer-events-none"
+            key="launch-veil"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: tier === 'full' ? 0.28 : 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-[9998] bg-white/80 dark:bg-[#0E0F12]/82 backdrop-blur-2xl flex flex-col items-center justify-center gap-4 pointer-events-none"
             aria-hidden="true"
-          />
+          >
+            <motion.div
+              initial={{ scale: 0.84, opacity: 0, y: 10 }}
+              animate={{ scale: 1.04, opacity: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+              className="w-20 h-20 rounded-[26px] bg-white/75 dark:bg-[#191A22]/75 border border-black/10 dark:border-white/15 backdrop-blur-xl shadow-xl flex items-center justify-center"
+            >
+              <PinnPointtLogo size={46} isConnecting />
+            </motion.div>
+            <motion.span
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.08, duration: 0.22 }}
+              className="font-mono-data text-[12px] font-semibold tracking-wide text-[#52555C] dark:text-[#A1A3AA]"
+            >
+              Opening private room... ⚡
+            </motion.span>
+          </motion.div>
         )}
       </AnimatePresence>
 
+      <motion.div
+        initial={tier === 'full' ? { opacity: 0, y: 8 } : false}
+        animate={wipingToApp ? { scale: 0.97, opacity: 0, filter: 'blur(4px)' } : { scale: 1, opacity: 1, y: 0, filter: 'blur(0px)' }}
+        transition={{ duration: tier === 'full' ? 0.34 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+      >
+
       {/* Sticky Editorial Glass Navbar */}
-      <header className="sticky top-0 z-50 backdrop-blur-md bg-white/80 dark:bg-[#0E0F12]/80 border-b border-[#E8E6DF] dark:border-white/10">
+      <header className="sticky top-0 z-50 backdrop-blur-md bg-white/85 dark:bg-[#0E0F12]/85 border-b border-[#E8E6DF] dark:border-white/10">
         {tier === 'full' && (
           <motion.div
             aria-hidden="true"
             data-testid="scroll-progress-hairline"
             style={{ scaleX: scrollYProgress }}
-            className="h-[2px] w-full origin-left bg-gradient-to-r from-[#FF4757] via-[#2546FF] to-[#FF4757]"
+            className="h-[2px] w-full origin-left bg-[#FF4F00] dark:bg-[#FF5A1F]"
           />
         )}
-        <div data-testid="website-nav-inner" className="max-w-[1400px] w-[92vw] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
+        <div data-testid="website-nav-inner" className="w-[94vw] max-w-[1520px] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
           <motion.a
             href="/"
-            whileHover={tier === 'full' ? { scale: 1.02 } : undefined}
+            onMouseEnter={() => setLogoHovered(true)}
+            onMouseLeave={() => setLogoHovered(false)}
             whileTap={{ scale: 0.98 }}
             className="group inline-flex items-center gap-2.5 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0"
           >
-            <motion.span
-              className="inline-flex"
-              whileHover={tier === 'full' ? { rotate: 18 } : undefined}
-              transition={{ type: 'spring', stiffness: 320, damping: 18 }}
-            >
-              <PinnPointtLogo />
-            </motion.span>
+            <PinnPointtLogo size={28} hovered={logoHovered} />
             <span className="text-lg font-extrabold tracking-tight text-[#111214] dark:text-[#F5F4F0]">
               PinnPointt
             </span>
@@ -237,14 +250,16 @@ const WebsiteShell: React.FC = () => {
         </AnimatePresence>
       </header>
 
-      <main>
+      <main className="overflow-x-hidden">
         <HeroStage tier={tier} onStartSharing={navigateToApp} />
+        <MarqueeRibbon tier={tier} />
         <ComparisonSection tier={tier} />
         <ProductStorySection tier={tier} />
         <SafetySection tier={tier} />
         <RoadmapSection tier={tier} />
         <FaqFounderFooter tier={tier} onStartSharing={navigateToApp} onOpenModal={handleOpenModal} />
       </main>
+      </motion.div>
     </div>
   );
 };

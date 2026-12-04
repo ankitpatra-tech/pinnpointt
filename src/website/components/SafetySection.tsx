@@ -37,7 +37,7 @@ const SAMPLES: SafetySample[] = [
     id: 'clean',
     fileName: 'Holiday-Album.pdf',
     size: '14.2 MB',
-    dotColor: '#34D399',
+    dotColor: '#10B981',
     statusLabel: 'Verified safe',
     status: 'safe',
     verdictTitle: 'Looks safe to save',
@@ -48,7 +48,7 @@ const SAMPLES: SafetySample[] = [
     id: 'double-ext',
     fileName: 'Invoice_Receipt.pdf.exe',
     size: '1.4 MB',
-    dotColor: '#FB7185',
+    dotColor: '#EF4444',
     statusLabel: 'Disguised file',
     status: 'danger',
     verdictTitle: 'Hold on, disguised program',
@@ -59,7 +59,7 @@ const SAMPLES: SafetySample[] = [
     id: 'archive',
     fileName: 'Project_Video.zip',
     size: '4.8 GB',
-    dotColor: '#34D399',
+    dotColor: '#10B981',
     statusLabel: 'Verified intact',
     status: 'safe',
     verdictTitle: 'Looks safe to save',
@@ -80,11 +80,93 @@ const SAMPLES: SafetySample[] = [
 ];
 
 function SampleIcon({ id }: { id: SampleId }) {
-  if (id === 'double-ext') return <FileWarning size={17} strokeWidth={1.9} className="text-[#FB7185]" />;
+  if (id === 'double-ext') return <FileWarning size={17} strokeWidth={1.9} className="text-[#EF4444]" />;
   if (id === 'archive') return <FileArchive size={17} strokeWidth={1.9} className="text-[#D1D5DB]" />;
   if (id === 'script') return <FileCode2 size={17} strokeWidth={1.9} className="text-[#A1A1AA]" />;
   return <FileText size={17} strokeWidth={1.9} className="text-[#D1D5DB]" />;
 }
+
+interface FileInspectionCardProps {
+  sample: SafetySample;
+  isActive: boolean;
+  tier: PerformanceTier;
+  onSelect: () => void;
+}
+
+const FileInspectionCard: React.FC<FileInspectionCardProps> = ({
+  sample,
+  isActive,
+  tier,
+  onSelect,
+}) => {
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, sheenX: 50, sheenY: 50, active: false });
+
+  const handleMove = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (tier !== 'full') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+    setTilt({
+      rx: (0.5 - ny) * 8,
+      ry: (nx - 0.5) * 8,
+      sheenX: nx * 100,
+      sheenY: ny * 100,
+      active: true,
+    });
+  };
+
+  const handleLeave = () => {
+    setTilt({ rx: 0, ry: 0, sheenX: 50, sheenY: 50, active: false });
+  };
+
+  return (
+    <motion.button
+      type="button"
+      data-sample={sample.id}
+      onClick={onSelect}
+      onMouseMove={handleMove}
+      onMouseLeave={handleLeave}
+      animate={
+        tier === 'full'
+          ? { rotateX: tilt.rx, rotateY: tilt.ry }
+          : undefined
+      }
+      whileTap={{ scale: 0.98 }}
+      transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+      style={tier === 'full' ? { transformPerspective: 800 } : undefined}
+      className={`sandbox-btn relative overflow-hidden text-left rounded-2xl p-4 sm:p-5 border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-5 ${
+        isActive
+          ? 'active bg-[#1D1F25] border-white/45 text-white'
+          : 'bg-white/[0.03] border-white/10 text-[#A1A3AA] hover:border-white/30 hover:text-white'
+      }`}
+    >
+      {tier === 'full' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-200"
+          style={{
+            opacity: tilt.active ? 1 : 0,
+            background: `radial-gradient(200px circle at ${tilt.sheenX}% ${tilt.sheenY}%, rgba(255, 255, 255, 0.11), transparent 70%)`,
+          }}
+        />
+      )}
+      <div className="relative z-10 flex items-center justify-between">
+        <SampleIcon id={sample.id} />
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0"
+          style={{ backgroundColor: sample.dotColor }}
+          aria-hidden="true"
+        />
+      </div>
+      <div className="relative z-10 min-w-0">
+        <div className="sandbox-btn-text text-[13.5px] font-semibold text-white truncate mb-1">
+          {sample.fileName}
+        </div>
+        <div className="font-mono-data text-[12px] text-[#A1A3AA]">{sample.size}</div>
+      </div>
+    </motion.button>
+  );
+};
 
 export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -133,36 +215,18 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
       id="safety"
       className="bg-[#111214] dark:bg-[#08090B] dark:border-y dark:border-white/10 text-[#F5F4F0] py-20 sm:py-28"
     >
-      <div className="max-w-[1400px] w-[92vw] mx-auto">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-14">
-          <div className="max-w-3xl">
-            <EditorialHeading
-              as="h2"
-              tier={tier}
-              className="section-title text-[2.2rem] sm:text-[3.3rem] font-extrabold text-[#F5F4F0] m-0 mb-4 tracking-[-0.02em] leading-[1.1]"
-            >
-              Built for privacy because it is your data, not ours.
-            </EditorialHeading>
-            <p className="text-[16px] leading-[1.65] text-[#A1A3AA] m-0 max-w-2xl">
-              Your files and messages stream directly from your device to theirs, scrambled the whole way. Slide the lens below to see what the internet sees versus what you and your friend actually unlock.
-            </p>
-          </div>
-
-          {/* Unboxed Architectural Metrics Filling Widescreen Header */}
-          <div className="hidden lg:grid grid-cols-3 gap-6 border-l border-white/15 pl-8 shrink-0 pb-1">
-            <div>
-              <div className="font-mono-data text-[22px] font-bold text-[#F5F4F0] mb-0.5">0 KB</div>
-              <div className="text-[12px] text-[#A1A3AA]">Stored in cloud ☁️</div>
-            </div>
-            <div>
-              <div className="font-mono-data text-[22px] font-bold text-[#F5F4F0] mb-0.5">100%</div>
-              <div className="text-[12px] text-[#A1A3AA]">Local safety scan 🛡️</div>
-            </div>
-            <div>
-              <div className="font-mono-data text-[22px] font-bold text-[#F5F4F0] mb-0.5">E2E</div>
-              <div className="text-[12px] text-[#A1A3AA]">Private stream 🔐</div>
-            </div>
-          </div>
+      <div className="max-w-[1520px] w-[94vw] mx-auto">
+        <div className="max-w-3xl mb-14">
+          <EditorialHeading
+            as="h2"
+            tier={tier}
+            className="section-title text-[2.2rem] sm:text-[3.4rem] font-black text-[#F5F4F0] m-0 mb-4 tracking-[-0.02em] leading-[1.08]"
+          >
+            Built for privacy because it is your data, not ours. 🛡️
+          </EditorialHeading>
+          <p className="text-[16px] leading-[1.65] text-[#A1A3AA] m-0 max-w-2xl">
+            Your files and messages stream directly from your device to theirs, scrambled the whole way. Slide the lens below to see what the internet sees versus what you and your friend actually unlock.
+          </p>
         </div>
 
         {/* PART A: Dual-Layer Interactive X-Ray Privacy Lens */}
@@ -196,11 +260,11 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
               aria-hidden="true"
             />
 
-            {/* Bottom Layer (100% Width): Vivid Readable Consumer Media & Chat */}
+            {/* Bottom Layer (100% Width): Vivid Multi-Color Consumer Media & Chat */}
             <div className="relative z-0 grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-8 items-center px-2 sm:px-6">
               <div className="h-[74px] flex items-center gap-3.5 bg-[#1B1D22] border border-white/10 rounded-2xl px-4">
                 <div
-                  className="w-11 h-11 rounded-xl shrink-0 bg-gradient-to-br from-[#2546FF] via-[#0EA5E9] to-[#FFE66D]"
+                  className="w-11 h-11 rounded-xl shrink-0 bg-gradient-to-br from-[#2546FF] via-[#3B82F6] to-[#38BDF8]"
                   aria-hidden="true"
                 />
                 <div className="min-w-0">
@@ -217,14 +281,14 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
 
               <div className="h-[74px] flex items-center gap-3.5 bg-[#1B1D22] border border-white/10 rounded-2xl px-4">
                 <div
-                  className="w-11 h-11 rounded-xl shrink-0 bg-[#FF4757] flex items-center justify-center text-white"
+                  className="w-11 h-11 rounded-xl shrink-0 bg-[#FF3B6B] flex items-center justify-center text-white"
                   aria-hidden="true"
                 >
                   <Film size={18} strokeWidth={2.2} />
                 </div>
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-bold text-white truncate">Vacation_4K.mp4</div>
-                  <div className="font-mono-data text-[11.5px] text-[#FF5464] font-semibold">1.8 GB</div>
+                  <div className="font-mono-data text-[11.5px] text-[#FF4F7B] font-semibold">1.8 GB</div>
                 </div>
               </div>
             </div>
@@ -305,47 +369,84 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
 
         {/* PART B: Tactile Horizontal File Check Deck */}
         <div id="threat-sandbox" className="pt-6">
-          <div className="max-w-2xl mb-7">
-            <h3 className="text-[1.45rem] sm:text-[1.75rem] font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.02em]">
-              Checking incoming files before you open them.
-            </h3>
-            <p className="text-[14.5px] text-[#A1A3AA] m-0">
-              If someone sends you a file with a disguised extension or suspicious script, your browser checks it locally and warns you before you save it.
-            </p>
+          <div className="max-w-2xl mb-7 flex items-start gap-4">
+            <motion.div
+              data-testid="safety-radar-scanner"
+              aria-hidden="true"
+              animate={
+                tier !== 'full'
+                  ? undefined
+                  : activeSample.id === 'double-ext'
+                    ? { x: [0, -4, 4, -3, 3, 0] }
+                    : { scale: [1, 1.05, 1] }
+              }
+              transition={
+                activeSample.id === 'double-ext'
+                  ? { duration: 0.45, repeat: Infinity, repeatDelay: 2.1 }
+                  : { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
+              }
+              className={`w-12 h-12 rounded-2xl shrink-0 border flex items-center justify-center ${
+                activeSample.status === 'danger'
+                  ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                  : activeSample.status === 'safe'
+                    ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                    : 'bg-white/10 border-white/20 text-[#FFE66D]'
+              }`}
+            >
+              <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+                <circle cx="13" cy="13" r="10" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.4" />
+                <motion.circle
+                  cx="13"
+                  cy="13"
+                  r="6"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeDasharray="10 6"
+                  animate={tier === 'full' ? { rotate: 360 } : undefined}
+                  transition={{ duration: 4.5, repeat: Infinity, ease: 'linear' }}
+                  style={{ originX: '13px', originY: '13px' }}
+                />
+                {activeSample.status === 'danger' ? (
+                  <path
+                    d="M10.5 10.5L15.5 15.5M15.5 10.5L10.5 15.5"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                ) : (
+                  <motion.circle
+                    cx="13"
+                    cy="13"
+                    r="2.4"
+                    fill="currentColor"
+                    animate={tier === 'full' ? { scaleY: [1, 1, 0.15, 1, 1] } : undefined}
+                    transition={{ duration: 3.2, repeat: Infinity, times: [0, 0.72, 0.78, 0.84, 1] }}
+                    style={{ originX: '13px', originY: '13px' }}
+                  />
+                )}
+              </svg>
+            </motion.div>
+
+            <div>
+              <h3 className="text-[1.45rem] sm:text-[1.75rem] font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.02em]">
+                Checking incoming files before you open them. 🔍
+              </h3>
+              <p className="text-[14.5px] text-[#A1A3AA] m-0">
+                If someone sends you a file with a disguised extension or suspicious script, your browser checks it locally and warns you before you save it.
+              </p>
+            </div>
           </div>
 
           <div className="sandbox-buttons grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5 mb-6">
-            {SAMPLES.map((sample) => {
-              const isActive = sample.id === selectedId;
-              return (
-                <button
-                  key={sample.id}
-                  type="button"
-                  data-sample={sample.id}
-                  onClick={() => handleSelectFile(sample.id)}
-                  className={`sandbox-btn text-left rounded-2xl p-4 sm:p-5 border transition-all duration-150 cursor-pointer flex flex-col justify-between gap-5 ${
-                    isActive
-                      ? 'active bg-[#1D1F25] border-white/45 text-white'
-                      : 'bg-white/[0.03] border-white/10 text-[#A1A3AA] hover:border-white/25 hover:text-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <SampleIcon id={sample.id} />
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: sample.dotColor }}
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="sandbox-btn-text text-[13.5px] font-semibold text-white truncate mb-1">
-                      {sample.fileName}
-                    </div>
-                    <div className="font-mono-data text-[12px] text-[#A1A3AA]">{sample.size}</div>
-                  </div>
-                </button>
-              );
-            })}
+            {SAMPLES.map((sample) => (
+              <FileInspectionCard
+                key={sample.id}
+                sample={sample}
+                isActive={sample.id === selectedId}
+                tier={tier}
+                onSelect={() => handleSelectFile(sample.id)}
+              />
+            ))}
           </div>
 
           <div
@@ -379,10 +480,10 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2.5 text-[13px] font-semibold text-[#D1D5DB] mb-2">
                     {activeSample.status === 'safe' && (
-                      <CheckCircle2 size={15} className="text-[#34D399]" aria-hidden="true" />
+                      <CheckCircle2 size={15} className="text-[#10B981]" aria-hidden="true" />
                     )}
                     {activeSample.status === 'danger' && (
-                      <AlertTriangle size={15} className="text-[#FB7185]" aria-hidden="true" />
+                      <AlertTriangle size={15} className="text-[#EF4444]" aria-hidden="true" />
                     )}
                     {activeSample.status === 'warn' && (
                       <FileWarning size={15} className="text-[#A1A1AA]" aria-hidden="true" />

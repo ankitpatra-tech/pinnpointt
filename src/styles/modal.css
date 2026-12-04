@@ -94,7 +94,7 @@
 .modal-tab.active {
   color: #111214;
   font-weight: 600;
-  border-bottom-color: #2546FF;
+  border-bottom-color: #FF4F00;
 }
 
 .modal-close-btn {
@@ -177,7 +177,7 @@
 }
 
 .policy-icon.warning {
-  color: #FF4757;
+  color: #EF4444;
 }
 
 .policy-card p {
@@ -227,7 +227,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #FF4757;
+  color: #EF4444;
 }
 
 .prohibited-item-head strong {
@@ -537,7 +537,7 @@ html.dark .modal-tab.active,
 
 html.dark .modal-tab.active,
 [data-theme="dark"] .modal-tab.active {
-  border-bottom-color: #4B6BFF;
+  border-bottom-color: #FF5A1F;
 }
 
 html.dark .modal-close-btn,
@@ -627,8 +627,8 @@ html.dark .form-input:focus,
 [data-theme="dark"] .form-input:focus,
 html.dark .form-textarea:focus,
 [data-theme="dark"] .form-textarea:focus {
-  border-color: #4B6BFF;
-  box-shadow: 0 0 0 3px rgba(75, 107, 255, 0.18);
+  border-color: #FF5A1F;
+  box-shadow: 0 0 0 3px rgba(255, 90, 31, 0.2);
 }
 
 html.dark .contact-feedback-box.is-success,

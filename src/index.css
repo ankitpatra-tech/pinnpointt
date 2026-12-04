@@ -72,3 +72,37 @@
 ::view-transition-new(root) {
   z-index: 9999;
 }
+
+.bg-dot-grid {
+  background-image: radial-gradient(rgba(17, 18, 20, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+html.dark .bg-dot-grid {
+  background-image: radial-gradient(rgba(245, 244, 240, 0.065) 1px, transparent 1px);
+}
+
+@keyframes ppMarqueeScroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.pp-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: ppMarqueeScroll 28s linear infinite;
+}
+
+.pp-marquee-ribbon:hover .pp-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-marquee-track {
+    animation: none;
+  }
+}
