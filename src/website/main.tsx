@@ -90,7 +90,7 @@ const WebsiteShell: React.FC = () => {
               transition={{ delay: 0.08, duration: 0.22 }}
               className="font-mono-data text-[12px] font-semibold tracking-wide text-[#52555C] dark:text-[#A1A3AA]"
             >
-              Opening private room... ⚡
+              Opening private room...
             </motion.span>
           </motion.div>
         )}

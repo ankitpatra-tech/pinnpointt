@@ -85,7 +85,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
               tier={tier}
               className="section-title text-[2.2rem] sm:text-[3.2rem] font-black leading-[1.08] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-3"
             >
-              Why this exists. And how you use it. ✨
+              Why this exists. And how you use it.
             </EditorialHeading>
             <p className="text-[16px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0">
               Sending a photo or video to the device sitting right next to you should not take five minutes or require uploading to someone else's server. Here is how simple it actually is.
@@ -94,9 +94,9 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
 
           <div className="hidden lg:flex items-center gap-2 shrink-0 pb-1">
             {[
-              { icon: <QrCode size={13} className="text-[#4E6BBE] dark:text-[#8CA4F7]" />, text: '📱 Scan code' },
-              { icon: <MessageSquare size={13} className="text-[#C95A7D] dark:text-[#EB8CA9]" />, text: '💬 Chat + drop files' },
-              { icon: <X size={13} className="text-[#D95C2B] dark:text-[#F07A48]" />, text: '🫧 Clears on exit' },
+              { icon: <QrCode size={13} className="text-[#4E6BBE] dark:text-[#8CA4F7]" />, text: 'Scan code' },
+              { icon: <MessageSquare size={13} className="text-[#C95A7D] dark:text-[#EB8CA9]" />, text: 'Chat + drop files' },
+              { icon: <X size={13} className="text-[#D95C2B] dark:text-[#F07A48]" />, text: 'Clears on exit' },
             ].map((chip) => (
               <span
                 key={chip.text}
@@ -157,7 +157,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
 
                   <div className="flex-1 min-w-0">
                     <h3
-                      className={`text-[1.25rem] sm:text-[1.35rem] font-bold m-0 mb-1.5 tracking-[-0.02em] transition-colors ${
+                      className={`text-[1.25rem] sm:text-[1.35rem] font-bold m-0 mb-1.5 tracking-[-0.015em] transition-colors ${
                         isActive
                           ? 'text-[#111214] dark:text-[#F5F4F0]'
                           : 'text-[#52555C] dark:text-[#A1A3AA] group-hover:text-[#111214] dark:group-hover:text-white'

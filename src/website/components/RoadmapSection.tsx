@@ -11,7 +11,7 @@ interface RoadmapSectionProps {
 const RELEASE_POSTERS = [
   {
     version: '0.6',
-    eyebrow: 'SHIPPING NOW ⚡',
+    eyebrow: 'SHIPPING NOW',
     title: 'Direct sharing and live chat',
     icon: Radio,
     glowClass: 'bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22',
@@ -23,15 +23,15 @@ const RELEASE_POSTERS = [
     dividerClass: 'border-[#111214]/10 dark:border-white/12',
     itemClass: 'text-[#2C2F36] dark:text-[#E2E4EA]',
     points: [
-      { icon: Zap, text: '🔑 4 digit room code, QR scan, and zero accounts' },
-      { icon: MessageCircle, text: '💬 Live peer to peer chat with file previews' },
-      { icon: Wifi, text: '🎬 Direct streaming to disk for huge 4K videos' },
-      { icon: ShieldCheck, text: '🛡️ Local browser check before opening unfamiliar files' },
+      { icon: Zap, text: '4 digit room code, QR scan, and zero accounts' },
+      { icon: MessageCircle, text: 'Live peer to peer chat with file previews' },
+      { icon: Wifi, text: 'Direct streaming to disk for huge 4K videos' },
+      { icon: ShieldCheck, text: 'Local browser check before opening unfamiliar files' },
     ],
   },
   {
     version: '0.8',
-    eyebrow: 'IN PROGRESS 📦',
+    eyebrow: 'IN PROGRESS',
     title: 'Folders and smarter Wi-Fi',
     icon: FolderArchive,
     glowClass: 'bg-[#C95A7D]/18 dark:bg-[#DC6D90]/22',
@@ -43,15 +43,15 @@ const RELEASE_POSTERS = [
     dividerClass: 'border-[#111214]/10 dark:border-white/12',
     itemClass: 'text-[#2C2F36] dark:text-[#E2E4EA]',
     points: [
-      { icon: FolderArchive, text: '🗂️ Full folder sharing streamed live as a ZIP' },
-      { icon: Wifi, text: '📶 Auto pause and clean resume when switching Wi-Fi' },
-      { icon: Sparkles, text: '⚡ Faster chunk syncing for giant photo libraries' },
+      { icon: FolderArchive, text: 'Full folder sharing streamed live as a ZIP' },
+      { icon: Wifi, text: 'Auto pause and clean resume when switching Wi-Fi' },
+      { icon: Sparkles, text: 'Faster chunk syncing for giant photo libraries' },
     ],
   },
   {
     version: '1.0',
-    eyebrow: 'OPEN SOURCE 🌍',
-    title: 'Public code, owned by everyone',
+    eyebrow: 'OPEN SOURCE',
+    title: 'Open source for everyone',
     icon: Code2,
     glowClass: 'bg-[#C9A63B]/20 dark:bg-[#DFBE58]/18',
     cardClass:
@@ -62,9 +62,9 @@ const RELEASE_POSTERS = [
     dividerClass: 'border-[#111214]/10 dark:border-white/12',
     itemClass: 'text-[#2C2F36] dark:text-[#E2E4EA]',
     points: [
-      { icon: Code2, text: '📖 Full client and relay code released under MIT' },
-      { icon: Lock, text: '🔍 Verify encryption yourself or host a private mirror' },
-      { icon: Globe, text: '💛 Built to stay 100% free forever with zero ads' },
+      { icon: Code2, text: 'Full client and relay code released under MIT' },
+      { icon: Lock, text: 'Verify encryption yourself or host a private mirror' },
+      { icon: Globe, text: 'Built to stay 100% free forever with zero ads' },
     ],
   },
 ];
@@ -89,10 +89,10 @@ export const RoadmapSection: React.FC<RoadmapSectionProps> = ({ tier }) => {
             tier={tier}
             className="section-title text-[2.2rem] sm:text-[3.4rem] font-black text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
           >
-            What we are building next. 🚀
+            What we are building next.
           </EditorialHeading>
           <p className="text-[16px] sm:text-[17px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] m-0 max-w-2xl">
-            PinnPointt is free today in beta as we build toward a public, community owned open source v1.0. ✨
+            PinnPointt is free today in beta as we build toward a public, community owned open source v1.0.
           </p>
         </div>
 
@@ -139,7 +139,7 @@ export const RoadmapSection: React.FC<RoadmapSectionProps> = ({ tier }) => {
                     </span>
                   </div>
 
-                  <h3 className="text-[1.45rem] sm:text-[1.65rem] font-extrabold tracking-[-0.02em] leading-[1.16] m-0 mb-6">
+                  <h3 className="text-[1.45rem] sm:text-[1.6rem] font-extrabold tracking-[-0.015em] leading-[1.2] m-0 mb-6">
                     {poster.title}
                   </h3>
                 </div>

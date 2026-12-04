@@ -8,13 +8,13 @@ interface MarqueeRibbonProps {
 }
 
 const MARQUEE_ITEMS = [
-  { text: '💬 LIVE BROWSER CHAT', icon: MessageSquare, dot: '#E2C35A' },
-  { text: '🎬 4K RAW VIDEOS', icon: Sparkles, dot: '#E07A96' },
-  { text: '🚫 ZERO 2GB PAYWALLS', icon: ShieldCheck, dot: '#E88B63' },
-  { text: '⚡ NO SIGN UP', icon: Zap, dot: '#E2C35A' },
-  { text: '🔗 DIRECT DEVICE TO DEVICE', icon: Wifi, dot: '#E07A96' },
-  { text: '💖 FREE FOREVER', icon: Lock, dot: '#E88B63' },
-  { text: '🫧 VANISHES ON TAB CLOSE', icon: Sparkles, dot: '#E2C35A' },
+  { text: 'LIVE BROWSER CHAT', icon: MessageSquare, dot: '#E2C35A' },
+  { text: '4K RAW VIDEOS', icon: Sparkles, dot: '#E07A96' },
+  { text: 'ZERO 2GB PAYWALLS', icon: ShieldCheck, dot: '#E88B63' },
+  { text: 'NO SIGN UP', icon: Zap, dot: '#E2C35A' },
+  { text: 'DIRECT DEVICE TO DEVICE', icon: Wifi, dot: '#E07A96' },
+  { text: 'FREE FOREVER', icon: Lock, dot: '#E88B63' },
+  { text: 'VANISHES ON TAB CLOSE', icon: Sparkles, dot: '#E2C35A' },
 ] as const;
 
 export const MarqueeRibbon: React.FC<MarqueeRibbonProps> = ({ tier }) => {

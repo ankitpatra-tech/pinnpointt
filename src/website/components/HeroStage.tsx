@@ -190,7 +190,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               }`}
               aria-hidden="true"
             />
-            <span>⚡ Free forever · 💬 Live browser chat + 🎬 unlimited files · 🔒 No sign-up</span>
+            <span>Free forever · Live browser chat + unlimited files · No sign-up</span>
           </p>
 
           <EditorialHeading
@@ -200,7 +200,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
           >
             Send files and chat{' '}
             <span className="font-editorial-serif font-normal inline-block px-0.5">directly.</span>
-            <br className="hidden sm:inline" /> Just open both screens. ✨
+            <br className="hidden sm:inline" /> Just open both screens.
           </EditorialHeading>
 
           <motion.p
@@ -209,7 +209,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
             transition={{ duration: 0.45, delay: 0.08 }}
             className="text-[16px] sm:text-[18.5px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] max-w-2xl mx-auto m-0 mb-8"
           >
-            No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer 📱💻, connect in a second, and chat live while moving photos, links, and huge videos straight between them. When you close the tab, everything is gone. 🫧
+            No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer, connect in a second, and chat live while moving photos, links, and huge videos straight between them. When you close the tab, everything is gone.
           </motion.p>
 
           <div className="flex flex-wrap items-center justify-center gap-4 mb-8 sm:mb-10">
@@ -220,7 +220,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               size="lg"
               dataTestId="hero-start-sharing"
             >
-              Open a room 🚀
+              Open a room
             </MagneticButton>
             <motion.a
               href="#how-it-works"
@@ -275,7 +275,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   className="hidden xl:inline-flex items-center gap-2 bg-[#E9D77A]/65 dark:bg-[#D4B74E]/20 backdrop-blur-xl text-[#111214] dark:text-[#F5E9B8] border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 rounded-2xl rounded-bl-sm px-3.5 py-2 text-[12.5px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_14px_30px_-14px_rgba(17,18,20,0.14)] whitespace-nowrap cursor-default"
                 >
                   <ImageIcon size={13} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
-                  <span>Sending 42 raw photos 📸</span>
+                  <span>Sending 42 raw photos</span>
                 </motion.div>
               )}
 
@@ -409,8 +409,8 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="demo-send-message"
                   className="inline-flex items-center gap-2 rounded-xl bg-[#E8D57A]/70 dark:bg-[#D4B74E]/22 backdrop-blur-xl border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 px-4 py-2 text-[12.5px] font-bold text-[#111214] dark:text-[#F5E9B8] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_8px_18px_-8px_rgba(17,18,20,0.12)] transition whitespace-nowrap"
                 >
-                  <MessageSquare size={13} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
-                  <span>Send a chat 💬</span>
+                  <MessageSquare size={14} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
+                  <span>Send a chat</span>
                 </motion.button>
 
                 <motion.button
@@ -421,8 +421,8 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="demo-send-video"
                   className="inline-flex items-center gap-2 rounded-xl bg-[#C95A7D]/20 dark:bg-[#DC6D90]/25 backdrop-blur-xl border border-[#C95A7D]/35 dark:border-[#EB8CA9]/35 px-4 py-2 text-[12.5px] font-bold text-[#8E2B4A] dark:text-[#F8C2D2] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_18px_-8px_rgba(201,90,125,0.16)] transition whitespace-nowrap"
                 >
-                  <Film size={13} aria-hidden="true" />
-                  <span>Drop a 4K video 🎬</span>
+                  <Film size={14} aria-hidden="true" />
+                  <span>Drop a 4K video</span>
                 </motion.button>
 
                 <motion.button
@@ -433,8 +433,8 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   data-testid="demo-react-burst"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#4E6BBE]/20 dark:bg-[#5E7CE2]/25 backdrop-blur-xl border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-4 py-1.5 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_18px_-8px_rgba(78,107,190,0.16)] transition whitespace-nowrap"
                 >
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span>React ⚡</span>
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span>React</span>
                 </motion.button>
               </div>
             </div>
@@ -603,7 +603,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   className="hidden xl:inline-flex items-center gap-2 bg-[#FFF0F4] dark:bg-[#2A151C] text-[#111214] dark:text-[#FFE4EC] border border-[#FF3B6B]/25 dark:border-[#FF4F7B]/35 rounded-2xl rounded-tl-sm px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_30px_-12px_rgba(255,59,107,0.18)] whitespace-nowrap cursor-default"
                 >
                   <Link2 size={13} className="text-[#FF3B6B] dark:text-[#FF4F7B]" strokeWidth={2.2} aria-hidden="true" />
-                  <span>Wait, full 4K?! Link copied 🔗</span>
+                  <span>Wait, full 4K?! Link copied</span>
                 </motion.div>
               )}
             </motion.div>
@@ -657,8 +657,8 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 onClick={triggerMessageDemo}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#E8D57A]/70 dark:bg-[#D4B74E]/22 backdrop-blur-md border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 px-3.5 py-2 text-[12.5px] font-bold text-[#111214] dark:text-[#F5E9B8] cursor-pointer active:scale-[0.97]"
               >
-                <MessageSquare size={12} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
-                <span>Send a chat 💬</span>
+                <MessageSquare size={14} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
+                <span>Send a chat</span>
               </button>
               <button
                 type="button"
@@ -666,16 +666,16 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 data-testid="mobile-demo-send-video"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#C95A7D]/20 dark:bg-[#DC6D90]/25 backdrop-blur-md border border-[#C95A7D]/35 dark:border-[#EB8CA9]/35 px-3.5 py-2 text-[12.5px] font-bold text-[#8E2B4A] dark:text-[#F8C2D2] cursor-pointer active:scale-[0.97]"
               >
-                <Film size={12} aria-hidden="true" />
-                <span>Drop a 4K video 🎬</span>
+                <Film size={14} aria-hidden="true" />
+                <span>Drop a 4K video</span>
               </button>
               <button
                 type="button"
                 onClick={triggerReactionDemo}
                 className="inline-flex items-center gap-1 rounded-xl bg-[#4E6BBE]/20 dark:bg-[#5E7CE2]/25 backdrop-blur-md border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-3 py-2 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer active:scale-[0.97]"
               >
-                <Sparkles size={12} aria-hidden="true" />
-                <span>React ⚡</span>
+                <Sparkles size={14} aria-hidden="true" />
+                <span>React</span>
               </button>
             </div>
           </div>

@@ -96,13 +96,13 @@ const Crystal4KMiniScene: React.FC<{ animateLoop: boolean }> = ({ animateLoop })
           </span>
         </div>
         <div className="font-mono-data text-[11px] text-[#059669] dark:text-[#34D399] font-semibold">
-          0.8s · Full Quality ✨
+          0.8s · Full Quality
         </div>
       </div>
     </div>
 
     <span className="font-mono-data text-[11px] font-bold text-[#059669] dark:text-[#34D399] shrink-0">
-      Done ✅
+      Done
     </span>
   </div>
 );
@@ -154,7 +154,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
             tier={tier}
             className="section-title text-[2.2rem] sm:text-[3.25rem] font-black leading-[1.08] tracking-[-0.02em] text-[#111214] dark:text-[#F5F4F0] m-0 mb-3"
           >
-            Stop texting yourself blurry videos. 🎞️
+            Stop texting yourself blurry videos.
           </EditorialHeading>
           <p className="text-[16px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] m-0 max-w-2xl mx-auto">
             Most apps either crush your quality, lock big files behind a paywall, or force you to log in just to send a link to your own laptop.
@@ -243,7 +243,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                 <div>
                   <div className="flex items-center justify-between gap-2 pb-4 mb-6 border-b border-[#E8E6DF] dark:border-white/10">
                     <span className="text-[14.5px] sm:text-[15.5px] font-bold text-[#111214] dark:text-[#F5F4F0] whitespace-nowrap">
-                      In a PinnPointt room ⚡
+                      In a PinnPointt room
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-mono-data text-[11px] sm:text-[11.5px] font-semibold text-[#059669] dark:text-[#34D399] bg-[#ECFDF5]/85 dark:bg-[#10B981]/15 backdrop-blur-md border border-[#A7F3D0] dark:border-[#10B981]/30 px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0">
                       <Wifi size={12} aria-hidden="true" />
@@ -304,7 +304,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                         {copiedLink ? (
                           <span className="inline-flex items-center gap-1 text-[#059669] dark:text-[#34D399]">
                             <Check size={12} />
-                            Copied ✓
+                            Copied
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1">

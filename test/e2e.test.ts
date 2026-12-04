@@ -394,12 +394,20 @@ async function run(): Promise<void> {
 
     const polishAudit = await pageWebsite.evaluate(() => {
       const storyRect = document.querySelector('#how-it-works')?.getBoundingClientRect();
-      const headingsAndButtonsText = Array.from(
-        document.querySelectorAll('h1, h2, h3, h4, button, [data-testid="hero-start-sharing"]')
-      )
-        .map((el) => el.textContent || '')
+      const nonChatText = [
+        ...Array.from(document.querySelectorAll('h1, h2, h3, h4, button, [data-testid="hero-start-sharing"], [data-testid="hero-floating-popup"], [data-testid="marquee-ribbon"]')),
+        document.querySelector('#roadmap'),
+        document.querySelector('#faq'),
+        document.querySelector('#developer-note'),
+      ]
+        .filter(Boolean)
+        .map((el) => el?.textContent || '')
         .join(' ');
-      const hasEmojiInUiControls = /\p{Extended_Pictographic}/u.test(headingsAndButtonsText);
+      const hasEmojiInUiControls = /\p{Extended_Pictographic}/u.test(nonChatText);
+      const threatH3 = document.querySelector('#threat-sandbox h3') as HTMLElement | null;
+      const threatH3Height = threatH3?.getBoundingClientRect().height || 0;
+      const roadmapText = document.querySelector('#roadmap')?.textContent || '';
+      const founderTransform = getComputedStyle(document.querySelector('[data-testid="founder-stationery-card"]')!).transform;
       const popups = Array.from(document.querySelectorAll('[data-testid="hero-floating-popup"]')).map((el) =>
         el.getBoundingClientRect()
       );
@@ -420,13 +428,24 @@ async function run(): Promise<void> {
       return {
         storyHeight: storyRect?.height || 0,
         hasEmojiInUiControls,
+        threatH3Height,
+        hasShortOpenSourceTitle: roadmapText.includes('Open source for everyone'),
+        hasSingleLineThreatHeading: (threatH3?.textContent?.trim() || '') === 'Checking files before you save.' && threatH3Height <= 46,
+        founderIsStraight: founderTransform === 'none',
         popupOverlapsBezel,
       };
     });
-    if (polishAudit.popupOverlapsBezel || polishAudit.storyHeight > 950) {
-      throw new Error(`Surgical polish layout check failed: ${JSON.stringify(polishAudit)}`);
+    if (
+      polishAudit.hasEmojiInUiControls ||
+      polishAudit.popupOverlapsBezel ||
+      polishAudit.storyHeight > 950 ||
+      !polishAudit.hasShortOpenSourceTitle ||
+      !polishAudit.hasSingleLineThreatHeading ||
+      !polishAudit.founderIsStraight
+    ) {
+      throw new Error(`Surgical polish cleanup check failed: ${JSON.stringify(polishAudit)}`);
     }
-    console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, storyH=${Math.round(polishAudit.storyHeight)}px, zero bezel overlap, glass=${siteAudit.roadmapGlassFilter})`);
+    console.log(`✓ Verified flagship Light Mode homepage (${siteAudit.h1}, width=${Math.round(siteAudit.navWidth)}px, storyH=${Math.round(polishAudit.storyHeight)}px, zero bezel overlap, zero non-chat emojis, straight banner, glass=${siteAudit.roadmapGlassFilter})`);
 
     // Test Interactive Hero Demo Buttons (Chat, 4K Video, Reaction Burst)
     const beforeBubbleText = await pageWebsite.$eval('[data-testid="hero-live-bubble"]', (el) => el.textContent || '').catch(() => '');

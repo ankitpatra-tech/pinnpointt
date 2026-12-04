@@ -222,7 +222,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
             tier={tier}
             className="section-title text-[2.2rem] sm:text-[3.4rem] font-black text-[#F5F4F0] m-0 mb-4 tracking-[-0.02em] leading-[1.08]"
           >
-            Built for privacy because it is your data, not ours. 🛡️
+            Built for privacy because it is your data, not ours.
           </EditorialHeading>
           <p className="text-[16px] leading-[1.65] text-[#A1A3AA] m-0 max-w-2xl">
             Your files and messages stream directly from your device to theirs, scrambled the whole way. Slide the lens below to see what the internet sees versus what you and your friend actually unlock.
@@ -427,9 +427,9 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
               </svg>
             </motion.div>
 
-            <div>
-              <h3 className="text-[1.45rem] sm:text-[1.75rem] font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.02em]">
-                Checking incoming files before you open them. 🔍
+            <div className="min-w-0">
+              <h3 className="text-[1.45rem] sm:text-[1.75rem] leading-tight font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.015em] sm:whitespace-nowrap">
+                Checking files before you save.
               </h3>
               <p className="text-[14.5px] text-[#A1A3AA] m-0">
                 If someone sends you a file with a disguised extension or suspicious script, your browser checks it locally and warns you before you save it.
