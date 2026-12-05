@@ -49,13 +49,12 @@ export interface PeerEvents {
 // ---------------------------------------------------------------------------
 
 /**
- * Returns a resilient RTCConfiguration combining fast STUN hole-punching
- * with OpenRelay TURN fallbacks (UDP + TCP 443 / TLS) for symmetric CGNAT,
- * mobile cellular data, VPNs, and enterprise firewalls.
- * Optional VITE_TURN_URL / VITE_TURN_USERNAME / VITE_TURN_CREDENTIAL env vars
- * can supply a custom TURN relay without code changes.
+ * Returns baseline RTCConfiguration using verified live STUN servers
+ * plus optional build-time TURN relays (VITE_TURN_URL).
+ * Note: Former openrelay.metered.ca was retired & blackholed to 192.0.2.1;
+ * runtime TURN credentials are also dynamically fetched from /api/turn when configured.
  */
-export const getRtcConfiguration = (): RTCConfiguration => {
+export const getRtcConfiguration = (extraTurnServers: RTCIceServer[] = []): RTCConfiguration => {
   const env = (
     import.meta as unknown as {
       env?: {
@@ -67,11 +66,11 @@ export const getRtcConfiguration = (): RTCConfiguration => {
   )?.env;
 
   const iceServers: RTCIceServer[] = [
-    // STUN servers for direct P2P when endpoints allow hole-punching
     {
       urls: [
         'stun:stun.l.google.com:19302',
         'stun:stun1.l.google.com:19302',
+        'stun:stun2.l.google.com:19302',
         'stun:stun.cloudflare.com:3478',
       ],
     },
@@ -85,22 +84,16 @@ export const getRtcConfiguration = (): RTCConfiguration => {
     });
   }
 
-  // Free OpenRelay TURN servers for fallback when direct P2P is blocked
-  iceServers.push({
-    urls: [
-      'turn:openrelay.metered.ca:80',
-      'turn:openrelay.metered.ca:443',
-      'turn:openrelay.metered.ca:443?transport=tcp',
-      'turns:openrelay.metered.ca:443?transport=tcp',
-    ],
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  });
+  for (const srv of extraTurnServers) {
+    if (srv?.urls) {
+      iceServers.push(srv);
+    }
+  }
 
   return {
     iceServers,
-    iceCandidatePoolSize: 10,
-    iceTransportPolicy: 'all', // Allows both direct host/srflx candidates and TURN relay
+    iceCandidatePoolSize: 4,
+    iceTransportPolicy: 'all',
     bundlePolicy: 'max-bundle',
   };
 };
@@ -142,6 +135,9 @@ export class PeerManager {
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
   private iceRestartAttempts = 0;
+  private lastRestartRequestedAt = 0;
+  private runtimeTurnServers: RTCIceServer[] = [];
+  private hasTurnConfigured = false;
   private localCandidateTypes = new Set<string>();
   private remoteCandidateTypes = new Set<string>();
 
@@ -314,6 +310,11 @@ export class PeerManager {
     return run.catch(() => {});
   }
 
+  private hasBuildTimeTurn(): boolean {
+    const env = (import.meta as unknown as { env?: { VITE_TURN_URL?: string } })?.env;
+    return Boolean(env?.VITE_TURN_URL?.trim());
+  }
+
   private setupSignaling(
     isCreate: boolean,
     onRoomReady: (code: string) => void,
@@ -380,10 +381,22 @@ export class PeerManager {
 
     switch (msg.type) {
       case 'room-created':
+        if (Array.isArray(msg.iceServers) && msg.iceServers.length > 0) {
+          this.runtimeTurnServers = msg.iceServers;
+          this.hasTurnConfigured = true;
+        } else {
+          this.hasTurnConfigured = Boolean(msg.hasTurn || this.hasBuildTimeTurn());
+        }
         onRoomReady(msg.room ?? this.roomCode);
         break;
 
       case 'room-joined':
+        if (Array.isArray(msg.iceServers) && msg.iceServers.length > 0) {
+          this.runtimeTurnServers = msg.iceServers;
+          this.hasTurnConfigured = true;
+        } else {
+          this.hasTurnConfigured = Boolean(msg.hasTurn || this.hasBuildTimeTurn());
+        }
         this.events.onStageChange?.('joining-room', 'Joining room...');
         break;
 
@@ -512,37 +525,63 @@ export class PeerManager {
     });
   }
 
+  private clearIceFailureTimer(): void {
+    if (this.iceFailureTimer) {
+      clearTimeout(this.iceFailureTimer);
+      this.iceFailureTimer = null;
+    }
+  }
+
   private createPeerConnection(gen: number): RTCPeerConnection {
     this.remoteDescriptionSet = false;
     this.iceRestartAttempts = 0;
+    this.lastRestartRequestedAt = 0;
     this.localCandidateTypes.clear();
     this.remoteCandidateTypes.clear();
+    this.clearIceFailureTimer();
 
-    const pc = new RTCPeerConnection(getRtcConfiguration());
+    const rtcConfig = getRtcConfiguration(this.runtimeTurnServers);
+    this.hasTurnConfigured =
+      this.runtimeTurnServers.length > 0 ||
+      this.hasBuildTimeTurn();
 
-    const clearFailureTimers = () => {
-      if (this.iceFailureTimer) {
-        clearTimeout(this.iceFailureTimer);
-        this.iceFailureTimer = null;
-      }
-    };
+    const pc = new RTCPeerConnection(rtcConfig);
 
     const scheduleFailureError = () => {
       if (this.iceFailureTimer || !this.isActiveGeneration(gen)) return;
-      // Allow up to 6s for TURN relay allocation / peer ICE restart before reporting failure.
+      // Allow up to 7s for peer ICE restart / candidate checks before reporting error.
       this.iceFailureTimer = setTimeout(() => {
         this.iceFailureTimer = null;
         if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
         const st = pc.connectionState;
         const iceSt = pc.iceConnectionState;
         if (st === 'failed' || iceSt === 'failed') {
-          this.events.onError?.(
-            new Error(
-              'Connection could not be established even with TURN relay. Try switching networks, disabling strict VPN/firewall rules, or connecting both devices to the same Wi-Fi.',
-            ),
-          );
+          const msg = this.hasTurnConfigured
+            ? 'Connection could not be established even with TURN relay. Try switching networks, disabling strict VPN/firewall rules, or connecting both devices to the same Wi-Fi.'
+            : 'Direct P2P connection was blocked by network NAT or firewall (mobile cellular CGNAT / VPN / isolated Wi-Fi). Connect both devices to the same Wi-Fi or hotspot, or configure a Cloudflare/Metered TURN relay.';
+          this.events.onError?.(new Error(msg));
         }
-      }, 6000);
+      }, 7000);
+    };
+
+    const handleIceFailureTransition = () => {
+      const now = Date.now();
+      // Coalesce duplicate connectionstatechange + iceconnectionstatechange 'failed' events within 1s
+      if (now - this.lastRestartRequestedAt < 1000) {
+        return;
+      }
+      if (this.iceRestartAttempts < 2) {
+        this.lastRestartRequestedAt = now;
+        if (this.role === 'offerer') {
+          void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
+        } else {
+          this.iceRestartAttempts += 1;
+          this.send({ type: 'ice-restart-request' });
+          scheduleFailureError();
+        }
+      } else {
+        scheduleFailureError();
+      }
     };
 
     pc.addEventListener('icecandidate', (event) => {
@@ -562,12 +601,12 @@ export class PeerManager {
       console.log(`[PeerConnection] Connection state: ${pc.connectionState}`);
       switch (pc.connectionState) {
         case 'connecting':
-          clearFailureTimers();
+          this.clearIceFailureTimer();
           this.events.onStageChange?.('opening-channels', 'Opening data channels...');
           this.emitTelemetry();
           break;
         case 'connected':
-          clearFailureTimers();
+          this.clearIceFailureTimer();
           if (this.disconnectGraceTimer) {
             clearTimeout(this.disconnectGraceTimer);
             this.disconnectGraceTimer = null;
@@ -590,21 +629,10 @@ export class PeerManager {
           break;
         case 'failed':
           this.emitTelemetry();
-          if (this.iceRestartAttempts < 2) {
-            if (this.role === 'offerer') {
-              void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
-            } else {
-              // Answerer asks offerer to renegotiate ICE with relay fallback instead of dying immediately
-              this.iceRestartAttempts += 1;
-              this.send({ type: 'ice-restart-request' });
-              scheduleFailureError();
-            }
-          } else {
-            scheduleFailureError();
-          }
+          handleIceFailureTransition();
           break;
         case 'closed':
-          clearFailureTimers();
+          this.clearIceFailureTimer();
           if (this.disconnectGraceTimer) {
             clearTimeout(this.disconnectGraceTimer);
             this.disconnectGraceTimer = null;
@@ -617,20 +645,14 @@ export class PeerManager {
     pc.addEventListener('iceconnectionstatechange', () => {
       if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
       this.emitTelemetry();
-      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
-        clearFailureTimers();
+      if (
+        pc.iceConnectionState === 'checking' ||
+        pc.iceConnectionState === 'connected' ||
+        pc.iceConnectionState === 'completed'
+      ) {
+        this.clearIceFailureTimer();
       } else if (pc.iceConnectionState === 'failed') {
-        if (this.iceRestartAttempts < 2) {
-          if (this.role === 'offerer') {
-            void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
-          } else {
-            this.iceRestartAttempts += 1;
-            this.send({ type: 'ice-restart-request' });
-            scheduleFailureError();
-          }
-        } else {
-          scheduleFailureError();
-        }
+        handleIceFailureTransition();
       }
     });
 
@@ -644,8 +666,9 @@ export class PeerManager {
     const pc = this.pc;
     if (pc.signalingState === 'closed' || pc.signalingState !== 'stable') return;
     if (this.iceRestartAttempts >= 2) return;
+    this.clearIceFailureTimer();
     this.iceRestartAttempts += 1;
-    console.warn(`[PeerConnection] Attempting ICE restart (#${this.iceRestartAttempts}) with TURN fallback...`);
+    console.warn(`[PeerConnection] Attempting ICE restart (#${this.iceRestartAttempts})...`);
     try {
       pc.restartIce();
       const offer = await pc.createOffer({ iceRestart: true });
@@ -717,6 +740,7 @@ export class PeerManager {
 
     await pc.setRemoteDescription({ type: 'offer', sdp });
     if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+    this.clearIceFailureTimer();
     this.remoteDescriptionSet = true;
 
     const answer = await pc.createAnswer();
@@ -749,6 +773,7 @@ export class PeerManager {
 
     await pc.setRemoteDescription({ type: 'answer', sdp });
     if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+    this.clearIceFailureTimer();
     this.remoteDescriptionSet = true;
     await this.flushPendingCandidates(gen);
   }

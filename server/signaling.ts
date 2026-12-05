@@ -9,6 +9,7 @@
  */
 
 import http from 'http';
+import crypto from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -38,8 +39,120 @@ interface IncomingMessage {
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v2.2';
+const SERVER_VERSION = 'v2.3';
 const MAX_PEERS_PER_ROOM = 2;
+
+interface CachedTurnResponse {
+  iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+  hasTurn: boolean;
+  expiresAt: number;
+}
+let turnCache: CachedTurnResponse | null = null;
+
+async function resolveServerTurnServers(): Promise<CachedTurnResponse> {
+  if (turnCache && Date.now() < turnCache.expiresAt) {
+    return turnCache;
+  }
+
+  // 1. Cloudflare Realtime TURN (1 TB/mo free tier)
+  const cfKeyId = process.env['CLOUDFLARE_TURN_KEY_ID']?.trim();
+  const cfToken = process.env['CLOUDFLARE_TURN_API_TOKEN']?.trim();
+  if (cfKeyId && cfToken) {
+    try {
+      const resp = await fetch(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfKeyId)}/credentials/generate-ice-servers`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ttl: 86400 }),
+        },
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as { iceServers?: CachedTurnResponse['iceServers'] };
+        const servers = Array.isArray(data.iceServers) ? data.iceServers : [];
+        if (servers.length > 0) {
+          turnCache = { iceServers: servers, hasTurn: true, expiresAt: Date.now() + 5 * 60_000 };
+          return turnCache;
+        }
+      }
+    } catch (err) {
+      log(`Cloudflare TURN fetch failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 2. Metered OpenRelay Free Tier (20 GB/mo free tier)
+  const meteredApp = process.env['METERED_APP_NAME']?.trim();
+  const meteredKey = process.env['METERED_API_KEY']?.trim();
+  if (meteredApp && meteredKey) {
+    try {
+      const resp = await fetch(
+        `https://${encodeURIComponent(meteredApp)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`,
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as CachedTurnResponse['iceServers'];
+        const servers = Array.isArray(data)
+          ? data.filter((s) => {
+              const u = Array.isArray(s.urls) ? s.urls.join(',') : String(s.urls || '');
+              return u.includes('turn:') || u.includes('turns:');
+            })
+          : [];
+        if (servers.length > 0) {
+          turnCache = { iceServers: servers, hasTurn: true, expiresAt: Date.now() + 5 * 60_000 };
+          return turnCache;
+        }
+      }
+    } catch (err) {
+      log(`Metered TURN fetch failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 3. Self-hosted Coturn / custom TURN URL + HMAC secret or static credentials
+  const turnUrl = process.env['TURN_URL']?.trim();
+  const turnSecret = process.env['TURN_SECRET']?.trim();
+  const turnUser = process.env['TURN_USERNAME']?.trim();
+  const turnCred = process.env['TURN_CREDENTIAL']?.trim();
+  if (turnUrl) {
+    const urls = turnUrl.split(',').map((u) => u.trim()).filter(Boolean);
+    if (turnSecret) {
+      const unixExpiry = Math.floor(Date.now() / 1000) + 86400;
+      const username = `${unixExpiry}:pinnpointt`;
+      const credential = crypto.createHmac('sha1', turnSecret).update(username).digest('base64');
+      turnCache = {
+        iceServers: [{ urls, username, credential }],
+        hasTurn: true,
+        expiresAt: Date.now() + 5 * 60_000,
+      };
+      return turnCache;
+    }
+    if (turnUser && turnCred) {
+      turnCache = {
+        iceServers: [{ urls, username: turnUser, credential: turnCred }],
+        hasTurn: true,
+        expiresAt: Date.now() + 5 * 60_000,
+      };
+      return turnCache;
+    }
+  }
+
+  return { iceServers: [], hasTurn: false, expiresAt: Date.now() + 60_000 };
+}
+
+async function handleTurnRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  const pathname = (req.url ?? '/').split('?')[0];
+  if (req.method === 'GET' && pathname === '/api/turn') {
+    const payload = await resolveServerTurnServers();
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({ iceServers: payload.iceServers, hasTurn: payload.hasTurn }));
+    return true;
+  }
+  return false;
+}
 
 // ---------------------------------------------------------------------------
 // State
@@ -153,7 +266,7 @@ function removePeer(ws: WebSocket): void {
 // Message handling
 // ---------------------------------------------------------------------------
 
-function handleMessage(ws: WebSocket, raw: string): void {
+async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
   let msg: IncomingMessage;
   try {
     msg = JSON.parse(raw) as IncomingMessage;
@@ -185,7 +298,8 @@ function handleMessage(ws: WebSocket, raw: string): void {
           peerRooms.set(ws, code);
           resetRoomExpiry(code);
           log(`Room ${code} re-linked with waiting peer (total peers: ${existing.peers.length})`);
-          sendJSON(ws, { type: 'room-created', room: code });
+          const turn = await resolveServerTurnServers();
+          sendJSON(ws, { type: 'room-created', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
           for (const peer of existing.peers) {
             sendJSON(peer, { type: 'peer-joined', room: code });
           }
@@ -205,7 +319,8 @@ function handleMessage(ws: WebSocket, raw: string): void {
       peerRooms.set(ws, code);
 
       log(`Room ${code} created`);
-      sendJSON(ws, { type: 'room-created', room: code });
+      const turn = await resolveServerTurnServers();
+      sendJSON(ws, { type: 'room-created', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
       break;
     }
 
@@ -249,8 +364,9 @@ function handleMessage(ws: WebSocket, raw: string): void {
 
       log(`Peer joined room ${code} (total peers: ${room.peers.length})`);
 
-      // Explicit join ACK to joiner + peer-joined signal to both peers.
-      sendJSON(ws, { type: 'room-joined', room: code });
+      // Explicit join ACK (with any configured TURN relays) + peer-joined signal to both peers.
+      const turn = await resolveServerTurnServers();
+      sendJSON(ws, { type: 'room-joined', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
       for (const peer of room.peers) {
         if (room.peers.length >= 2 || peer !== ws) {
           sendJSON(peer, { type: 'peer-joined', room: code });
@@ -433,6 +549,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (await handleTurnRequest(req, res)) {
+      return;
+    }
     if (await handleContactRequest(req, res)) {
       return;
     }
@@ -491,6 +610,7 @@ const wss = new WebSocketServer({ server });
 
 wss.on('connection', (ws: AliveWebSocket) => {
   ws.isAlive = true;
+  void resolveServerTurnServers();
 
   ws.on('pong', () => {
     ws.isAlive = true;
@@ -498,7 +618,7 @@ wss.on('connection', (ws: AliveWebSocket) => {
 
   ws.on('message', (data: Buffer) => {
     ws.isAlive = true;
-    handleMessage(ws, data.toString('utf-8'));
+    void handleMessage(ws, data.toString('utf-8'));
   });
 
   ws.on('close', () => {

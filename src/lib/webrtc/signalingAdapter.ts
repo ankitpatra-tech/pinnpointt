@@ -20,6 +20,8 @@ export interface SignalingMessage {
   room?: string;
   sdp?: string;
   candidate?: RTCIceCandidateInit;
+  iceServers?: RTCIceServer[];
+  hasTurn?: boolean;
   message?: string;
 }
 
