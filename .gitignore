@@ -10,3 +10,9 @@ test/*.bin
 test/profile*
 .vercel/
 scratch/
+.agent/
+.agents/
+.skills/
+skills-lock.json
+__pycache__/
+*.pyc

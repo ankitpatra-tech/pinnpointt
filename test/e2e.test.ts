@@ -254,6 +254,7 @@ async function run(): Promise<void> {
       }
     });
 
+    await pageSender.evaluate(() => localStorage.removeItem('pinnpointt-theme'));
     await pageWebsite.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
     await pageWebsite.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
     await pageWebsite.goto('http://127.0.0.1:5174/', { waitUntil: 'networkidle0' });
@@ -847,91 +848,79 @@ async function run(): Promise<void> {
     await pageSender.waitForSelector('.modal-dialog', { hidden: true, timeout: 5000 });
     console.log('✓ App footer Legal/Privacy/Changelog modal verified.');
 
-    // Verify simplified 3-step intuitive onboarding & interactive navigation
-    const onboardingStepCount = await pageSender.$$eval('.onboarding-step', (steps) => steps.length);
-    console.log(`✓ Found ${onboardingStepCount} simplified onboarding step cards.`);
-    if (onboardingStepCount !== 3) {
-      throw new Error(`Expected 3 onboarding step cards, got: ${onboardingStepCount}`);
+    // Verify redesigned /app Pairing Lobby (Host a room | Join a room segmented control & inline validation)
+    await pageSender.waitForSelector('[data-testid="lobby-tab-host"]', { timeout: 5000 });
+    await pageSender.waitForSelector('[data-testid="lobby-tab-join"]', { timeout: 5000 });
+
+    const appUiHygiene = await pageSender.evaluate(() => {
+      const uiText = Array.from(document.querySelectorAll('h1, h2, h3, button, a, label'))
+        .map((el) => el.textContent || '')
+        .join(' ');
+      return {
+        hasUiEmoji: /\p{Extended_Pictographic}/u.test(uiText),
+        hasEmOrEnDash: /[\u2013\u2014]/.test(document.body.innerText || ''),
+        hasDiscord: document.body.innerText.toLowerCase().includes('discord'),
+      };
+    });
+    if (appUiHygiene.hasUiEmoji || appUiHygiene.hasEmOrEnDash || appUiHygiene.hasDiscord) {
+      throw new Error(`/app UI hygiene check failed: ${JSON.stringify(appUiHygiene)}`);
     }
+    console.log('✓ Verified zero UI emojis, zero em/en dashes, and zero Discord mentions on /app.');
 
-    // Test Quick Start Step 1 interactive click (focuses and pulses username)
-    console.log('Testing interactive Quick Start Step 1 navigation...');
-    await pageSender.evaluate(() => {
-      const step1 = document.querySelectorAll('.onboarding-step')[0] as HTMLElement;
-      step1.click();
-    });
-    const hasPulse = await pageSender.$eval('.identity-card', (el) => el.classList.contains('identity-pulse'));
-    console.log(`✓ Step 1 interactive click triggered identity pulse: ${hasPulse}`);
+    // Verify inline form validation error on empty Join submit + Back to Host
+    await pageSender.click('[data-testid="lobby-tab-join"]');
+    await pageSender.waitForSelector('.btn-connect-room', { timeout: 2500 });
+    await pageSender.click('.btn-connect-room');
+    await pageSender.waitForSelector('[role="alert"]', { timeout: 2500 });
+    console.log('✓ Verified accessible inline validation alert on empty Join submit.');
 
-    // Test Quick Start Step 2 interactive click
-    console.log('Testing interactive Quick Start Step 2 navigation...');
-    await pageSender.evaluate(() => {
-      const step2 = document.querySelectorAll('.onboarding-step')[1] as HTMLElement;
-      step2.click();
-    });
-    const pairingSheetVisible = await pageSender.$eval('.pairing-split-view', (el) => !!el);
-    console.log(`✓ Step 2 interactive check confirmed unified Connect & Pre-Queue sheet: ${pairingSheetVisible}`);
+    // Verify Host a room QR frame & segmented room code tabs, and zero pre-queue clutter
+    await pageSender.waitForSelector('.btn-scan-qr-inline', { timeout: 3000 });
+    await pageSender.click('[data-testid="lobby-tab-host"]');
+    await pageSender.waitForSelector('.room-code-display .digit', { timeout: 5000 });
+    const hasPreQueueStrip = await pageSender.evaluate(() =>
+      document.body.innerText.includes('Queue files early')
+    );
+    if (hasPreQueueStrip) {
+      throw new Error('Expected pre-queue strip to be removed from Pairing Lobby');
+    }
+    console.log('✓ Verified Host a room QR frame, segmented room code tabs, and zero pre-queue clutter.');
 
-    // Check theme toggle (Light / Dark mode)
+    // Check theme toggle (Light / Dark mode continuity + circular View Transition button)
     const initialTheme = await pageSender.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    console.log(`Initial theme: ${initialTheme || 'dark (default)'}`);
-
-    console.log('Testing theme toggle button click...');
-    await pageSender.evaluate(() => {
-      const btn = document.querySelector('.btn-theme-toggle') as HTMLElement;
-      btn.click();
-    });
+    console.log(`Initial /app theme: ${initialTheme}`);
+    await pageSender.click('.btn-theme-toggle');
+    await new Promise((r) => setTimeout(r, 750));
     const toggledTheme = await pageSender.evaluate(() => document.documentElement.getAttribute('data-theme'));
     console.log(`✓ Theme toggled to: ${toggledTheme}`);
-    if (toggledTheme !== 'light') throw new Error(`Expected light theme after toggle, got: ${toggledTheme}`);
+    if (toggledTheme === initialTheme) throw new Error(`Expected /app theme toggle to switch from ${initialTheme}`);
+    await pageSender.setViewport({ width: 1440, height: 900 });
+    await pageSender.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'app_lobby_light_1440p.png') });
+    await pageSender.click('.btn-theme-toggle');
+    await new Promise((r) => setTimeout(r, 750));
 
-    await pageSender.evaluate(() => {
-      const btn = document.querySelector('.btn-theme-toggle') as HTMLElement;
-      btn.click();
-    });
-    const resetTheme = await pageSender.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    console.log(`✓ Theme toggled back to: ${resetTheme || 'dark'}`);
-
-    // Host customizes username
+    // Host customizes username cleanly with focus on .username-input
+    await pageSender.focus('.username-input');
     await pageSender.evaluate(() => {
       const inp = document.querySelector('.username-input') as HTMLInputElement;
-      inp.value = 'Alice-Architect';
-      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(inp, 'Alice-Architect');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.blur();
     });
 
-    try {
-      await pageSender.setViewport({ width: 1280, height: 800 });
-      await pageSender.bringToFront();
-      await pageSender.waitForFunction(
-        () => {
-          const digits = Array.from(document.querySelectorAll('.room-code-display .digit'));
-          const text = digits.map((d) => d.textContent?.trim() || '').join('');
-          return text.length === 6 && !text.includes('\u00B7');
-        },
-        { timeout: 10000, polling: 100 }
-      );
-      await pageSender.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'app_polish_pairing_desktop.png') });
-    } catch {}
-
-    // Test Scan QR toggle and Back button returning to unified Connect & Pre-Queue view
-    console.log('Testing Scan QR & Back button on unified Connect & Pre-Queue screen...');
-    await pageSender.waitForSelector('.btn-scan-qr-inline', { timeout: 5000 });
-    await pageSender.evaluate(() => {
-      (document.querySelector('.btn-scan-qr-inline') as HTMLElement | null)?.click();
-    });
-    await pageSender.waitForSelector('.btn-back-room', { timeout: 5000 });
-    await pageSender.evaluate(() => {
-      (document.querySelector('.btn-back-room') as HTMLElement | null)?.click();
-    });
+    await pageSender.setViewport({ width: 1440, height: 900 });
+    await pageSender.bringToFront();
     await pageSender.waitForFunction(
       () => {
         const digits = Array.from(document.querySelectorAll('.room-code-display .digit'));
         const text = digits.map((d) => d.textContent?.trim() || '').join('');
-        return /^[A-Z0-9]{6}$/.test(text);
+        return text.length === 6 && !text.includes('\u00B7');
       },
       { timeout: 10000, polling: 100 }
     );
-    console.log('✓ Successfully toggled Scan QR and returned to unified Connect & Pre-Queue view!');
+    await new Promise((r) => setTimeout(r, 200));
+    await pageSender.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'app_polish_pairing_desktop.png') });
 
     const artifactDir = 'C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb';
     try {
@@ -946,13 +935,12 @@ async function run(): Promise<void> {
       throw new Error(`Expected 6-digit room code, got: "${digits}"`);
     }
 
-    // 5. Guest (Receiver) loads page, sets username, and joins room via inline Join input
+    // 5. Guest (Receiver) loads /app, sets username, switches to Join a room, pastes code into 6-slot input, connects
     console.log(`Step B: Guest joins room ${digits} with custom username...`);
     await pageReceiver.bringToFront();
     await pageReceiver.goto('http://127.0.0.1:5174/app', { waitUntil: 'domcontentloaded' });
     await pageReceiver.waitForSelector('.username-input', { timeout: 10000 });
 
-    // Dismiss onboarding modal if present on guest
     await new Promise((r) => setTimeout(r, 450));
     await pageReceiver.evaluate(() => {
       const modalBtn = document.querySelector('.onboarding-cta-btn') as HTMLElement | null;
@@ -961,25 +949,24 @@ async function run(): Promise<void> {
 
     await pageReceiver.evaluate(() => {
       const inp = document.querySelector('.username-input') as HTMLInputElement;
-      inp.value = 'Bob-Builder';
-      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(inp, 'Bob-Builder');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('blur', { bubbles: true }));
     });
 
-    // Type space-formatted 6-digit code ("ABC 123") into inline Join input to verify whitespace normalization
-    console.log(`Entering formatted code "${digits.slice(0, 3)} ${digits.slice(3)}" into inline Join input...`);
-    await pageReceiver.waitForSelector('.quick-join-input', { timeout: 5000 });
+    await pageReceiver.click('[data-testid="lobby-tab-join"]');
+    await pageReceiver.waitForSelector('[data-testid="join-code-slot-0"]', { timeout: 5000 });
+    console.log(`Entering formatted code "${digits.slice(0, 3)} ${digits.slice(3)}" into 6-slot Join input...`);
     await pageReceiver.evaluate((code: string) => {
-      const inp = document.querySelector('.quick-join-input') as HTMLInputElement;
-      inp.value = `${code.slice(0, 3)} ${code.slice(3)}`;
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const slot0 = document.querySelector('[data-testid="join-code-slot-0"]') as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(slot0, code);
+      slot0.dispatchEvent(new Event('input', { bubbles: true }));
     }, digits);
 
-    // Click Join button
-    console.log('Clicking Join button...');
-    await pageReceiver.evaluate(() => {
-      const submitBtn = document.querySelector('.btn-connect-room') as HTMLElement;
-      submitBtn?.click();
-    });
+    console.log('Clicking Connect button...');
+    await pageReceiver.click('.btn-connect-room');
 
     // 6. Verify WebRTC P2P connection established on both peers
     console.log('Step C: Waiting for WebRTC DataChannel connection and workspace...');
@@ -989,41 +976,117 @@ async function run(): Promise<void> {
     ]);
     console.log('P2P WebRTC RTCDataChannel connected successfully on both peers!');
 
-    // Verify connected workspace sidebar header loaded
-    await pageSender.waitForSelector('.sidebar-session-header');
-    const peerHeader = await pageSender.$eval('.sidebar-session-header .peer-name', (el) => el.textContent || '');
-    console.log(`✓ Verified connected workspace header peer: "${peerHeader.trim()}"`);
+    // Verify connected top workspace bar loaded & polish attributes
+    await pageSender.bringToFront();
+    await pageSender.waitForSelector('header .peer-name', { timeout: 5000 });
+    const peerHeader = await pageSender.$eval('header .peer-name', (el) => el.textContent || '');
+    console.log(`✓ Verified connected top bar peer: "${peerHeader.trim()}"`);
 
-    // Verify mobile True Tab View Switching & chat Send button alignment on narrow viewport (375px mobile phone)
+    const polishBarCheck = await pageSender.evaluate(() => {
+      const soundBtn = document.querySelector('[data-testid="app-sound-toggle"]');
+      const helpBtn = document.querySelector('[data-testid="app-help-trigger"]');
+      const themeBtn = document.querySelector('[data-testid="app-theme-toggle"]');
+      const dropEl = document.querySelector('.stage-dropzone') as HTMLElement | null;
+      const dropText = dropEl?.textContent || '';
+      const emptyStageText = document.querySelector('.empty-transfer-stage')?.textContent || '';
+      return {
+        soundTitle: soundBtn?.getAttribute('title') || '',
+        soundAria: soundBtn?.getAttribute('aria-label') || '',
+        helpTitle: helpBtn?.getAttribute('title') || '',
+        helpAria: helpBtn?.getAttribute('aria-label') || '',
+        themeTitle: themeBtn?.getAttribute('title') || '',
+        themeAria: themeBtn?.getAttribute('aria-label') || '',
+        dropCompactHeight: dropEl ? dropEl.getBoundingClientRect().height < 220 : false,
+        hasDropCopy: dropText.includes('Drop files or folders here, or click to browse'),
+        hasPasteHint: dropText.includes('Paste files or links directly'),
+        hasEmptyStage:
+          emptyStageText.includes('No files shared yet') &&
+          emptyStageText.includes('Direct browser to browser'),
+      };
+    });
+    if (
+      !polishBarCheck.soundTitle ||
+      !polishBarCheck.soundAria ||
+      !polishBarCheck.helpTitle ||
+      !polishBarCheck.helpAria ||
+      !polishBarCheck.themeTitle ||
+      !polishBarCheck.themeAria ||
+      !polishBarCheck.dropCompactHeight ||
+      !polishBarCheck.hasDropCopy ||
+      !polishBarCheck.hasPasteHint ||
+      !polishBarCheck.hasEmptyStage
+    ) {
+      throw new Error(`Polish header/dropzone check failed: ${JSON.stringify(polishBarCheck)}`);
+    }
+
+    // Verify "/" keyboard shortcut focuses chat composer (ui-ux-pro-max keyboard accessibility)
+    await pageSender.keyboard.press('/');
+    await new Promise((r) => setTimeout(r, 40));
+    const chatFocused = await pageSender.evaluate(
+      () => document.activeElement?.classList.contains('chat-input') || false
+    );
+    if (!chatFocused) {
+      throw new Error('Keyboard shortcut "/" did not focus .chat-input');
+    }
+    await pageSender.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+    // Verify responsive viewports (375px, 768px, 1024px, 1440px) have zero horizontal overflow & crisp mobile tabs
+    for (const vp of [
+      { width: 375, height: 667 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1440, height: 900 },
+    ]) {
+      await pageSender.setViewport(vp);
+      const vpCheck = await pageSender.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        headerFits: (document.querySelector('header')?.getBoundingClientRect().right || 0) <= window.innerWidth + 1,
+      }));
+      if (vpCheck.overflow || !vpCheck.headerFits) {
+        throw new Error(`Viewport ${vp.width}x${vp.height} failed overflow check: ${JSON.stringify(vpCheck)}`);
+      }
+    }
     await pageSender.setViewport({ width: 375, height: 667 });
     const mobileFilesCheck = await pageSender.evaluate(() => {
-      const strip = document.querySelector('.mobile-connection-strip') as HTMLElement | null;
       const drop = document.querySelector('.stage-dropzone') as HTMLElement | null;
-      const nav = document.querySelector('.app-navbar') as HTMLElement | null;
-      if (!strip || !drop || !nav) return false;
-      const sRect = strip.getBoundingClientRect();
-      const dRect = drop.getBoundingClientRect();
-      const nRect = nav.getBoundingClientRect();
-      return sRect.height > 0 && dRect.height > 0 && nRect.right <= window.innerWidth + 1;
+      const mobileBar = document.querySelector('[data-testid="mobile-peer-bar"]') as HTMLElement | null;
+      const mobilePeer = mobileBar?.querySelector('.mobile-peer-name') as HTMLElement | null;
+      return {
+        hasDrop: Boolean(drop && drop.getBoundingClientRect().height > 0),
+        hasMobilePeerBar: Boolean(mobileBar && mobileBar.getBoundingClientRect().height > 0),
+        mobileBarText: mobileBar?.textContent?.trim() || '',
+        mobilePeerText: mobilePeer?.textContent?.trim() || '',
+        mobilePeerTruncated: mobilePeer ? mobilePeer.scrollWidth > mobilePeer.clientWidth + 1 : true,
+        mobileBarFits: Boolean(mobileBar && mobileBar.getBoundingClientRect().right <= window.innerWidth + 1),
+      };
     });
-    if (!mobileFilesCheck) throw new Error('Mobile Tab 1 (Files) strip/dropzone or header overflow check failed!');
+    if (
+      !mobileFilesCheck.hasDrop ||
+      !mobileFilesCheck.hasMobilePeerBar ||
+      !mobileFilesCheck.mobileBarText.includes('Connected to') ||
+      !mobileFilesCheck.mobilePeerText.includes('Bob-Builder') ||
+      mobileFilesCheck.mobilePeerTruncated ||
+      !mobileFilesCheck.mobileBarFits
+    ) {
+      throw new Error(`Mobile Tab 1 (Files) / peer bar check failed: ${JSON.stringify(mobileFilesCheck)}`);
+    }
+    console.log(`✓ Verified 375px mobile peer strip: "${mobileFilesCheck.mobilePeerText}" (unclipped)`);
 
-    // Switch to Tab 2 (Live Notes) on mobile to verify full-height composer & Send button alignment
+    // Switch to Chat tab on mobile to verify composer & Send button alignment
     await pageSender.evaluate(() => {
-      const notesBtn = document.querySelector('.mobile-tab-btn[data-mobile-tab="chat"]') as HTMLElement | null;
-      notesBtn?.click();
+      (document.querySelector('.mobile-tab-btn[data-mobile-tab="chat"]') as HTMLElement | null)?.click();
     });
+    await new Promise((r) => setTimeout(r, 150));
     const isSendBtnVisible = await pageSender.evaluate(() => {
       const btn = document.querySelector('.chat-send-btn') as HTMLElement | null;
       if (!btn) return false;
       const rect = btn.getBoundingClientRect();
       return rect.right <= window.innerWidth && rect.width > 0;
     });
-    console.log(`✓ Verified Send button aligns within mobile window without overflow: ${isSendBtnVisible}`);
+    console.log(`✓ Verified Send button aligns within 375px mobile window without overflow: ${isSendBtnVisible}`);
     if (!isSendBtnVisible) throw new Error('Send button is out of window on mobile phone viewport!');
     await pageSender.evaluate(() => {
-      const filesBtn = document.querySelector('.mobile-tab-btn[data-mobile-tab="transfers"]') as HTMLElement | null;
-      filesBtn?.click();
+      (document.querySelector('.mobile-tab-btn[data-mobile-tab="transfers"]') as HTMLElement | null)?.click();
     });
     await pageSender.setViewport({ width: 1280, height: 800 });
 
@@ -1040,13 +1103,44 @@ async function run(): Promise<void> {
 
     // 7. Test Real-time Chat
     console.log('Step D: Testing real-time chat...');
+    // Verify IME-safe Enter & Shift+Enter inside chat composer
+    await pageSender.evaluate(() => {
+      const inp = document.querySelector('.chat-input') as HTMLTextAreaElement;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(inp, 'Draft IME line');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const imeEvt = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      Object.defineProperty(imeEvt, 'isComposing', { value: true });
+      inp.dispatchEvent(imeEvt);
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const prematureSend = await pageReceiver.evaluate(() => document.body.textContent?.includes('Draft IME line') || false);
+    if (prematureSend) {
+      throw new Error('IME composing Enter or Shift+Enter prematurely sent chat message!');
+    }
+
     // Alice sends chat message
     await pageSender.evaluate(() => {
-      const inp = document.querySelector('.chat-input') as HTMLInputElement;
-      inp.value = 'Hello from host device';
+      const inp = document.querySelector('.chat-input') as HTMLTextAreaElement;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(inp, 'Hello from host device');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
       const sendBtn = document.querySelector('.chat-send-btn') as HTMLElement;
       sendBtn?.click();
     });
+
+    // Verify Warm Butter outgoing bubble (#FFE66D = rgb(255, 230, 109)) with dark ink (#111214 = rgb(17, 18, 20))
+    await pageSender.waitForSelector('.chat-msg.mine .chat-bubble', { timeout: 3000 });
+    const butterAudit = await pageSender.evaluate(() => {
+      const b = document.querySelector('.chat-msg.mine .chat-bubble') as HTMLElement;
+      const st = getComputedStyle(b);
+      return { bg: st.backgroundColor, color: st.color };
+    });
+    if (!butterAudit.bg.includes('255, 230, 109') || !butterAudit.color.includes('17, 18, 20')) {
+      throw new Error(`Expected Warm Butter #FFE66D bubble with #111214 ink, got ${JSON.stringify(butterAudit)}`);
+    }
+    console.log('✓ Verified IME-safe Enter, Shift+Enter newline, and Warm Butter outgoing bubble!');
 
     // Bob receives chat message
     await pageReceiver.waitForFunction(
@@ -1082,7 +1176,25 @@ async function run(): Promise<void> {
       () => document.querySelector('.chat-link') !== null,
       { timeout: 10000 }
     );
-    console.log('✓ URL auto-highlighting confirmed on Live Notes feed (.chat-link).');
+    const chipAudit = await pageSender.evaluate(() => {
+      const linkCard = document.querySelector('.chat-msg.mine .chat-bubble a[aria-label="Open link in new tab"]')?.closest('.rounded-xl') as HTMLElement | null;
+      const copyBtn = linkCard?.querySelector('button[aria-label="Copy link"]') as HTMLElement | null;
+      const footerCopyBtn = document.querySelector('.chat-msg.mine .btn-copy-note') as HTMLElement | null;
+      return {
+        cardBg: linkCard ? getComputedStyle(linkCard).backgroundColor : '',
+        copyBg: copyBtn ? getComputedStyle(copyBtn).backgroundColor : '',
+        copyColor: copyBtn ? getComputedStyle(copyBtn).color : '',
+        footerOpacityAtRest: footerCopyBtn ? getComputedStyle(footerCopyBtn).opacity : '',
+      };
+    });
+    if (
+      !chipAudit.cardBg.includes('255, 255, 255') ||
+      !chipAudit.copyColor.includes('17, 18, 20') ||
+      chipAudit.footerOpacityAtRest !== '0'
+    ) {
+      throw new Error(`Warm Butter link chip / quiet footer audit failed: ${JSON.stringify(chipAudit)}`);
+    }
+    console.log('✓ URL auto-highlighting, Dark Mode link chip contrast, and quiet bubble footer confirmed.');
 
     // Bob clicks copy button on the note
     await pageReceiver.evaluate(() => {
@@ -1118,17 +1230,28 @@ async function run(): Promise<void> {
     const throughputMBps = (10 / durationSec).toFixed(2);
     console.log(`✓ Transfer completed in ${durationSec.toFixed(2)}s (${throughputMBps} MB/s)!`);
 
-    // Verify Bob has the Download button
+    // Verify Bob has the Download button and crisp uppercase file-type badge
     const downloadBtn = await pageReceiver.$('.feed-file-done button');
     if (!downloadBtn) {
       throw new Error('Receiver download button not found');
     }
-    console.log('✓ Receiver download button confirmed ready in activity stream.');
+    const typeBadgeText = await pageReceiver.$eval('.file-type-badge', (el) => el.textContent?.trim() || '');
+    if (typeBadgeText !== 'BIN') {
+      throw new Error(`Expected .file-type-badge "BIN", got "${typeBadgeText}"`);
+    }
+    console.log('✓ Receiver download button and BIN file-type badge confirmed ready in activity stream.');
 
     try {
-      await pageSender.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
-      await pageReceiver.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+      await pageSender.setViewport({ width: 1440, height: 900 });
+      await pageSender.bringToFront();
       await pageSender.screenshot({ path: path.join(artifactDir, 'app_phase3_connected_workspace_sender.png') });
+      await pageSender.click('.btn-theme-toggle');
+      await new Promise((r) => setTimeout(r, 750));
+      await pageSender.screenshot({ path: path.join(artifactDir, 'app_workspace_light_1440p.png') });
+      await pageSender.click('.btn-theme-toggle');
+      await new Promise((r) => setTimeout(r, 750));
+      await pageReceiver.bringToFront();
+      await pageReceiver.setViewport({ width: 1440, height: 900 });
       await pageReceiver.screenshot({ path: path.join(artifactDir, 'app_phase3_connected_workspace_receiver.png') });
       await pageReceiver.setViewport({ width: 375, height: 812, deviceScaleFactor: 2 });
       await pageReceiver.evaluate(() => {
@@ -1169,8 +1292,8 @@ async function run(): Promise<void> {
     if (uiCheck.hasSharedFolderTab || uiCheck.hasStripGps || uiCheck.hasAutoClear || uiCheck.hasEncryptedFooter) {
       throw new Error(`Removed UI clutter still present: ${JSON.stringify(uiCheck)}`);
     }
-    if (uiCheck.mobileLabels.length !== 2 || uiCheck.mobileLabels[0] !== 'Files' || uiCheck.mobileLabels[1] !== 'Messages') {
-      throw new Error(`Expected 2 mobile tabs ['Files', 'Messages'], got ${JSON.stringify(uiCheck.mobileLabels)}`);
+    if (uiCheck.mobileLabels.length !== 2 || !uiCheck.mobileLabels[0].startsWith('Files') || !uiCheck.mobileLabels[1].startsWith('Chat')) {
+      throw new Error(`Expected 2 mobile tabs ['Files', 'Chat'], got ${JSON.stringify(uiCheck.mobileLabels)}`);
     }
     if (uiCheck.wordBreak !== 'normal' || uiCheck.overflowWrap !== 'break-word') {
       throw new Error(`Unexpected chat wrapping CSS: ${uiCheck.wordBreak} / ${uiCheck.overflowWrap}`);
@@ -1205,6 +1328,7 @@ async function run(): Promise<void> {
     console.log('✓ Bob received code block via Instant Universal Clipboard.');
 
     // Bob clicks [Copy to Clipboard]
+    await pageReceiver.bringToFront();
     await pageReceiver.click('.btn-copy-clipboard');
     await pageReceiver.waitForSelector('.pinnpointt-toast.visible', { timeout: 5000 });
     const toastMsg = await pageReceiver.$eval('.pinnpointt-toast', (el) => el.textContent || '');
@@ -1212,6 +1336,7 @@ async function run(): Promise<void> {
 
     // 11. Test Concurrent Chat Delivery During Second Binary File Transfer (Control vs File Lane Isolation)
     console.log('Step H: Testing concurrent Live Notes chat during active binary file transfer...');
+    await pageSender.bringToFront();
     const concurrentInput = await pageSender.$('input.file-hidden-input');
     if (!concurrentInput) throw new Error('File input not found for concurrent transfer test');
     await concurrentInput.uploadFile(TEST_FILE_PATH);

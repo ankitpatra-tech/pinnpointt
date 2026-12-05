@@ -1,10 +1,11 @@
-import { App } from './ui/App';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { AppShell } from './app/AppShell';
 
 // Manage Service Worker & cache-busting
 if ('serviceWorker' in navigator) {
   const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
   if (isDev) {
-    // In dev mode, unregister any active service worker and clear caches to guarantee live updates
     navigator.serviceWorker.getRegistrations().then((registrations) => {
       for (const reg of registrations) reg.unregister();
     });
@@ -25,7 +26,6 @@ if ('serviceWorker' in navigator) {
   }
 }
 
-// Handle ?room= or #room= parameter for QR code deep links
 function getRoomFromURL(): string | null {
   const params = new URLSearchParams(window.location.search);
   const qRoom = params.get('room')?.replace(/\s+/g, '').toUpperCase();
@@ -45,7 +45,6 @@ function getRoomFromURL(): string | null {
   return null;
 }
 
-// Initialize app
 const rootEl = document.getElementById('app');
 if (rootEl) {
   try {
@@ -56,19 +55,11 @@ if (rootEl) {
   } catch {
     // Ignore sessionStorage restrictions
   }
+
   const roomCode = getRoomFromURL();
   if (roomCode) {
-    // Suppress onboarding popup on direct room join
-    localStorage.setItem('pinnpointt_onboarding_dismissed', '1');
-  }
-
-  const app = new App(rootEl);
-  app.init();
-
-  // If URL contains room code, auto-join immediately
-  if (roomCode) {
-    // Clean URL without reload
     window.history.replaceState({}, '', window.location.pathname);
-    app.joinWithCode(roomCode);
   }
+
+  createRoot(rootEl).render(React.createElement(AppShell, { initialRoomFromUrl: roomCode }));
 }

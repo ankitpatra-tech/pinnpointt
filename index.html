@@ -11,7 +11,7 @@
       try {
         var saved = localStorage.getItem('pinnpointt-theme') || localStorage.getItem('pinnpointt_theme');
         var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        var mode = (saved === 'light' || saved === 'dark') ? saved : (prefersDark ? 'dark' : 'dark');
+        var mode = (saved === 'light' || saved === 'dark') ? saved : (prefersDark ? 'dark' : 'light');
         document.documentElement.classList.toggle('dark', mode === 'dark');
         document.documentElement.setAttribute('data-theme', mode);
       } catch (e) {}
@@ -26,8 +26,9 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=20261204" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/src/style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/index.css" />
+  <link rel="stylesheet" href="/src/styles/app-modals.css" />
 </head>
 <body>
   <div id="app"></div>

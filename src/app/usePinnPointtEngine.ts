@@ -1,0 +1,1087 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { QREngine } from '../lib/qr/QREngine';
+import { QRCanvas } from '../lib/qr/QRCanvas';
+import { PeerManager, type PeerEvents } from '../lib/webrtc/PeerConnection';
+import {
+  sendFile,
+  registerIncomingFileReceiver,
+  downloadFile,
+  type TransferProgress,
+  type ReceivedFile,
+} from '../lib/webrtc/BinaryStreamer';
+import {
+  detectClipboardContentType,
+  isClipboardSyncMessage,
+  readSystemClipboard,
+  copyTextToClipboard,
+  type ClipboardItemData,
+} from '../lib/clipboardSync';
+import { getSavedUsername, saveUsername, generateDefaultUsername } from '../lib/username';
+import { wakeLock } from '../lib/wakeLock';
+import {
+  VirtualDriveManager,
+  type VfsFileEntry,
+} from '../lib/webrtc/virtualDrive';
+import { openVfsPreviewModal } from '../ui/vfsPreviewModal';
+import { stripImageMetadata, isMetadataStrippable } from '../lib/privacyShield';
+import { TransferController, TransferManager } from '../lib/webrtc/transferController';
+import { openZeroTraceViewer } from '../ui/zeroTraceViewer';
+import { inspectFileSafety } from '../lib/safety';
+import { playConnectSound, playCompleteSound, isSoundMuted, toggleSoundMuted } from '../lib/audioHaptics';
+import { openOnboardingModal, shouldShowOnboardingOnStartup } from '../ui/onboardingModal';
+import { startCameraQRScanner, extractRoomCode, type QRScannerSession } from '../lib/qrScanner';
+import type { AppConnectionState, ChatFeedEntry, TransferItemState } from './types';
+
+const getSignalUrl = (): string => {
+  const env = (import.meta as unknown as { env?: { VITE_SIGNALING_URL?: string; VITE_SIGNAL_URL?: string } }).env;
+  const envUrl = env?.VITE_SIGNALING_URL || env?.VITE_SIGNAL_URL;
+  if (envUrl) return envUrl;
+  const isLocal =
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1' ||
+    !window.location.hostname;
+  if (isLocal) {
+    const port = window.location.port === '5174' ? '8789' : '8787';
+    return `ws://127.0.0.1:${port}`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
+};
+
+const SIGNAL_URL = getSignalUrl();
+
+export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
+  const [state, setState] = useState<AppConnectionState>('creating');
+  const [roomCode, setRoomCode] = useState<string>('');
+  const [myUsername, setMyUsername] = useState<string>(() => getSavedUsername());
+  const [peerUsername, setPeerUsername] = useState<string>('Other Device');
+  const [joiningStageText, setJoiningStageText] = useState<string>('Waiting for peer...');
+  const [telemetryText, setTelemetryText] = useState<string>('Direct WebRTC ready');
+  const [errorMessage, setErrorMessage] = useState<string>('Connection lost.');
+  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [transfers, setTransfers] = useState<TransferItemState[]>([]);
+  const [chatEntries, setChatEntries] = useState<ChatFeedEntry[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isDraggingGlobal, setIsDraggingGlobal] = useState<boolean>(false);
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => isSoundMuted());
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+
+  const stateRef = useRef<AppConnectionState>('creating');
+  const peerRef = useRef<PeerManager | null>(null);
+  const dataChannelRef = useRef<RTCDataChannel | null>(null);
+  const fileChannelRef = useRef<RTCDataChannel | null>(null);
+  const disposeFileReceiverRef = useRef<(() => void) | null>(null);
+  const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const joinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const joiningStageRef = useRef<string>('connecting-server');
+  const peerUsernameRef = useRef<string>('Other Device');
+  const myUsernameRef = useRef<string>(myUsername);
+  const roomCodeRef = useRef<string>('');
+  const isSendingRef = useRef<boolean>(false);
+  const queuedFilesRef = useRef<File[]>([]);
+  const virtualDriveRef = useRef<VirtualDriveManager | null>(null);
+  const transferManagerRef = useRef<TransferManager>(new TransferManager());
+  const controllersByIdRef = useRef<Map<string, TransferController>>(new Map());
+  const downloadsByIdRef = useRef<Map<string, () => void>>(new Map());
+  const cleanupsRef = useRef<Array<() => Promise<void>>>([]);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragCounterRef = useRef<number>(0);
+  const qrScannerRef = useRef<QRScannerSession | null>(null);
+
+  const updateAppState = useCallback((next: AppConnectionState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const showToast = useCallback((msg: string, durationMs = 2400) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, durationMs);
+  }, []);
+
+  const appendSystemNotice = useCallback((text: string) => {
+    setChatEntries((prev) => [
+      ...prev,
+      {
+        kind: 'system',
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        timestamp: Date.now(),
+      },
+    ]);
+  }, []);
+
+  const sendJSON = useCallback((data: object) => {
+    const ch = dataChannelRef.current;
+    if (ch && ch.readyState === 'open') {
+      ch.send(JSON.stringify(data));
+    }
+  }, []);
+
+  const cleanup = useCallback(() => {
+    if (disposeFileReceiverRef.current) {
+      disposeFileReceiverRef.current();
+      disposeFileReceiverRef.current = null;
+    }
+    void wakeLock.releaseAll();
+
+    while (cleanupsRef.current.length > 0) {
+      const fn = cleanupsRef.current.pop();
+      if (fn) void fn().catch(() => {});
+    }
+
+    if (joinTimeoutRef.current) {
+      clearTimeout(joinTimeoutRef.current);
+      joinTimeoutRef.current = null;
+    }
+    if (keepaliveTimerRef.current) {
+      clearInterval(keepaliveTimerRef.current);
+      keepaliveTimerRef.current = null;
+    }
+    if (peerRef.current) {
+      peerRef.current.close();
+      peerRef.current = null;
+    }
+    if (qrScannerRef.current) {
+      qrScannerRef.current.stop();
+      qrScannerRef.current = null;
+    }
+    dataChannelRef.current = null;
+    fileChannelRef.current = null;
+    roomCodeRef.current = '';
+    setRoomCode('');
+    isSendingRef.current = false;
+    if (virtualDriveRef.current) {
+      virtualDriveRef.current.cleanup();
+      virtualDriveRef.current = null;
+    }
+    transferManagerRef.current.clear();
+    controllersByIdRef.current.clear();
+    downloadsByIdRef.current.clear();
+  }, []);
+
+  const patchTransfer = useCallback((id: string, updater: (prev: TransferItemState) => TransferItemState) => {
+    setTransfers((prev) => prev.map((t) => (t.id === id ? updater(t) : t)));
+  }, []);
+
+  const armJoinWatchdog = useCallback(() => {
+    if (joinTimeoutRef.current) {
+      clearTimeout(joinTimeoutRef.current);
+      joinTimeoutRef.current = null;
+    }
+    joinTimeoutRef.current = setTimeout(() => {
+      joinTimeoutRef.current = null;
+      if (stateRef.current !== 'joining') return;
+      if (joiningStageRef.current === 'connecting-server') {
+        setErrorMessage('Cannot reach pairing server.');
+      } else if (joiningStageRef.current === 'joining-room') {
+        setErrorMessage('Room not found. Check the code and ensure the other device is open.');
+      } else {
+        setErrorMessage('Direct P2P connection was blocked by your network. Try the same Wi-Fi or hotspot.');
+      }
+      cleanup();
+      updateAppState('error');
+    }, 15_000);
+  }, [cleanup, updateAppState]);
+
+  const sendFilesInternal = useCallback(async (files: File[]) => {
+    if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
+    if (files.length === 0) return;
+    if (isSendingRef.current) {
+      showToast('Another file transfer is already running.');
+      return;
+    }
+
+    isSendingRef.current = true;
+    void wakeLock.acquire('transfer');
+
+    try {
+      for (const rawFile of files) {
+        let fileToSend = rawFile;
+        let isMetadataStripped = false;
+        if (isMetadataStrippable(rawFile)) {
+          try {
+            const stripRes = await stripImageMetadata(rawFile);
+            if (stripRes.stripped) {
+              fileToSend = stripRes.file;
+              isMetadataStripped = true;
+            }
+          } catch {
+            // Keep original file if metadata strip is unsupported
+          }
+        }
+
+        const fileId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${fileToSend.name}`;
+        const totalChunks = Math.ceil(fileToSend.size / 65536) || 1;
+        const safetyInitial = inspectFileSafety(fileToSend.name, fileToSend.size);
+
+        const controller = new TransferController(
+          fileId,
+          'sender',
+          totalChunks,
+          (msg) => sendJSON(msg),
+        );
+        transferManagerRef.current.register(controller);
+        controllersByIdRef.current.set(fileId, controller);
+
+        setTransfers((prev) => [
+          ...prev,
+          {
+            id: fileId,
+            fileName: fileToSend.name,
+            fileSize: fileToSend.size,
+            isMine: true,
+            status: 'transferring',
+            bytesSent: 0,
+            bytesTotal: fileToSend.size,
+            speedBps: 0,
+            etaSeconds: 0,
+            isMetadataStripped,
+            riskLevel: safetyInitial.riskLevel,
+            riskReason: safetyInitial.reason,
+            badgeLabel: safetyInitial.badgeLabel,
+            hasDownload: false,
+          },
+        ]);
+
+        controller.onStateChange((ctrlState, details) => {
+          if (ctrlState === 'paused_by_sender' || ctrlState === 'paused_by_receiver') {
+            patchTransfer(fileId, (t) => ({
+              ...t,
+              status: 'paused',
+              pausedBy: details?.by === 'sender' ? 'you' : 'peer',
+            }));
+          } else if (ctrlState === 'resuming' || ctrlState === 'transferring') {
+            patchTransfer(fileId, (t) => ({
+              ...t,
+              status: 'transferring',
+              pausedBy: undefined,
+            }));
+          } else if (ctrlState === 'cancelled') {
+            patchTransfer(fileId, (t) => ({
+              ...t,
+              status: 'cancelled',
+              cancelledBy: details?.by === 'receiver' ? 'peer' : 'you',
+            }));
+          }
+        });
+
+        try {
+          const result = await sendFile(
+            dataChannelRef.current,
+            fileToSend,
+            (progress: TransferProgress) => {
+              patchTransfer(fileId, (t) => ({
+                ...t,
+                bytesSent: progress.bytesSent,
+                bytesTotal: progress.bytesTotal,
+                speedBps: progress.speedBps,
+                etaSeconds: progress.etaSeconds,
+              }));
+            },
+            { isMetadataStripped, fileId, controller },
+            fileChannelRef.current || peerRef.current?.getFileChannel() || null,
+            controller,
+            peerRef.current?.getPeerConnection() || null,
+          );
+
+          const finalSafety = inspectFileSafety(fileToSend.name, fileToSend.size, result.sha256);
+          patchTransfer(fileId, (t) => ({
+            ...t,
+            status: 'completed',
+            bytesSent: fileToSend.size,
+            bytesTotal: fileToSend.size,
+            sha256: result.sha256,
+            riskLevel: finalSafety.riskLevel,
+            riskReason: finalSafety.reason,
+            badgeLabel: finalSafety.badgeLabel,
+            isBlockedHash: finalSafety.isBlockedHash,
+          }));
+          playCompleteSound();
+        } catch (err) {
+          if (controller.isCancelled()) {
+            patchTransfer(fileId, (t) => ({ ...t, status: 'cancelled', cancelledBy: 'you' }));
+          } else {
+            patchTransfer(fileId, (t) => ({
+              ...t,
+              status: 'error',
+              error: err instanceof Error ? err.message : 'Send failed',
+            }));
+          }
+        } finally {
+          transferManagerRef.current.remove(fileId);
+          controllersByIdRef.current.delete(fileId);
+        }
+      }
+    } finally {
+      isSendingRef.current = false;
+      void wakeLock.release('transfer');
+    }
+  }, [patchTransfer, sendJSON, showToast]);
+
+  const attachIncomingFiles = useCallback((controlChannel: RTCDataChannel, fileChannel: RTCDataChannel | null) => {
+    if (disposeFileReceiverRef.current) disposeFileReceiverRef.current();
+
+    disposeFileReceiverRef.current = registerIncomingFileReceiver(
+      controlChannel,
+      fileChannel,
+      {
+        onMeta: (meta) => {
+          void wakeLock.acquire('transfer');
+          transferManagerRef.current.register(meta.controller);
+          controllersByIdRef.current.set(meta.fileId, meta.controller);
+          const safetyInitial = inspectFileSafety(meta.name, meta.size);
+
+          setTransfers((prev) => [
+            ...prev,
+            {
+              id: meta.fileId,
+              fileName: meta.name,
+              fileSize: meta.size,
+              isMine: false,
+              status: 'transferring',
+              bytesSent: 0,
+              bytesTotal: meta.size,
+              speedBps: 0,
+              etaSeconds: 0,
+              isMetadataStripped: meta.isMetadataStripped,
+              isZeroTrace: meta.isZeroTrace,
+              riskLevel: safetyInitial.riskLevel,
+              riskReason: safetyInitial.reason,
+              badgeLabel: safetyInitial.badgeLabel,
+              hasDownload: false,
+            },
+          ]);
+
+          meta.controller.onStateChange((ctrlState, details) => {
+            if (ctrlState === 'paused_by_sender' || ctrlState === 'paused_by_receiver') {
+              patchTransfer(meta.fileId, (t) => ({
+                ...t,
+                status: 'paused',
+                pausedBy: details?.by === 'receiver' ? 'you' : 'peer',
+              }));
+            } else if (ctrlState === 'resuming' || ctrlState === 'transferring') {
+              patchTransfer(meta.fileId, (t) => ({
+                ...t,
+                status: 'transferring',
+                pausedBy: undefined,
+              }));
+            } else if (ctrlState === 'cancelled') {
+              patchTransfer(meta.fileId, (t) => ({
+                ...t,
+                status: 'cancelled',
+                cancelledBy: details?.by === 'sender' ? 'peer' : 'you',
+              }));
+            }
+          });
+        },
+        onProgress: (fileId, progress: TransferProgress) => {
+          patchTransfer(fileId, (t) => ({
+            ...t,
+            bytesSent: progress.bytesSent,
+            bytesTotal: progress.bytesTotal,
+            speedBps: progress.speedBps,
+            etaSeconds: progress.etaSeconds,
+          }));
+        },
+        onComplete: (fileId, received: ReceivedFile) => {
+          void wakeLock.release('transfer');
+          transferManagerRef.current.remove(fileId);
+          controllersByIdRef.current.delete(fileId);
+
+          if (received.cleanup) {
+            cleanupsRef.current.push(received.cleanup);
+          }
+
+          const finalSafety = inspectFileSafety(received.name, received.size, received.sha256);
+
+          const triggerDownload = () => {
+            if (received.isZeroTrace) {
+              void openZeroTraceViewer({
+                blob: received.blob,
+                fileName: received.name,
+                onClose: () => {
+                  if (received.cleanup) void received.cleanup();
+                },
+              });
+              return;
+            }
+            downloadFile(received.blob, received.name);
+            if (received.cleanup) {
+              setTimeout(() => {
+                void received.cleanup?.();
+              }, 2500);
+            }
+          };
+
+          if (!received.isDirectDiskSave) {
+            downloadsByIdRef.current.set(fileId, triggerDownload);
+          }
+
+          setTransfers((prev) => {
+            const exists = prev.some((t) => t.id === fileId);
+            if (!exists) {
+              return [
+                ...prev,
+                {
+                  id: fileId,
+                  fileName: received.name,
+                  fileSize: received.size,
+                  isMine: false,
+                  status: 'completed',
+                  bytesSent: received.size,
+                  bytesTotal: received.size,
+                  speedBps: 0,
+                  etaSeconds: 0,
+                  sha256: received.sha256,
+                  isDirectDiskSave: received.isDirectDiskSave,
+                  isMetadataStripped: received.isMetadataStripped,
+                  isZeroTrace: received.isZeroTrace,
+                  riskLevel: finalSafety.riskLevel,
+                  riskReason: finalSafety.reason,
+                  badgeLabel: finalSafety.badgeLabel,
+                  isBlockedHash: finalSafety.isBlockedHash,
+                  hasDownload: !received.isDirectDiskSave,
+                },
+              ];
+            }
+            return prev.map((t) =>
+              t.id === fileId
+                ? {
+                    ...t,
+                    status: 'completed',
+                    bytesSent: received.size,
+                    bytesTotal: received.size,
+                    sha256: received.sha256,
+                    isDirectDiskSave: received.isDirectDiskSave,
+                    isMetadataStripped: received.isMetadataStripped,
+                    isZeroTrace: received.isZeroTrace,
+                    riskLevel: finalSafety.riskLevel,
+                    riskReason: finalSafety.reason,
+                    badgeLabel: finalSafety.badgeLabel,
+                    isBlockedHash: finalSafety.isBlockedHash,
+                    hasDownload: !received.isDirectDiskSave,
+                  }
+                : t
+            );
+          });
+
+          playCompleteSound();
+        },
+        onError: (fileId, err) => {
+          void wakeLock.release('transfer');
+          transferManagerRef.current.remove(fileId);
+          controllersByIdRef.current.delete(fileId);
+          if (!err.message.toLowerCase().includes('cancel')) {
+            patchTransfer(fileId, (t) => ({
+              ...t,
+              status: 'error',
+              error: err.message || 'Receive failed',
+            }));
+          }
+        },
+      },
+      peerRef.current?.getPeerConnection() || null,
+    );
+  }, [patchTransfer]);
+
+  const attachDataChannel = useCallback((channel: RTCDataChannel, fileChannel?: RTCDataChannel) => {
+    dataChannelRef.current = channel;
+    fileChannelRef.current = fileChannel || peerRef.current?.getFileChannel() || null;
+    setTransfers([]);
+    setChatEntries([]);
+    setUnreadChatCount(0);
+    updateAppState('connected');
+    playConnectSound();
+    void wakeLock.acquire('webrtc');
+
+    virtualDriveRef.current = new VirtualDriveManager(
+      (data) => sendJSON(data),
+      {
+        onRemoteManifestUpdated: (files: VfsFileEntry[]) => {
+          appendSystemNotice(
+            files.length > 0
+              ? `${peerUsernameRef.current} shared ${files.length} item(s)`
+              : `${peerUsernameRef.current} stopped sharing folder`
+          );
+        },
+        onRemoteUnmounted: () => {
+          appendSystemNotice(`${peerUsernameRef.current} stopped sharing folder`);
+        },
+        onFilePullRequested: (file: File) => {
+          appendSystemNotice(`${peerUsernameRef.current} requested "${file.name}"`);
+          void sendFilesInternal([file]);
+        },
+        onNotice: (text: string) => appendSystemNotice(text),
+      },
+    );
+
+    sendJSON({
+      type: 'peer-intro',
+      username: myUsernameRef.current,
+    });
+
+    channel.addEventListener('message', (event: MessageEvent) => {
+      if (typeof event.data !== 'string') return;
+      try {
+        const msg = JSON.parse(event.data) as Record<string, unknown>;
+        if (virtualDriveRef.current?.handleMessage(msg)) return;
+        if (transferManagerRef.current.handleControlMessage(msg)) return;
+
+        if (isClipboardSyncMessage(msg)) {
+          setChatEntries((prev) => [
+            ...prev,
+            {
+              kind: 'clipboard',
+              id: msg.item.id || `clip-${Date.now()}`,
+              item: msg.item,
+              isMine: false,
+            },
+          ]);
+          setUnreadChatCount((c) => c + 1);
+          return;
+        }
+
+        if (msg.type === 'peer-intro') {
+          const name = String(msg.username || 'Other Device');
+          peerUsernameRef.current = name;
+          setPeerUsername(name);
+          appendSystemNotice(`${name} connected`);
+        } else if (msg.type === 'dc-ping') {
+          sendJSON({ type: 'dc-pong' });
+        } else if (msg.type === 'dc-pong') {
+          return;
+        } else if (msg.type === 'chat-msg') {
+          setChatEntries((prev) => [
+            ...prev,
+            {
+              kind: 'message',
+              id: String(msg.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+              sender: String(msg.sender || peerUsernameRef.current),
+              text: String(msg.text || ''),
+              timestamp: Number(msg.timestamp || Date.now()),
+              isMine: false,
+            },
+          ]);
+          setUnreadChatCount((c) => c + 1);
+        } else if (msg.type === 'username-update') {
+          const oldName = peerUsernameRef.current;
+          const newName = String(msg.username || 'Other Device');
+          peerUsernameRef.current = newName;
+          setPeerUsername(newName);
+          appendSystemNotice(`${oldName} changed name to ${newName}`);
+        }
+      } catch {
+        // Ignore malformed payloads
+      }
+    });
+
+    if (keepaliveTimerRef.current) clearInterval(keepaliveTimerRef.current);
+    keepaliveTimerRef.current = setInterval(() => {
+      if (dataChannelRef.current && dataChannelRef.current.readyState === 'open') {
+        sendJSON({ type: 'dc-ping' });
+      }
+    }, 15_000);
+
+    attachIncomingFiles(channel, fileChannelRef.current);
+
+    if (queuedFilesRef.current.length > 0) {
+      const pending = [...queuedFilesRef.current];
+      queuedFilesRef.current = [];
+      setQueuedFiles([]);
+      setTimeout(() => {
+        void sendFilesInternal(pending);
+      }, 300);
+    }
+  }, [appendSystemNotice, attachIncomingFiles, sendFilesInternal, sendJSON, updateAppState]);
+
+  const createRoom = useCallback(async () => {
+    cleanup();
+    updateAppState('creating');
+    joiningStageRef.current = 'connecting-server';
+    setJoiningStageText('Waiting for your other device...');
+    setTelemetryText('Direct browser channel');
+
+    try {
+      const events: PeerEvents = {
+        onStageChange: (stage, label) => {
+          joiningStageRef.current = stage;
+          setJoiningStageText(label);
+          if ((stage === 'negotiating' || stage === 'opening-channels') && stateRef.current === 'creating') {
+            updateAppState('joining');
+            armJoinWatchdog();
+          } else if (stateRef.current === 'joining') {
+            armJoinWatchdog();
+          }
+        },
+        onTelemetry: (line) => setTelemetryText(line),
+        onConnected: () => {
+          if (joinTimeoutRef.current) {
+            clearTimeout(joinTimeoutRef.current);
+            joinTimeoutRef.current = null;
+          }
+          if (stateRef.current !== 'connected') {
+            updateAppState('connected');
+          }
+        },
+        onDisconnected: () => {
+          if (stateRef.current === 'connected') {
+            setErrorMessage('The direct connection ended because the other device left the room.');
+            cleanup();
+            updateAppState('error');
+          }
+        },
+        onError: (err: Error) => {
+          if (stateRef.current === 'connected') return;
+          if (joinTimeoutRef.current) {
+            clearTimeout(joinTimeoutRef.current);
+            joinTimeoutRef.current = null;
+          }
+          setErrorMessage(err.message || 'Direct connection failed.');
+          cleanup();
+          updateAppState('error');
+        },
+      };
+
+      const peer = new PeerManager(SIGNAL_URL, events);
+      peerRef.current = peer;
+      const code = await peer.createRoom();
+      roomCodeRef.current = code;
+      setRoomCode(code);
+
+      peer.onChannelsReady((ctrl, fCh) => {
+        attachDataChannel(ctrl, fCh);
+      });
+    } catch (e) {
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to create room.');
+      updateAppState('error');
+    }
+  }, [armJoinWatchdog, attachDataChannel, cleanup, updateAppState]);
+
+  const joinRoom = useCallback(async (rawCode: string) => {
+    cleanup();
+    const cleanCode = rawCode.replace(/\s+/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    roomCodeRef.current = cleanCode;
+    setRoomCode(cleanCode);
+    joiningStageRef.current = 'connecting-server';
+    setJoiningStageText('Connecting to peer...');
+    setTelemetryText('Establishing direct link');
+    updateAppState('joining');
+    armJoinWatchdog();
+
+    try {
+      const events: PeerEvents = {
+        onStageChange: (stage, label) => {
+          joiningStageRef.current = stage;
+          setJoiningStageText(label);
+          if (stateRef.current === 'joining') armJoinWatchdog();
+        },
+        onTelemetry: (line) => setTelemetryText(line),
+        onConnected: () => {
+          if (joinTimeoutRef.current) {
+            clearTimeout(joinTimeoutRef.current);
+            joinTimeoutRef.current = null;
+          }
+          if (stateRef.current !== 'connected') {
+            updateAppState('connected');
+          }
+        },
+        onDisconnected: () => {
+          if (stateRef.current === 'connected') {
+            setErrorMessage('The direct connection ended because the other device left the room.');
+            cleanup();
+            updateAppState('error');
+          }
+        },
+        onError: (err: Error) => {
+          if (stateRef.current === 'connected') return;
+          if (joinTimeoutRef.current) {
+            clearTimeout(joinTimeoutRef.current);
+            joinTimeoutRef.current = null;
+          }
+          setErrorMessage(err.message || 'Direct connection failed.');
+          cleanup();
+          updateAppState('error');
+        },
+      };
+
+      const peer = new PeerManager(SIGNAL_URL, events);
+      peerRef.current = peer;
+      peer.onChannelsReady((ctrl, fCh) => {
+        attachDataChannel(ctrl, fCh);
+      });
+
+      await peer.joinRoom(cleanCode);
+    } catch (e) {
+      if (joinTimeoutRef.current) {
+        clearTimeout(joinTimeoutRef.current);
+        joinTimeoutRef.current = null;
+      }
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to join room.');
+      cleanup();
+      updateAppState('error');
+    }
+  }, [armJoinWatchdog, attachDataChannel, cleanup, updateAppState]);
+
+  const leaveRoom = useCallback(() => {
+    setTransfers([]);
+    setChatEntries([]);
+    setUnreadChatCount(0);
+    setPeerUsername('Other Device');
+    peerUsernameRef.current = 'Other Device';
+    void createRoom();
+  }, [createRoom]);
+
+  const sendMessage = useCallback((text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
+    const timestamp = Date.now();
+    const id = `msg-${timestamp}-${Math.random().toString(36).slice(2, 7)}`;
+    sendJSON({
+      type: 'chat-msg',
+      id,
+      sender: myUsernameRef.current,
+      text: clean,
+      timestamp,
+    });
+    setChatEntries((prev) => [
+      ...prev,
+      {
+        kind: 'message',
+        id,
+        sender: myUsernameRef.current,
+        text: clean,
+        timestamp,
+        isMine: true,
+      },
+    ]);
+  }, [sendJSON]);
+
+  const dispatchClipboardSync = useCallback((text: string, overrideType?: 'text' | 'url' | 'code' | 'image') => {
+    const type = overrideType || detectClipboardContentType(text);
+    const item: ClipboardItemData = {
+      id: Math.random().toString(36).slice(2),
+      type,
+      content: text,
+      timestamp: Date.now(),
+      sender: myUsernameRef.current,
+    };
+    if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
+    sendJSON({ type: 'clipboard-sync', item });
+    setChatEntries((prev) => [
+      ...prev,
+      { kind: 'clipboard', id: item.id, item, isMine: true },
+    ]);
+    showToast('Sent to connected device');
+  }, [sendJSON, showToast]);
+
+  const sendClipboard = useCallback(async () => {
+    try {
+      const data = await readSystemClipboard();
+      if (!data) {
+        showToast('Clipboard is empty or access was denied');
+        return;
+      }
+      if (data.file) {
+        appendSystemNotice(`Sending clipboard image (${data.file.name})`);
+        void sendFilesInternal([data.file]);
+        return;
+      }
+      if (data.content) {
+        dispatchClipboardSync(data.content, data.type);
+      }
+    } catch {
+      showToast('Could not access device clipboard');
+    }
+  }, [appendSystemNotice, dispatchClipboardSync, sendFilesInternal, showToast]);
+
+  const handleQueueOrSendFiles = useCallback((files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    if (stateRef.current === 'connected') {
+      void sendFilesInternal(list);
+      return;
+    }
+    const next = [...queuedFilesRef.current, ...list];
+    queuedFilesRef.current = next;
+    setQueuedFiles(next);
+    showToast(`${list.length} file(s) ready to stream once connected`);
+  }, [sendFilesInternal, showToast]);
+
+  const removeQueuedFile = useCallback((index: number) => {
+    const next = queuedFilesRef.current.filter((_, idx) => idx !== index);
+    queuedFilesRef.current = next;
+    setQueuedFiles(next);
+  }, []);
+
+  const updateUsername = useCallback((newName: string) => {
+    const saved = saveUsername(newName);
+    myUsernameRef.current = saved;
+    setMyUsername(saved);
+    if (dataChannelRef.current && dataChannelRef.current.readyState === 'open') {
+      sendJSON({ type: 'username-update', username: saved });
+    }
+  }, [sendJSON]);
+
+  const randomizeUsername = useCallback(() => {
+    const generated = generateDefaultUsername();
+    updateUsername(generated);
+    return generated;
+  }, [updateUsername]);
+
+  const renderQrIntoCanvas = useCallback((canvas: HTMLCanvasElement, code: string) => {
+    if (!code) return;
+    try {
+      const qrEngine = new QREngine();
+      const origin = window.location.origin || 'http://localhost:5173';
+      const matrix = qrEngine.encode(`${origin}/app?room=${code}`);
+      const qrCanvas = new QRCanvas(canvas);
+      qrCanvas.render(matrix, {
+        moduleSize: 6,
+        quietZone: 2,
+        darkColor: '#111214',
+        lightColor: '#FFFFFF',
+      });
+    } catch {
+      // Ignore QR canvas failures cleanly
+    }
+  }, []);
+
+  const copyRoomCode = useCallback(async () => {
+    if (!roomCodeRef.current) return false;
+    const ok = await copyTextToClipboard(roomCodeRef.current);
+    if (ok) showToast(`Room code ${roomCodeRef.current.slice(0, 3)} ${roomCodeRef.current.slice(3)} copied`);
+    return ok;
+  }, [showToast]);
+
+  const copyRoomLink = useCallback(async () => {
+    if (!roomCodeRef.current) return false;
+    const origin = window.location.origin || 'http://localhost:5173';
+    const ok = await copyTextToClipboard(`${origin}/app?room=${roomCodeRef.current}`);
+    if (ok) showToast('Direct room link copied');
+    return ok;
+  }, [showToast]);
+
+  const pauseTransfer = useCallback((fileId: string) => {
+    controllersByIdRef.current.get(fileId)?.pause(true);
+  }, []);
+
+  const resumeTransfer = useCallback((fileId: string) => {
+    controllersByIdRef.current.get(fileId)?.resume(true);
+  }, []);
+
+  const cancelTransfer = useCallback((fileId: string) => {
+    controllersByIdRef.current.get(fileId)?.cancel(true);
+  }, []);
+
+  const downloadTransfer = useCallback((fileId: string) => {
+    downloadsByIdRef.current.get(fileId)?.();
+  }, []);
+
+  const downloadAllReady = useCallback(() => {
+    const fns = Array.from(downloadsByIdRef.current.values());
+    fns.forEach((fn, idx) => {
+      setTimeout(() => fn(), idx * 140);
+    });
+  }, []);
+
+  const dismissTransfer = useCallback((fileId: string) => {
+    downloadsByIdRef.current.delete(fileId);
+    setTransfers((prev) => prev.map((t) => (t.id === fileId ? { ...t, dismissed: true } : t)));
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    const muted = toggleSoundMuted();
+    setSoundMuted(muted);
+    if (!muted) playCompleteSound();
+  }, []);
+
+  const startScanner = useCallback(
+    async (
+      videoEl: HTMLVideoElement,
+      onDetected: (code: string) => void,
+      onScannerError: (msg: string) => void,
+    ) => {
+      if (qrScannerRef.current) {
+        qrScannerRef.current.stop();
+        qrScannerRef.current = null;
+      }
+      qrScannerRef.current = await startCameraQRScanner(
+        videoEl,
+        (code) => {
+          showToast(`QR detected. Connecting to room ${code}.`);
+          qrScannerRef.current?.stop();
+          qrScannerRef.current = null;
+          onDetected(code);
+        },
+        () => {
+          onScannerError('Camera access denied or unavailable. Enter the 6-character code instead.');
+          qrScannerRef.current?.stop();
+          qrScannerRef.current = null;
+        },
+      );
+    },
+    [showToast],
+  );
+
+  const stopScanner = useCallback(() => {
+    if (qrScannerRef.current) {
+      qrScannerRef.current.stop();
+      qrScannerRef.current = null;
+    }
+  }, []);
+
+  // Initialize room on mount or auto-join URL code
+  useEffect(() => {
+    if (initialRoomFromUrl) {
+      localStorage.setItem('pinnpointt_onboarding_dismissed', '1');
+      void joinRoom(initialRoomFromUrl);
+    } else {
+      void createRoom();
+      if (shouldShowOnboardingOnStartup()) {
+        const timer = setTimeout(() => openOnboardingModal(), 350);
+        return () => clearTimeout(timer);
+      }
+    }
+    return undefined;
+  }, [createRoom, initialRoomFromUrl, joinRoom]);
+
+  // Cleanup WebRTC & WakeLock on unmount
+  useEffect(() => {
+    return () => {
+      cleanup();
+    };
+  }, [cleanup]);
+
+  // Global drag-drop across window
+  useEffect(() => {
+    const onDragEnter = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounterRef.current++;
+      if (e.dataTransfer?.types?.includes('Files')) {
+        setIsDraggingGlobal(true);
+      }
+    };
+    const onDragLeave = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounterRef.current--;
+      if (dragCounterRef.current <= 0 || e.relatedTarget === null) {
+        dragCounterRef.current = 0;
+        setIsDraggingGlobal(false);
+      }
+    };
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounterRef.current = 0;
+      setIsDraggingGlobal(false);
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+        handleQueueOrSendFiles(e.dataTransfer.files);
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleQueueOrSendFiles]);
+
+  // Global Ctrl+V / Cmd+V handler
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const files: File[] = [];
+      if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
+        for (let i = 0; i < e.clipboardData.files.length; i++) {
+          files.push(e.clipboardData.files[i]);
+        }
+      } else if (e.clipboardData?.items) {
+        for (let i = 0; i < e.clipboardData.items.length; i++) {
+          const item = e.clipboardData.items[i];
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) files.push(f);
+          }
+        }
+      }
+      if (files.length > 0) {
+        e.preventDefault();
+        handleQueueOrSendFiles(files);
+        return;
+      }
+
+      const text = e.clipboardData?.getData('text') || '';
+      if (!text.trim()) return;
+      const target = e.target as HTMLElement | null;
+      const isEditingField = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      );
+      if (isEditingField) return;
+
+      e.preventDefault();
+      if (stateRef.current === 'connected') {
+        dispatchClipboardSync(text);
+      } else {
+        showToast('Connect with another device to share live notes and links');
+      }
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [dispatchClipboardSync, handleQueueOrSendFiles, showToast]);
+
+  // Keep unused utility import check clean if VFS preview is invoked dynamically
+  void openVfsPreviewModal;
+
+  return {
+    state,
+    roomCode,
+    myUsername,
+    peerUsername,
+    joiningStageText,
+    telemetryText,
+    errorMessage,
+    queuedFiles,
+    transfers,
+    chatEntries,
+    toastMessage,
+    isDraggingGlobal,
+    soundMuted,
+    unreadChatCount,
+    clearUnreadChat: () => setUnreadChatCount(0),
+    showToast,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    sendMessage,
+    sendClipboard,
+    handleQueueOrSendFiles,
+    removeQueuedFile,
+    updateUsername,
+    randomizeUsername,
+    renderQrIntoCanvas,
+    copyRoomCode,
+    copyRoomLink,
+    pauseTransfer,
+    resumeTransfer,
+    cancelTransfer,
+    downloadTransfer,
+    downloadAllReady,
+    dismissTransfer,
+    toggleSound,
+    startScanner,
+    stopScanner,
+    extractRoomCode,
+  };
+}

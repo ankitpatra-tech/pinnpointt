@@ -1,0 +1,500 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion';
+import {
+  Check,
+  Copy,
+  HelpCircle,
+  LogOut,
+  Moon,
+  Sun,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { ThemeProvider, useTheme } from '../context/ThemeProvider';
+import { usePerformanceTier } from '../hooks/usePerformanceTier';
+import { PinnPointtLogo } from '../components/PinnPointtLogo';
+import { openDocModal, type DocTab } from '../ui/legalModal';
+import { openOnboardingModal } from '../ui/onboardingModal';
+import { usePinnPointtEngine } from './usePinnPointtEngine';
+import { PairingLobby } from './components/PairingLobby';
+import { ActiveRoomWorkspace } from './components/ActiveRoomWorkspace';
+
+interface AppShellProps {
+  initialRoomFromUrl: string | null;
+}
+
+const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
+  const tier = usePerformanceTier();
+  const reduceMotion = useReducedMotion();
+  const { theme, toggleTheme } = useTheme();
+  const engine = usePinnPointtEngine(initialRoomFromUrl);
+
+  const [logoHovered, setLogoHovered] = useState(false);
+  const [copiedHeaderCode, setCopiedHeaderCode] = useState(false);
+  const [confirmLeaveHref, setConfirmLeaveHref] = useState<string | null>(null);
+  const stayInRoomBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!confirmLeaveHref) return;
+    stayInRoomBtnRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmLeaveHref(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmLeaveHref]);
+
+  const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' };
+  const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, filter: 'blur(0px)' };
+  const iconTransition = { type: 'spring' as const, duration: 0.3, bounce: 0 };
+
+  const hasActiveTransfer = useMemo(
+    () => engine.transfers.some((t) => t.status === 'transferring'),
+    [engine.transfers],
+  );
+
+  const formattedCode = engine.roomCode
+    ? `${engine.roomCode.slice(0, 3)}-${engine.roomCode.slice(3)}`
+    : 'DIRECT';
+
+  const handleHeaderCodeCopy = async () => {
+    const ok = await engine.copyRoomCode();
+    if (ok) {
+      setCopiedHeaderCode(true);
+      setTimeout(() => setCopiedHeaderCode(false), 1400);
+    }
+  };
+
+  const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (hasActiveTransfer) {
+      e.preventDefault();
+      setConfirmLeaveHref('/');
+    }
+  };
+
+  return (
+    <div
+      data-performance-tier={tier}
+      className="min-h-screen flex flex-col bg-[#FAF9F5] dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]"
+    >
+      {/* Minimal Top Workspace Bar (h-14, Zero Clutter) */}
+      <header className="sticky top-0 z-50 h-14 w-full backdrop-blur-md bg-white/85 dark:bg-[#0E0F12]/85 border-b border-[#E8E6DF] dark:border-white/10">
+        <div className="h-full max-w-[1520px] w-[96vw] mx-auto flex items-center justify-between gap-2 sm:gap-4">
+          {/* Left: Brand Logo + Wordmark */}
+          <a
+            href="/"
+            onClick={handleBrandClick}
+            onMouseEnter={() => setLogoHovered(true)}
+            onMouseLeave={() => setLogoHovered(false)}
+            className="inline-flex items-center gap-2 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+          >
+            <PinnPointtLogo
+              size={26}
+              isConnecting={engine.state === 'creating' || engine.state === 'joining'}
+              hovered={logoHovered}
+            />
+            <span className="nav-title text-[16px] sm:text-[17px] font-extrabold tracking-tight">
+              PinnPointt
+            </span>
+            <span className="hidden md:inline-flex text-[10px] font-bold tracking-[0.06em] uppercase text-[#52555C] dark:text-[#A1A3AA] bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 rounded-full px-2 py-0.5 leading-tight">
+              BETA
+            </span>
+          </a>
+
+          {/* Center (Desktop & Tablet sm+: live connection pill; mobile uses full-width strip below so names never clip at 375px) */}
+          {engine.state === 'connected' && (
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <div className="inline-flex items-center gap-2 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/12 px-3.5 py-1 min-w-0">
+                <span
+                  className={`status-dot connected w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0 ${
+                    tier === 'full' ? 'animate-pulse' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="peer-name text-[13px] font-semibold text-[#111214] dark:text-[#F5F4F0] truncate max-w-[180px]">
+                  {engine.peerUsername}
+                </span>
+                <span className="text-[#52555C]/50 dark:text-white/25" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={handleHeaderCodeCopy}
+                  title="Copy room code"
+                  aria-label={`Copy room code ${formattedCode}`}
+                  className="room-code-chip inline-flex items-center gap-1.5 font-mono-data text-[12px] font-bold text-[#111214] dark:text-[#F5F4F0] bg-transparent border-0 p-0 cursor-pointer hover:text-[#2546FF] dark:hover:text-[#60A5FA] transition-[color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
+                >
+                  <span>{formattedCode}</span>
+                  <AnimatePresence initial={false} mode="popLayout">
+                    <motion.span
+                      key={copiedHeaderCode ? 'hdr-copied' : 'hdr-copy'}
+                      initial={iconHidden}
+                      animate={iconShown}
+                      exit={iconHidden}
+                      transition={iconTransition}
+                      className="inline-flex items-center"
+                    >
+                      {copiedHeaderCode ? (
+                        <Check size={12} className="text-[#10B981]" aria-hidden="true" />
+                      ) : (
+                        <Copy size={12} className="opacity-70" aria-hidden="true" />
+                      )}
+                    </motion.span>
+                  </AnimatePresence>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Right: Sound effects, Room help, Toggle theme & Leave room (>=8px gap-2) */}
+          <div className="flex items-center gap-2 shrink-0">
+            <motion.button
+              type="button"
+              onClick={engine.toggleSound}
+              whileTap={{ scale: 0.97 }}
+              transition={{ duration: 0.15, ease: 'easeOut' }}
+              data-testid="app-sound-toggle"
+              title="Sound effects"
+              aria-label={engine.soundMuted ? 'Sound effects (muted)' : 'Sound effects (on)'}
+              aria-pressed={!engine.soundMuted}
+              style={{ WebkitTapHighlightColor: 'transparent' }}
+              className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            >
+              <AnimatePresence initial={false} mode="popLayout">
+                <motion.span
+                  key={engine.soundMuted ? 'sound-off' : 'sound-on'}
+                  initial={iconHidden}
+                  animate={iconShown}
+                  exit={iconHidden}
+                  transition={iconTransition}
+                  className="inline-flex"
+                >
+                  {engine.soundMuted ? (
+                    <VolumeX size={15} strokeWidth={1.9} aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={15} strokeWidth={1.9} aria-hidden="true" />
+                  )}
+                </motion.span>
+              </AnimatePresence>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              onClick={() => openOnboardingModal()}
+              whileTap={{ scale: 0.97 }}
+              transition={{ duration: 0.15, ease: 'easeOut' }}
+              data-testid="app-help-trigger"
+              title="Room help"
+              aria-label="Room help"
+              style={{ WebkitTapHighlightColor: 'transparent' }}
+              className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            >
+              <HelpCircle size={15} strokeWidth={1.9} aria-hidden="true" />
+            </motion.button>
+
+            {/* Shared Circular View Transition Theme Toggle */}
+            <motion.button
+              type="button"
+              onClick={(e) => toggleTheme(e)}
+              whileTap={{ scale: 0.97 }}
+              transition={{ duration: 0.15, ease: 'easeOut' }}
+              data-testid="app-theme-toggle"
+              aria-label={theme === 'dark' ? 'Toggle theme (currently dark)' : 'Toggle theme (currently light)'}
+              title="Toggle theme"
+              style={{ WebkitTapHighlightColor: 'transparent' }}
+              className="btn-theme-toggle w-9 h-9 rounded-full bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                {theme === 'dark' ? (
+                  <motion.span
+                    key="app-sun"
+                    initial={reduceMotion ? { opacity: 0 } : { rotate: -60, scale: 0.7, opacity: 0 }}
+                    animate={reduceMotion ? { opacity: 1 } : { rotate: 0, scale: 1, opacity: 1 }}
+                    exit={reduceMotion ? { opacity: 0 } : { rotate: 60, scale: 0.7, opacity: 0 }}
+                    transition={iconTransition}
+                    className="inline-flex"
+                  >
+                    <Sun size={15} strokeWidth={2.1} aria-hidden="true" />
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="app-moon"
+                    initial={reduceMotion ? { opacity: 0 } : { rotate: 60, scale: 0.7, opacity: 0 }}
+                    animate={reduceMotion ? { opacity: 1 } : { rotate: 0, scale: 1, opacity: 1 }}
+                    exit={reduceMotion ? { opacity: 0 } : { rotate: -60, scale: 0.7, opacity: 0 }}
+                    transition={iconTransition}
+                    className="inline-flex"
+                  >
+                    <Moon size={15} strokeWidth={2.1} aria-hidden="true" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </motion.button>
+
+            {engine.state === 'connected' && (
+              <motion.button
+                type="button"
+                onClick={engine.leaveRoom}
+                whileTap={{ scale: 0.97 }}
+                transition={{ duration: 0.15, ease: 'easeOut' }}
+                title="Leave room"
+                aria-label="Leave room"
+                style={{ WebkitTapHighlightColor: 'transparent' }}
+                className="btn-leave-room inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/12 hover:border-[#FF4F00]/60 dark:hover:border-[#FF5E1A]/60 hover:text-[#C83D00] dark:hover:text-[#FF5E1A] text-[#111214] dark:text-[#F5F4F0] w-9 sm:w-auto px-0 sm:ps-3 sm:pe-3.5 h-9 text-[12.5px] font-semibold cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              >
+                <LogOut size={14} strokeWidth={2} aria-hidden="true" />
+                <span className="hidden sm:inline">Leave room</span>
+              </motion.button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile-Only (< 640px) Full-Width Connected Peer Bar: zero truncation on 375px */}
+      {engine.state === 'connected' && (
+        <div
+          data-testid="mobile-peer-bar"
+          className="sm:hidden bg-white dark:bg-[#15171C] border-b border-[#E8E6DF] dark:border-white/10 px-4 py-2 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0 ${tier === 'full' ? 'animate-pulse' : ''}`}
+              aria-hidden="true"
+            />
+            <span className="text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] shrink-0">
+              Connected to
+            </span>
+            <span className="mobile-peer-name text-[12.5px] font-bold text-[#111214] dark:text-[#F5F4F0] break-words">
+              {engine.peerUsername}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleHeaderCodeCopy}
+            title="Copy room code"
+            aria-label={`Copy room code ${formattedCode}`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/12 px-2.5 py-1 font-mono-data text-[11.5px] font-bold text-[#111214] dark:text-[#F5F4F0] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+          >
+            <span>{formattedCode}</span>
+            <AnimatePresence initial={false} mode="popLayout">
+              <motion.span
+                key={copiedHeaderCode ? 'mob-copied' : 'mob-copy'}
+                initial={iconHidden}
+                animate={iconShown}
+                exit={iconHidden}
+                transition={iconTransition}
+                className="inline-flex items-center"
+              >
+                {copiedHeaderCode ? (
+                  <Check size={11} className="text-[#10B981]" aria-hidden="true" />
+                ) : (
+                  <Copy size={11} className="opacity-70" aria-hidden="true" />
+                )}
+              </motion.span>
+            </AnimatePresence>
+          </button>
+        </div>
+      )}
+
+      {/* Main Content: Pairing Lobby <-> Connected Workspace */}
+      <main className="flex-1 flex flex-col">
+        <AnimatePresence mode="wait">
+          {engine.state === 'connected' ? (
+            <ActiveRoomWorkspace
+              key="view-workspace"
+              tier={tier}
+              transfers={engine.transfers}
+              chatEntries={engine.chatEntries}
+              unreadChatCount={engine.unreadChatCount}
+              onClearUnreadChat={engine.clearUnreadChat}
+              onSendMessage={engine.sendMessage}
+              onFilesSelected={engine.handleQueueOrSendFiles}
+              onSendClipboard={engine.sendClipboard}
+              onPauseTransfer={engine.pauseTransfer}
+              onResumeTransfer={engine.resumeTransfer}
+              onCancelTransfer={engine.cancelTransfer}
+              onDownloadTransfer={engine.downloadTransfer}
+              onDownloadAllReady={engine.downloadAllReady}
+              onDismissTransfer={engine.dismissTransfer}
+              onShowToast={engine.showToast}
+            />
+          ) : (
+            <div key="view-lobby" className="flex-1 flex flex-col justify-between">
+              <PairingLobby
+                tier={tier}
+                state={engine.state}
+                roomCode={engine.roomCode}
+                myUsername={engine.myUsername}
+                joiningStageText={engine.joiningStageText}
+                telemetryText={engine.telemetryText}
+                errorMessage={engine.errorMessage}
+                onCreateRoom={engine.createRoom}
+                onJoinRoom={engine.joinRoom}
+                onUpdateUsername={engine.updateUsername}
+                onRandomizeUsername={engine.randomizeUsername}
+                onRenderQr={engine.renderQrIntoCanvas}
+                onCopyCode={engine.copyRoomCode}
+                onCopyLink={engine.copyRoomLink}
+                onStartScanner={engine.startScanner}
+                onStopScanner={engine.stopScanner}
+                extractRoomCode={engine.extractRoomCode}
+              />
+
+              {/* Compact Editorial App Footer */}
+              <footer className="border-t border-[#E8E6DF] dark:border-white/10 bg-white dark:bg-[#0E0F12] py-5 px-4">
+                <div className="max-w-[1520px] w-[94vw] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
+                    <span className="footer-credit">Developed by Ankit Patra for the community</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="footer-version font-mono-data">v0.8.0-beta</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4">
+                    <a
+                      href="/"
+                      className="footer-link text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
+                    >
+                      Home
+                    </a>
+                    {(
+                      [
+                        ['privacy', 'Privacy Policy'],
+                        ['fair-usage', 'Fair Usage'],
+                        ['disclaimer', 'Disclaimer'],
+                        ['changelog', 'Changelog'],
+                        ['contact', 'Contact'],
+                      ] as [DocTab, string][]
+                    ).map(([tab, label]) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => openDocModal(tab)}
+                        className="footer-link bg-transparent border-0 p-0 text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </footer>
+            </div>
+          )}
+        </AnimatePresence>
+      </main>
+
+      {/* Full-Window Magnetic Drag Overlay */}
+      <AnimatePresence>
+        {engine.isDraggingGlobal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+            className="fixed inset-0 z-[9990] bg-white/80 dark:bg-[#0E0F12]/80 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none"
+          >
+            <motion.div
+              initial={{ scale: 0.98, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.99, opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+              className="w-full max-w-lg rounded-3xl border-2 border-dashed border-[#FF3B6B] bg-white/95 dark:bg-[#15171C]/95 p-8 text-center flex flex-col items-center gap-3 shadow-2xl"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-[#FF3B6B]/10 text-[#FF3B6B] dark:text-[#FF4F7B] flex items-center justify-center">
+                <Upload size={24} aria-hidden="true" />
+              </div>
+              <div className="text-[1.25rem] font-extrabold text-[#111214] dark:text-[#F5F4F0]">
+                {engine.state === 'connected' ? 'Drop to send straight across' : 'Drop to queue files for pairing'}
+              </div>
+              <div className="text-[13.5px] text-[#52555C] dark:text-[#A1A3AA]">
+                {engine.state === 'connected'
+                  ? `Streaming directly to ${engine.peerUsername}.`
+                  : 'Queued files start streaming automatically once paired.'}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Active Transfer Leave Confirmation Dialog */}
+      <AnimatePresence>
+        {confirmLeaveHref && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="leave-confirm-title"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+            onClick={() => setConfirmLeaveHref(null)}
+            className="fixed inset-0 z-[9995] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.98, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.99, y: 4 }}
+              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 p-6 shadow-2xl"
+            >
+              <h2 id="leave-confirm-title" className="text-[1.15rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-2">
+                Leave during active transfer?
+              </h2>
+              <p className="text-[14px] text-[#52555C] dark:text-[#A1A3AA] m-0 mb-5 leading-relaxed">
+                A file is still streaming to {engine.peerUsername}. Leaving this page stops the direct browser transfer immediately.
+              </p>
+              <div className="flex items-center justify-end gap-3">
+                <motion.button
+                  ref={stayInRoomBtnRef}
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => setConfirmLeaveHref(null)}
+                  className="rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/15 px-4 py-2 text-[13px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                >
+                  Stay in room
+                </motion.button>
+                <a
+                  href={confirmLeaveHref}
+                  className="rounded-full bg-[#FF4F00] hover:bg-[#FF5E1A] text-[#111214] px-4 py-2 text-[13px] font-bold no-underline transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] focus-visible:ring-offset-2"
+                >
+                  Leave anyway
+                </a>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quiet Toast Feedback */}
+      <AnimatePresence>
+        {engine.toastMessage && (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
+            className="pinnpointt-toast visible fixed bottom-5 left-1/2 -translate-x-1/2 z-[9997] inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-4 py-2 text-[12.5px] font-semibold shadow-xl pointer-events-none"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
+            <span>{engine.toastMessage}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+export const AppShell: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
+  return (
+    <ThemeProvider>
+      <MotionConfig reducedMotion="user">
+        <AppContent initialRoomFromUrl={initialRoomFromUrl} />
+      </MotionConfig>
+    </ThemeProvider>
+  );
+};
