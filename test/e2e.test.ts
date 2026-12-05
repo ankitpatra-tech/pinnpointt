@@ -22,6 +22,7 @@ import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createServer, type ViteDevServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { inspectFileSafety } from '../src/lib/safety';
+import { getRtcConfiguration } from '../src/lib/webrtc/PeerConnection';
 import { handleContactRequest } from '../server/contact';
 
 const CHROME_PATH = fs.existsSync('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
@@ -129,7 +130,8 @@ function startSignalingServer(port: number): { httpServer: http.Server; wss: Web
 
         case 'offer':
         case 'answer':
-        case 'ice-candidate': {
+        case 'ice-candidate':
+        case 'ice-restart-request': {
           const code = peerRooms.get(ws);
           if (!code) return;
           const room = rooms.get(code);
@@ -180,6 +182,22 @@ async function run(): Promise<void> {
   const safeAssessment = inspectFileSafety('photo.png', 1024);
   if (safeAssessment.riskLevel !== 'safe') throw new Error('Flagged clean PNG as unsafe');
   console.log('✓ Verified client-side file safety triage engine (executables, double extensions, clean files).');
+
+  // Verify WebRTC STUN + TURN relay configuration
+  const rtcConfig = getRtcConfiguration();
+  const flattenedUrls = (rtcConfig.iceServers || []).flatMap((srv) =>
+    Array.isArray(srv.urls) ? srv.urls : [srv.urls]
+  );
+  if (
+    !flattenedUrls.some((u) => u.startsWith('stun:')) ||
+    !flattenedUrls.includes('turn:openrelay.metered.ca:443?transport=tcp') ||
+    rtcConfig.iceCandidatePoolSize !== 10 ||
+    rtcConfig.iceTransportPolicy !== 'all' ||
+    rtcConfig.bundlePolicy !== 'max-bundle'
+  ) {
+    throw new Error(`RTCConfiguration validation failed: ${JSON.stringify(rtcConfig)}`);
+  }
+  console.log('✓ Verified RTCConfiguration with STUN + OpenRelay TURN (UDP/TCP 443) fallback.');
 
   // 2. Start signaling + Contact API server in-process
   console.log('Starting signaling & contact API server on 127.0.0.1:8789...');

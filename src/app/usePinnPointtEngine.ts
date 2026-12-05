@@ -171,6 +171,9 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       clearTimeout(joinTimeoutRef.current);
       joinTimeoutRef.current = null;
     }
+    const isNegotiatingStage =
+      joiningStageRef.current === 'negotiating' || joiningStageRef.current === 'opening-channels';
+    const timeoutMs = isNegotiatingStage ? 32_000 : 18_000;
     joinTimeoutRef.current = setTimeout(() => {
       joinTimeoutRef.current = null;
       if (stateRef.current !== 'joining') return;
@@ -179,11 +182,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       } else if (joiningStageRef.current === 'joining-room') {
         setErrorMessage('Room not found. Check the code and ensure the other device is open.');
       } else {
-        setErrorMessage('Direct P2P connection was blocked by your network. Try the same Wi-Fi or hotspot.');
+        setErrorMessage(
+          'Connection timed out even with TURN relay fallback. Try switching networks or connecting both devices to the same Wi-Fi.',
+        );
       }
       cleanup();
       updateAppState('error');
-    }, 15_000);
+    }, timeoutMs);
   }, [cleanup, updateAppState]);
 
   const sendFilesInternal = useCallback(async (files: File[]) => {

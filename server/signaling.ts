@@ -312,6 +312,23 @@ function handleMessage(ws: WebSocket, raw: string): void {
       break;
     }
 
+    case 'ice-restart-request': {
+      const code = peerRooms.get(ws);
+      if (!code) {
+        sendJSON(ws, { type: 'error', message: 'Not in a room' });
+        return;
+      }
+      const room = rooms.get(code);
+      if (!room) return;
+      resetRoomExpiry(code);
+
+      const other = getOtherPeer(room, ws);
+      if (other) {
+        sendJSON(other, { type: 'ice-restart-request' });
+      }
+      break;
+    }
+
     case 'ping': {
       sendJSON(ws, { type: 'pong' });
       break;
