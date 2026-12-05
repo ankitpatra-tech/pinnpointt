@@ -68,6 +68,7 @@ async function resolveServerTurnServers(): Promise<CachedTurnResponse> {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ ttl: 86400 }),
+          signal: AbortSignal.timeout(2500),
         },
       );
       if (resp.ok) {
@@ -90,6 +91,7 @@ async function resolveServerTurnServers(): Promise<CachedTurnResponse> {
     try {
       const resp = await fetch(
         `https://${encodeURIComponent(meteredApp)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`,
+        { signal: AbortSignal.timeout(2500) },
       );
       if (resp.ok) {
         const data = (await resp.json()) as CachedTurnResponse['iceServers'];

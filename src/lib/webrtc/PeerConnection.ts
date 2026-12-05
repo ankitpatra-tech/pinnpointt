@@ -66,14 +66,10 @@ export const getRtcConfiguration = (extraTurnServers: RTCIceServer[] = []): RTCC
   )?.env;
 
   const iceServers: RTCIceServer[] = [
-    {
-      urls: [
-        'stun:stun.l.google.com:19302',
-        'stun:stun1.l.google.com:19302',
-        'stun:stun2.l.google.com:19302',
-        'stun:stun.cloudflare.com:3478',
-      ],
-    },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ];
 
   if (env?.VITE_TURN_URL) {
@@ -411,7 +407,14 @@ export class PeerManager {
 
       case 'peer-joined':
         // Avoid tearing down an active or in-progress connection if WS signaling reconnected mid-session.
-        if (this.pc && (this.pc.connectionState === 'connected' || this.pc.connectionState === 'connecting')) {
+        if (
+          this.pc &&
+          (this.pc.connectionState === 'connected' ||
+            this.pc.connectionState === 'connecting' ||
+            this.pc.iceConnectionState === 'checking' ||
+            this.pc.iceConnectionState === 'connected' ||
+            this.pc.iceConnectionState === 'completed')
+        ) {
           return;
         }
         if (this.pc && this.pc.signalingState !== 'stable' && this.pc.signalingState !== 'closed') {
@@ -549,7 +552,7 @@ export class PeerManager {
 
     const scheduleFailureError = () => {
       if (this.iceFailureTimer || !this.isActiveGeneration(gen)) return;
-      // Allow up to 7s for peer ICE restart / candidate checks before reporting error.
+      // Allow up to 12s for mobile/cross-network ICE restart & candidate checks before reporting error.
       this.iceFailureTimer = setTimeout(() => {
         this.iceFailureTimer = null;
         if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
@@ -561,7 +564,7 @@ export class PeerManager {
             : 'Direct P2P connection was blocked by network NAT or firewall (mobile cellular CGNAT / VPN / isolated Wi-Fi). Connect both devices to the same Wi-Fi or hotspot, or configure a Cloudflare/Metered TURN relay.';
           this.events.onError?.(new Error(msg));
         }
-      }, 7000);
+      }, 12000);
     };
 
     const handleIceFailureTransition = () => {
@@ -576,6 +579,7 @@ export class PeerManager {
           void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
         } else {
           this.iceRestartAttempts += 1;
+          this.remoteDescriptionSet = false;
           this.send({ type: 'ice-restart-request' });
           scheduleFailureError();
         }
@@ -675,6 +679,8 @@ export class PeerManager {
       if (!this.isActiveGeneration(gen) || this.pc !== pc || pc.signalingState !== 'stable') return;
       await pc.setLocalDescription(offer);
       if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+      // Buffer new-ufrag remote candidates until the peer's restarted answer arrives.
+      this.remoteDescriptionSet = false;
       if (pc.localDescription) {
         this.send({ type: 'offer', sdp: pc.localDescription.sdp });
       }
@@ -746,12 +752,10 @@ export class PeerManager {
     const answer = await pc.createAnswer();
     if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
     await pc.setLocalDescription(answer);
-    if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
-
-    await this.flushPendingCandidates(gen);
     if (!this.isActiveGeneration(gen) || this.pc !== pc || !pc.localDescription) return;
 
     this.send({ type: 'answer', sdp: pc.localDescription.sdp });
+    await this.flushPendingCandidates(gen);
   }
 
   /** Offerer: receive the answer and set it as remote description only in have-local-offer state. */
