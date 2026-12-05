@@ -1394,6 +1394,50 @@ async function run(): Promise<void> {
     }
     console.log('✓ Second 10 MB binary file completed & verified with zero stalls.');
 
+    // 12. Test Leave Room, New Room Re-Host, and Clean Re-Pairing (No SDP Race Conditions)
+    console.log('Step I: Testing leave room, re-host, and rapid re-pairing...');
+    await pageSender.bringToFront();
+    await pageSender.click('.btn-leave-room');
+    await pageSender.waitForSelector('.room-code-display .digit', { timeout: 10000 });
+    await pageSender.waitForFunction(
+      () => {
+        const digits = Array.from(document.querySelectorAll('.room-code-display .digit'));
+        const text = digits.map((d) => d.textContent?.trim() || '').join('');
+        return text.length === 6 && !text.includes('\u00B7');
+      },
+      { timeout: 10000, polling: 100 }
+    );
+    const secondRoomDigits = await pageSender.$$eval('.room-code-display .digit', (els) =>
+      els.map((el) => el.textContent?.trim() || '').join('')
+    );
+
+    await pageReceiver.bringToFront();
+    // Dismiss disconnect recovery screen via "Enter another code" and pair with the fresh room
+    await pageReceiver.waitForFunction(
+      () => Array.from(document.querySelectorAll('button')).some((b) => b.textContent?.includes('Enter another code')),
+      { timeout: 10000 }
+    );
+    await pageReceiver.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Enter another code')
+      ) as HTMLElement | undefined;
+      btn?.click();
+    });
+    await pageReceiver.waitForSelector('[data-testid="join-code-slot-0"]', { timeout: 5000 });
+    await pageReceiver.evaluate((code: string) => {
+      const slot0 = document.querySelector('[data-testid="join-code-slot-0"]') as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(slot0, code);
+      slot0.dispatchEvent(new Event('input', { bubbles: true }));
+    }, secondRoomDigits);
+    await pageReceiver.click('.btn-connect-room');
+
+    await Promise.all([
+      pageSender.waitForSelector('.status-dot.connected', { timeout: 20000 }),
+      pageReceiver.waitForSelector('.status-dot.connected', { timeout: 20000 }),
+    ]);
+    console.log(`✓ Re-paired cleanly into new room [${secondRoomDigits}] with zero SDP state errors.`);
+
     console.log('\n======================================================');
     console.log('✓ ALL TESTS PASSED:');
     console.log('  1. Custom usernames successfully set & exchanged.');

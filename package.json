@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "signal": "tsx server/signaling.ts",
+    "test": "tsx src/lib/qr/qr.test.ts && tsx test/transferController.test.ts && tsx test/signalingAdapter.test.ts && tsx test/privacyAndClipboard.test.ts",
     "test:qr": "tsx src/lib/qr/qr.test.ts",
     "test:e2e": "tsx test/e2e.test.ts"
   },

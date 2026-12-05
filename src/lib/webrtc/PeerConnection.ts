@@ -137,6 +137,8 @@ export class PeerManager {
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private remoteDescriptionSet = false;
   private isClosedManually = false;
+  private sessionGeneration = 0;
+  private signalingQueue: Promise<void> = Promise.resolve();
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
   private iceRestartAttempts = 0;
@@ -216,13 +218,15 @@ export class PeerManager {
    * peer joins.
    */
   createRoom(code?: string): Promise<string> {
+    this.sessionGeneration += 1;
+    this.signalingQueue = Promise.resolve();
     this.role = 'offerer';
     this.roomCode = (code || generateRoomCode()).replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
     this.pendingCandidates = [];
 
     return new Promise<string>((resolve, reject) => {
-      this.setupSignaling(true, resolve, reject);
+      this.setupSignaling(true, resolve, reject, this.sessionGeneration);
     });
   }
 
@@ -232,19 +236,23 @@ export class PeerManager {
    * respond with an answer.
    */
   joinRoom(code: string): Promise<void> {
+    this.sessionGeneration += 1;
+    this.signalingQueue = Promise.resolve();
     this.role = 'answerer';
     this.roomCode = code.replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
     this.pendingCandidates = [];
 
     return new Promise<void>((resolve, reject) => {
-      this.setupSignaling(false, () => resolve(), reject);
+      this.setupSignaling(false, () => resolve(), reject, this.sessionGeneration);
     });
   }
 
   /** Tear down the connection and all resources. */
   close(): void {
     this.isClosedManually = true;
+    this.sessionGeneration += 1;
+    this.signalingQueue = Promise.resolve();
     this.events = {}; // Detach event callbacks to prevent error transitions on intentional closure
 
     if (this.disconnectGraceTimer) {
@@ -282,25 +290,51 @@ export class PeerManager {
   }
 
   // -----------------------------------------------------------------------
-  // Signaling
+  // Signaling (Serialized & Generation-Guarded)
   // -----------------------------------------------------------------------
+
+  private isActiveGeneration(gen: number): boolean {
+    return !this.isClosedManually && gen === this.sessionGeneration;
+  }
+
+  private enqueueSignaling(
+    gen: number,
+    task: () => Promise<void>,
+    onTaskError?: (err: Error) => void,
+  ): Promise<void> {
+    const run = this.signalingQueue.then(async () => {
+      if (!this.isActiveGeneration(gen)) return;
+      await task();
+    });
+    this.signalingQueue = run.catch((err) => {
+      if (this.isActiveGeneration(gen) && onTaskError) {
+        onTaskError(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+    return run.catch(() => {});
+  }
 
   private setupSignaling(
     isCreate: boolean,
     onRoomReady: (code: string) => void,
     onFail: (err: Error) => void,
+    gen: number,
   ): void {
+    if (!this.isActiveGeneration(gen)) return;
     this.events.onStageChange?.('connecting-server', 'Connecting to server...');
 
     if (!this.adapter) {
       this.adapter = new HybridSignalingAdapter(this.signalingUrl, {
         onOpen: () => {
+          if (!this.isActiveGeneration(gen)) return;
           this.events.onStageChange?.('joining-room', 'Joining room...');
         },
         onMessage: (msg: SignalingMessage) => {
-          this.handleSignalingMessage(msg, onRoomReady, onFail);
+          if (!this.isActiveGeneration(gen)) return;
+          this.handleSignalingMessage(msg, onRoomReady, onFail, gen);
         },
         onError: (err: Error) => {
+          if (!this.isActiveGeneration(gen)) return;
           if (this.controlChannel && this.controlChannel.readyState === 'open') {
             console.log('[PeerConnection] Signaling error, but P2P WebRTC DataChannel is active.');
             return;
@@ -317,10 +351,12 @@ export class PeerManager {
           }
         },
         onClose: () => {
+          if (!this.isActiveGeneration(gen)) return;
           console.log('[PeerConnection] Signaling closed. WebRTC connectionState:', this.pc?.connectionState);
           // Signaling socket closure should NEVER terminate an active P2P session or an ongoing WebRTC ICE negotiation!
         },
         onFallback: (reason, mode) => {
+          if (!this.isActiveGeneration(gen)) return;
           console.log(`[PeerConnection] Hybrid signaling fallback: ${reason} (mode: ${mode})`);
         },
       });
@@ -329,6 +365,7 @@ export class PeerManager {
     this.adapter
       .connect(this.roomCode, isCreate)
       .catch((err) => {
+        if (!this.isActiveGeneration(gen)) return;
         onFail(err instanceof Error ? err : new Error(String(err)));
       });
   }
@@ -337,7 +374,10 @@ export class PeerManager {
     msg: SignalingMessage,
     onRoomReady: (code: string) => void,
     onFail: (err: Error) => void,
+    gen: number,
   ): void {
+    if (!this.isActiveGeneration(gen)) return;
+
     switch (msg.type) {
       case 'room-created':
         onRoomReady(msg.room ?? this.roomCode);
@@ -361,17 +401,23 @@ export class PeerManager {
         if (this.pc && (this.pc.connectionState === 'connected' || this.pc.connectionState === 'connecting')) {
           return;
         }
+        if (this.pc && this.pc.signalingState !== 'stable' && this.pc.signalingState !== 'closed') {
+          return;
+        }
         this.events.onStageChange?.('negotiating', 'Peer found, negotiating link...');
-        // A peer joined. If we are the offerer, start the WebRTC handshake.
+        // A peer joined. If we are the offerer, start or restart the WebRTC handshake sequentially.
         if (this.role === 'offerer') {
           if (this.pc && this.pc.signalingState !== 'closed') {
-            void this.performIceRestart();
+            void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
           } else {
-            this.startAsOfferer().catch((e) => {
-              const err = e instanceof Error ? e : new Error(String(e));
-              this.events.onError?.(err);
-              onFail(err);
-            });
+            void this.enqueueSignaling(
+              gen,
+              () => this.startAsOfferer(gen),
+              (err) => {
+                this.events.onError?.(err);
+                onFail(err);
+              },
+            );
           }
         }
         break;
@@ -379,32 +425,43 @@ export class PeerManager {
       case 'offer':
         this.events.onStageChange?.('negotiating', 'Peer found, negotiating link...');
         if (this.role === 'answerer' && msg.sdp) {
-          this.handleOffer(msg.sdp, onRoomReady).catch((e) => {
-            const err = e instanceof Error ? e : new Error(String(e));
-            this.events.onError?.(err);
-            onFail(err);
-          });
+          const sdp = msg.sdp;
+          void this.enqueueSignaling(
+            gen,
+            () => this.handleOffer(sdp, onRoomReady, gen),
+            (err) => {
+              this.events.onError?.(err);
+              onFail(err);
+            },
+          );
         }
         break;
 
       case 'ice-restart-request':
         if (this.role === 'offerer' && this.pc && this.pc.signalingState !== 'closed') {
-          void this.performIceRestart();
+          void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
         }
         break;
 
       case 'answer':
         if (this.role === 'offerer' && msg.sdp) {
-          this.handleAnswer(msg.sdp).catch((e) => {
-            const err = e instanceof Error ? e : new Error(String(e));
-            this.events.onError?.(err);
-          });
+          const sdp = msg.sdp;
+          void this.enqueueSignaling(
+            gen,
+            () => this.handleAnswer(sdp, gen),
+            (err) => {
+              this.events.onError?.(err);
+            },
+          );
         }
         break;
 
       case 'ice-candidate':
         if (msg.candidate) {
-          this.addIceCandidate(msg.candidate);
+          const candidate = msg.candidate;
+          void this.enqueueSignaling(gen, async () => {
+            await this.addIceCandidate(candidate, gen);
+          });
         }
         break;
 
@@ -455,7 +512,7 @@ export class PeerManager {
     });
   }
 
-  private createPeerConnection(): RTCPeerConnection {
+  private createPeerConnection(gen: number): RTCPeerConnection {
     this.remoteDescriptionSet = false;
     this.iceRestartAttempts = 0;
     this.localCandidateTypes.clear();
@@ -471,13 +528,13 @@ export class PeerManager {
     };
 
     const scheduleFailureError = () => {
-      if (this.iceFailureTimer || this.isClosedManually) return;
+      if (this.iceFailureTimer || !this.isActiveGeneration(gen)) return;
       // Allow up to 6s for TURN relay allocation / peer ICE restart before reporting failure.
       this.iceFailureTimer = setTimeout(() => {
         this.iceFailureTimer = null;
-        if (this.isClosedManually || !this.pc) return;
-        const st = this.pc.connectionState;
-        const iceSt = this.pc.iceConnectionState;
+        if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+        const st = pc.connectionState;
+        const iceSt = pc.iceConnectionState;
         if (st === 'failed' || iceSt === 'failed') {
           this.events.onError?.(
             new Error(
@@ -489,6 +546,7 @@ export class PeerManager {
     };
 
     pc.addEventListener('icecandidate', (event) => {
+      if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
       if (event.candidate) {
         const typ = extractCandidateType(event.candidate.candidate);
         if (typ) {
@@ -500,6 +558,7 @@ export class PeerManager {
     });
 
     pc.addEventListener('connectionstatechange', () => {
+      if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
       console.log(`[PeerConnection] Connection state: ${pc.connectionState}`);
       switch (pc.connectionState) {
         case 'connecting':
@@ -521,7 +580,8 @@ export class PeerManager {
           if (!this.disconnectGraceTimer) {
             this.disconnectGraceTimer = setTimeout(() => {
               this.disconnectGraceTimer = null;
-              if (this.pc && this.pc.connectionState === 'disconnected') {
+              if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+              if (pc.connectionState === 'disconnected') {
                 console.log('[PeerConnection] Connection remained disconnected after grace period');
                 this.events.onDisconnected?.();
               }
@@ -532,7 +592,7 @@ export class PeerManager {
           this.emitTelemetry();
           if (this.iceRestartAttempts < 2) {
             if (this.role === 'offerer') {
-              void this.performIceRestart();
+              void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
             } else {
               // Answerer asks offerer to renegotiate ICE with relay fallback instead of dying immediately
               this.iceRestartAttempts += 1;
@@ -555,13 +615,14 @@ export class PeerManager {
     });
 
     pc.addEventListener('iceconnectionstatechange', () => {
+      if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
       this.emitTelemetry();
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         clearFailureTimers();
       } else if (pc.iceConnectionState === 'failed') {
         if (this.iceRestartAttempts < 2) {
           if (this.role === 'offerer') {
-            void this.performIceRestart();
+            void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
           } else {
             this.iceRestartAttempts += 1;
             this.send({ type: 'ice-restart-request' });
@@ -578,17 +639,21 @@ export class PeerManager {
     return pc;
   }
 
-  private async performIceRestart(): Promise<void> {
-    if (this.isClosedManually || !this.pc || this.pc.signalingState === 'closed') return;
+  private async performIceRestart(gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen) || !this.pc) return;
+    const pc = this.pc;
+    if (pc.signalingState === 'closed' || pc.signalingState !== 'stable') return;
     if (this.iceRestartAttempts >= 2) return;
     this.iceRestartAttempts += 1;
     console.warn(`[PeerConnection] Attempting ICE restart (#${this.iceRestartAttempts}) with TURN fallback...`);
     try {
-      this.pc.restartIce();
-      const offer = await this.pc.createOffer({ iceRestart: true });
-      await this.pc.setLocalDescription(offer);
-      if (this.pc?.localDescription) {
-        this.send({ type: 'offer', sdp: this.pc.localDescription.sdp });
+      pc.restartIce();
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (!this.isActiveGeneration(gen) || this.pc !== pc || pc.signalingState !== 'stable') return;
+      await pc.setLocalDescription(offer);
+      if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+      if (pc.localDescription) {
+        this.send({ type: 'offer', sdp: pc.localDescription.sdp });
       }
     } catch {
       // Errors handled by connectionstatechange / watchdog
@@ -596,9 +661,10 @@ export class PeerManager {
   }
 
   /** Offerer: create dedicated control (ordered) & file (unordered reliable) channels -> create offer. */
-  private async startAsOfferer(): Promise<void> {
+  private async startAsOfferer(gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen)) return;
     this.hasNotifiedChannels = false;
-    const pc = this.createPeerConnection();
+    const pc = this.createPeerConnection(gen);
 
     // Lane 1: Control channel (ordered JSON only — chat, offers, pause/resume/cancel, done)
     const controlDc = pc.createDataChannel(CONTROL_CHANNEL_LABEL, { ordered: true });
@@ -609,22 +675,28 @@ export class PeerManager {
     this.setupFileChannel(fileDc);
 
     const offer = await pc.createOffer();
+    if (!this.isActiveGeneration(gen) || this.pc !== pc || pc.signalingState !== 'stable') return;
     await pc.setLocalDescription(offer);
+    if (!this.isActiveGeneration(gen) || this.pc !== pc || !pc.localDescription) return;
 
-    this.send({ type: 'offer', sdp: pc.localDescription!.sdp });
+    this.send({ type: 'offer', sdp: pc.localDescription.sdp });
   }
 
   /** Answerer: receive offer -> reuse existing PeerConnection on ICE restart or attach channels -> send answer. */
   private async handleOffer(
     sdp: string,
     onReady: (code: string) => void,
+    gen: number,
   ): Promise<void> {
+    if (!this.isActiveGeneration(gen)) return;
     const isRenegotiation = Boolean(this.pc && this.pc.signalingState !== 'closed' && this.remoteDescriptionSet);
-    const pc = isRenegotiation ? this.pc! : this.createPeerConnection();
+    const pc = isRenegotiation ? this.pc! : this.createPeerConnection(gen);
+    if (pc.signalingState === 'closed') return;
 
     if (!isRenegotiation) {
       this.hasNotifiedChannels = false;
       pc.addEventListener('datachannel', (event) => {
+        if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
         if (event.channel.label === CONTROL_CHANNEL_LABEL) {
           this.setupControlChannel(event.channel);
           onReady(this.roomCode);
@@ -634,48 +706,103 @@ export class PeerManager {
       });
     }
 
+    if (pc.signalingState === 'have-local-offer') {
+      console.warn('[PeerConnection] Recovering from offer glare via rollback before applying remote offer.');
+      await pc.setLocalDescription({ type: 'rollback' });
+      if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+    } else if (pc.signalingState !== 'stable') {
+      console.warn(`[PeerConnection] Ignoring remote offer in state "${pc.signalingState}".`);
+      return;
+    }
+
     await pc.setRemoteDescription({ type: 'offer', sdp });
+    if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
     this.remoteDescriptionSet = true;
 
     const answer = await pc.createAnswer();
+    if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
     await pc.setLocalDescription(answer);
-    this.flushPendingCandidates();
+    if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
 
-    this.send({ type: 'answer', sdp: pc.localDescription!.sdp });
+    await this.flushPendingCandidates(gen);
+    if (!this.isActiveGeneration(gen) || this.pc !== pc || !pc.localDescription) return;
+
+    this.send({ type: 'answer', sdp: pc.localDescription.sdp });
   }
 
-  /** Offerer: receive the answer and set it as remote description. */
-  private async handleAnswer(sdp: string): Promise<void> {
-    if (!this.pc) return;
-    await this.pc.setRemoteDescription({ type: 'answer', sdp });
+  /** Offerer: receive the answer and set it as remote description only in have-local-offer state. */
+  private async handleAnswer(sdp: string, gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen) || !this.pc) return;
+    const pc = this.pc;
+
+    if (pc.signalingState === 'closed') {
+      console.warn('[PeerConnection] Ignoring remote answer: peer connection is closed.');
+      return;
+    }
+
+    if (pc.signalingState !== 'have-local-offer') {
+      console.warn(
+        `[PeerConnection] Ignoring stale or duplicate remote answer in state "${pc.signalingState}".`,
+      );
+      return;
+    }
+
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+    if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
     this.remoteDescriptionSet = true;
-    this.flushPendingCandidates();
+    await this.flushPendingCandidates(gen);
   }
 
   // -----------------------------------------------------------------------
   // ICE candidates
   // -----------------------------------------------------------------------
 
-  private addIceCandidate(candidate: RTCIceCandidateInit): void {
+  private async addIceCandidate(candidate: RTCIceCandidateInit, gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen)) return;
     const typ = extractCandidateType(candidate.candidate);
     if (typ) {
       this.remoteCandidateTypes.add(typ);
       this.emitTelemetry();
     }
-    if (!this.pc || !this.remoteDescriptionSet || (this.role === 'answerer' && !this.pc.localDescription)) {
+    const pc = this.pc;
+    if (
+      !pc ||
+      pc.signalingState === 'closed' ||
+      !this.remoteDescriptionSet ||
+      !pc.remoteDescription ||
+      (this.role === 'answerer' && !pc.localDescription)
+    ) {
       this.pendingCandidates.push(candidate);
       return;
     }
-    this.pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {
+    try {
+      await pc.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch {
       // Non-fatal — candidate may arrive for an already-completed negotiation.
-    });
+    }
   }
 
-  private flushPendingCandidates(): void {
-    for (const c of this.pendingCandidates) {
-      this.pc?.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+  private async flushPendingCandidates(gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen) || !this.pc || this.pc.signalingState === 'closed') {
+      this.pendingCandidates = [];
+      return;
     }
+    const queued = [...this.pendingCandidates];
     this.pendingCandidates = [];
+    for (const c of queued) {
+      if (
+        !this.isActiveGeneration(gen) ||
+        !this.pc ||
+        (this.pc.signalingState as RTCSignalingState) === 'closed'
+      ) {
+        break;
+      }
+      try {
+        await this.pc.addIceCandidate(new RTCIceCandidate(c));
+      } catch {
+        // Ignore stale candidates
+      }
+    }
   }
 
   // -----------------------------------------------------------------------

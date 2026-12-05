@@ -87,6 +87,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragCounterRef = useRef<number>(0);
   const qrScannerRef = useRef<QRScannerSession | null>(null);
+  const sessionGenRef = useRef<number>(0);
 
   const updateAppState = useCallback((next: AppConnectionState) => {
     stateRef.current = next;
@@ -121,6 +122,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   }, []);
 
   const cleanup = useCallback(() => {
+    sessionGenRef.current += 1;
     if (disposeFileReceiverRef.current) {
       disposeFileReceiverRef.current();
       disposeFileReceiverRef.current = null;
@@ -604,14 +606,20 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
 
   const createRoom = useCallback(async () => {
     cleanup();
+    const myGen = sessionGenRef.current;
     updateAppState('creating');
     joiningStageRef.current = 'connecting-server';
     setJoiningStageText('Waiting for your other device...');
     setTelemetryText('Direct browser channel');
 
     try {
+      const peer = new PeerManager(SIGNAL_URL);
+      peerRef.current = peer;
+
+      const isCurrent = () => myGen === sessionGenRef.current && peerRef.current === peer;
       const events: PeerEvents = {
         onStageChange: (stage, label) => {
+          if (!isCurrent()) return;
           joiningStageRef.current = stage;
           setJoiningStageText(label);
           if ((stage === 'negotiating' || stage === 'opening-channels') && stateRef.current === 'creating') {
@@ -621,8 +629,12 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
             armJoinWatchdog();
           }
         },
-        onTelemetry: (line) => setTelemetryText(line),
+        onTelemetry: (line) => {
+          if (!isCurrent()) return;
+          setTelemetryText(line);
+        },
         onConnected: () => {
+          if (!isCurrent()) return;
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -632,6 +644,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           }
         },
         onDisconnected: () => {
+          if (!isCurrent()) return;
           if (stateRef.current === 'connected') {
             setErrorMessage('The direct connection ended because the other device left the room.');
             cleanup();
@@ -639,6 +652,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           }
         },
         onError: (err: Error) => {
+          if (!isCurrent()) return;
           if (stateRef.current === 'connected') return;
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
@@ -650,16 +664,18 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         },
       };
 
-      const peer = new PeerManager(SIGNAL_URL, events);
-      peerRef.current = peer;
+      peer.setEvents(events);
       const code = await peer.createRoom();
+      if (!isCurrent()) return;
       roomCodeRef.current = code;
       setRoomCode(code);
 
       peer.onChannelsReady((ctrl, fCh) => {
+        if (!isCurrent()) return;
         attachDataChannel(ctrl, fCh);
       });
     } catch (e) {
+      if (myGen !== sessionGenRef.current) return;
       setErrorMessage(e instanceof Error ? e.message : 'Failed to create room.');
       updateAppState('error');
     }
@@ -667,6 +683,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
 
   const joinRoom = useCallback(async (rawCode: string) => {
     cleanup();
+    const myGen = sessionGenRef.current;
     const cleanCode = rawCode.replace(/\s+/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     roomCodeRef.current = cleanCode;
     setRoomCode(cleanCode);
@@ -677,14 +694,23 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     armJoinWatchdog();
 
     try {
+      const peer = new PeerManager(SIGNAL_URL);
+      peerRef.current = peer;
+
+      const isCurrent = () => myGen === sessionGenRef.current && peerRef.current === peer;
       const events: PeerEvents = {
         onStageChange: (stage, label) => {
+          if (!isCurrent()) return;
           joiningStageRef.current = stage;
           setJoiningStageText(label);
           if (stateRef.current === 'joining') armJoinWatchdog();
         },
-        onTelemetry: (line) => setTelemetryText(line),
+        onTelemetry: (line) => {
+          if (!isCurrent()) return;
+          setTelemetryText(line);
+        },
         onConnected: () => {
+          if (!isCurrent()) return;
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -694,6 +720,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           }
         },
         onDisconnected: () => {
+          if (!isCurrent()) return;
           if (stateRef.current === 'connected') {
             setErrorMessage('The direct connection ended because the other device left the room.');
             cleanup();
@@ -701,6 +728,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           }
         },
         onError: (err: Error) => {
+          if (!isCurrent()) return;
           if (stateRef.current === 'connected') return;
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
@@ -712,14 +740,15 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         },
       };
 
-      const peer = new PeerManager(SIGNAL_URL, events);
-      peerRef.current = peer;
+      peer.setEvents(events);
       peer.onChannelsReady((ctrl, fCh) => {
+        if (!isCurrent()) return;
         attachDataChannel(ctrl, fCh);
       });
 
       await peer.joinRoom(cleanCode);
     } catch (e) {
+      if (myGen !== sessionGenRef.current) return;
       if (joinTimeoutRef.current) {
         clearTimeout(joinTimeoutRef.current);
         joinTimeoutRef.current = null;

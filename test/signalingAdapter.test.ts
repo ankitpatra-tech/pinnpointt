@@ -1,8 +1,10 @@
 import {
   HybridSignalingAdapter,
   ServerlessSignalingAdapter,
-  WebSocketSignalingAdapter,
+  type SignalingAdapter,
+  type SignalingMessage,
 } from '../src/lib/webrtc/signalingAdapter';
+import { PeerManager } from '../src/lib/webrtc/PeerConnection';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -79,6 +81,153 @@ async function run() {
 
   hybrid.close();
   console.log('✓ HybridSignalingAdapter 300ms fallback to serverless verified');
+
+  // 3. Test PeerManager SDP signaling state guards, serialized queue & stale answer tolerance
+  console.log('Test 3: PeerManager SDP state guards & duplicate/stale answer handling');
+  let remoteAnswerCalls = 0;
+  let errorCount = 0;
+
+  class MockDataChannel {
+    label: string;
+    readyState: RTCDataChannelState = 'open';
+    binaryType: BinaryType = 'arraybuffer';
+    private listeners = new Map<string, Array<() => void>>();
+    constructor(label: string) {
+      this.label = label;
+    }
+    addEventListener(type: string, cb: () => void) {
+      const list = this.listeners.get(type) || [];
+      list.push(cb);
+      this.listeners.set(type, list);
+    }
+    close() {
+      this.readyState = 'closed';
+    }
+  }
+
+  class MockRTCPeerConnection {
+    signalingState: RTCSignalingState = 'stable';
+    connectionState: RTCPeerConnectionState = 'new';
+    iceConnectionState: RTCIceConnectionState = 'new';
+    localDescription: RTCSessionDescription | null = null;
+    remoteDescription: RTCSessionDescription | null = null;
+    private listeners = new Map<string, Array<(e?: unknown) => void>>();
+
+    addEventListener(type: string, cb: (e?: unknown) => void) {
+      const list = this.listeners.get(type) || [];
+      list.push(cb);
+      this.listeners.set(type, list);
+    }
+    createDataChannel(label: string) {
+      return new MockDataChannel(label) as unknown as RTCDataChannel;
+    }
+    async createOffer() {
+      await new Promise((r) => setTimeout(r, 15));
+      return { type: 'offer' as RTCSdpType, sdp: 'v=0 mock-offer' };
+    }
+    async createAnswer() {
+      return { type: 'answer' as RTCSdpType, sdp: 'v=0 mock-answer' };
+    }
+    async setLocalDescription(desc: RTCSessionDescriptionInit) {
+      await new Promise((r) => setTimeout(r, 15));
+      this.localDescription = desc as RTCSessionDescription;
+      this.signalingState = desc.type === 'offer' ? 'have-local-offer' : 'stable';
+    }
+    async setRemoteDescription(desc: RTCSessionDescriptionInit) {
+      if (desc.type === 'answer') {
+        remoteAnswerCalls += 1;
+        if (this.signalingState !== 'have-local-offer') {
+          throw new Error(
+            `Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': Failed to set remote answer sdp: Called in wrong state: ${this.signalingState}`,
+          );
+        }
+        this.remoteDescription = desc as RTCSessionDescription;
+        this.signalingState = 'stable';
+      } else if (desc.type === 'offer') {
+        this.remoteDescription = desc as RTCSessionDescription;
+        this.signalingState = 'have-remote-offer';
+      }
+    }
+    async addIceCandidate() {}
+    restartIce() {}
+    close() {
+      this.signalingState = 'closed';
+      this.connectionState = 'closed';
+    }
+  }
+
+  const prevRtc = globalThis.RTCPeerConnection;
+  const prevCand = globalThis.RTCIceCandidate;
+  globalThis.RTCPeerConnection = MockRTCPeerConnection as unknown as typeof RTCPeerConnection;
+  globalThis.RTCIceCandidate = function (c: RTCIceCandidateInit) {
+    return c;
+  } as unknown as typeof RTCIceCandidate;
+
+  try {
+    const mockAdapter: SignalingAdapter = {
+      mode: 'websocket',
+      connect: async () => {},
+      send: () => {},
+      close: () => {},
+    };
+    const peer2 = new PeerManager(
+      'ws://mock',
+      {
+        onError: () => {
+          errorCount += 1;
+        },
+      },
+      mockAdapter,
+    );
+    const pmAny = peer2 as unknown as {
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      sessionGeneration: number;
+    };
+
+    const createPromise = peer2.createRoom('RACE01');
+    await Promise.resolve();
+    const gen = pmAny.sessionGeneration;
+    let resolvedCode = '';
+    pmAny.handleSignalingMessage(
+      { type: 'room-created', room: 'RACE01' },
+      (c) => {
+        resolvedCode = c;
+      },
+      () => {},
+      gen,
+    );
+    assert(resolvedCode === 'RACE01', 'Room code should match');
+    void createPromise;
+
+    // Trigger peer-joined and IMMEDIATELY fire two overlapping answers before async offer finishes
+    pmAny.handleSignalingMessage({ type: 'peer-joined', room: 'RACE01' }, () => {}, () => {}, gen);
+    pmAny.handleSignalingMessage({ type: 'answer', sdp: 'v=0 answer-1' }, () => {}, () => {}, gen);
+    pmAny.handleSignalingMessage({ type: 'answer', sdp: 'v=0 answer-2-duplicate-in-stable' }, () => {}, () => {}, gen);
+
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert(remoteAnswerCalls === 1, `Expected exactly 1 setRemoteDescription(answer), got ${remoteAnswerCalls}`);
+    assert(errorCount === 0, `Expected 0 onError triggers on duplicate answer in stable state, got ${errorCount}`);
+
+    // Now send a third late answer well after state is stable
+    pmAny.handleSignalingMessage({ type: 'answer', sdp: 'v=0 answer-3-late' }, () => {}, () => {}, gen);
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert(remoteAnswerCalls === 1, `Late answer in stable state must be ignored, got ${remoteAnswerCalls}`);
+    assert(errorCount === 0, `Late answer must not emit onError, got ${errorCount}`);
+
+    // After closing or starting a new room, stale generation messages must be ignored
+    peer2.close();
+    pmAny.handleSignalingMessage({ type: 'peer-joined', room: 'RACE01' }, () => {}, () => {}, gen);
+    pmAny.handleSignalingMessage({ type: 'answer', sdp: 'v=0 answer-4-closed' }, () => {}, () => {}, gen);
+    await new Promise((r) => setTimeout(r, 30));
+    assert(remoteAnswerCalls === 1 && errorCount === 0, 'Closed/stale generation events must be ignored');
+
+    console.log('✓ PeerManager serialized queue and stale-answer guards verified');
+  } finally {
+    globalThis.RTCPeerConnection = prevRtc;
+    globalThis.RTCIceCandidate = prevCand;
+  }
 
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');
   process.exit(0);
