@@ -783,7 +783,6 @@ export class PeerManager {
           void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
         } else {
           this.iceRestartAttempts += 1;
-          this.remoteDescriptionSet = false;
           this.send({ type: 'ice-restart-request' });
           scheduleFailureError();
         }

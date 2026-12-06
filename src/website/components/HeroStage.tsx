@@ -190,7 +190,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               }`}
               aria-hidden="true"
             />
-            <span>Zero-Login Encrypted Device Bridge · Direct &amp; private · Open Source v1.0.0</span>
+            <span>Free forever · Zero-Login Encrypted Device Bridge · Open Source v1.0.0</span>
           </p>
 
           <EditorialHeading

@@ -26,6 +26,7 @@ interface PairingLobbyProps {
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onRetryConnection: () => void;
+  onOpenSettings?: () => void;
   onUpdateUsername: (name: string) => void;
   onRandomizeUsername: () => void;
   onRenderQr: (canvas: HTMLCanvasElement, code: string) => void;
@@ -52,6 +53,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
   onCreateRoom,
   onJoinRoom,
   onRetryConnection,
+  onOpenSettings,
   onUpdateUsername,
   onRandomizeUsername,
   onRenderQr,
@@ -411,6 +413,11 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                 <p className="text-[14px] text-[#52555C] dark:text-[#A1A3AA] m-0 leading-relaxed">
                   {errorMessage}
                 </p>
+                {telemetryText && telemetryText.includes('ICE:') && (
+                  <p className="font-mono-data text-[11.5px] text-[#52555C] dark:text-[#A1A3AA] m-0 pt-1">
+                    {telemetryText}
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                 <motion.button
@@ -446,6 +453,15 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                 >
                   Enter another code
                 </motion.button>
+                {onOpenSettings && errorMessage.toLowerCase().includes('turn') && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="w-full text-[12.5px] font-semibold text-[#2546FF] dark:text-[#6B8AFF] bg-transparent border-0 pt-1 cursor-pointer hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
+                  >
+                    Add free 20 GB relay in Settings
+                  </button>
+                )}
               </div>
             </motion.div>
           ) : state === 'joining' ? (

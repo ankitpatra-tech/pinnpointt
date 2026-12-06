@@ -359,6 +359,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                 onCreateRoom={engine.createRoom}
                 onJoinRoom={engine.joinRoom}
                 onRetryConnection={engine.retryConnection}
+                onOpenSettings={() => setSettingsOpen(true)}
                 onUpdateUsername={engine.updateUsername}
                 onRandomizeUsername={engine.randomizeUsername}
                 onRenderQr={engine.renderQrIntoCanvas}
