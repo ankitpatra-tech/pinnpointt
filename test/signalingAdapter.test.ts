@@ -341,6 +341,98 @@ async function run() {
     hostPeer.close();
     guestPeer.close();
     console.log('✓ Built-in E2E-encrypted WebSocket relay fallback (ECDH + AES-GCM) verified');
+
+    // 5. Verify replacing an active stale RTCPeerConnection + DataChannels does not fire onDisconnected
+    let disconnectCount = 0;
+    let errorCount2 = 0;
+    let relayConnected2 = false;
+    const staleDcHandlers = new Map<string, Array<(e?: unknown) => void>>();
+    const fakeStaleDc = {
+      label: 'control',
+      binaryType: 'arraybuffer',
+      readyState: 'connecting',
+      addEventListener: (t: string, fn: (e?: unknown) => void) => {
+        const list = staleDcHandlers.get(t) || [];
+        list.push(fn);
+        staleDcHandlers.set(t, list);
+      },
+    } as unknown as RTCDataChannel;
+
+    let peerAOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let peerBOnMsg: ((m: SignalingMessage) => void) | null = null;
+    const peerA = new PeerManager(
+      'ws://mock',
+      {
+        onConnected: () => {
+          relayConnected2 = true;
+        },
+        onDisconnected: () => {
+          disconnectCount += 1;
+        },
+        onError: () => {
+          errorCount2 += 1;
+        },
+      },
+      {
+        mode: 'websocket',
+        connect: async () => {},
+        send: (m) => setTimeout(() => peerBOnMsg?.(m), 5),
+        close: () => {},
+      },
+    );
+    const peerB = new PeerManager(
+      'ws://mock',
+      {},
+      {
+        mode: 'websocket',
+        connect: async () => {},
+        send: (m) => setTimeout(() => peerAOnMsg?.(m), 5),
+        close: () => {},
+      },
+    );
+
+    const peerAAny = peerA as unknown as {
+      sessionGeneration: number;
+      setupControlChannel: (dc: RTCDataChannel) => void;
+      setupFileChannel: (dc: RTCDataChannel) => void;
+      pc: { close: () => void } | null;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      activateWsRelayFallback: (g: number) => Promise<void>;
+    };
+    const peerBAny = peerB as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+    };
+
+    void peerA.createRoom('REL002');
+    void peerB.joinRoom('REL002');
+    const gA = peerAAny.sessionGeneration;
+    const gB = peerBAny.sessionGeneration;
+    peerAOnMsg = (m) => peerAAny.handleSignalingMessage(m, () => {}, () => {}, gA);
+    peerBOnMsg = (m) => peerBAny.handleSignalingMessage(m, () => {}, () => {}, gB);
+
+    // Simulate stalled Offerer channels before relay switchover
+    peerAAny.setupControlChannel(fakeStaleDc);
+    peerAAny.setupFileChannel(fakeStaleDc);
+    peerAAny.pc = {
+      close: () => {
+        setTimeout(() => {
+          for (const fn of staleDcHandlers.get('error') || []) fn({ error: new Error('User-Initiated Abort') });
+          for (const fn of staleDcHandlers.get('close') || []) fn({});
+        }, 5);
+      },
+    };
+
+    await peerAAny.activateWsRelayFallback(gA);
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert(relayConnected2, 'Relay should connect cleanly after replacing stale WebRTC channels');
+    assert(disconnectCount === 0, `Stale WebRTC DataChannel close must not fire onDisconnected (got ${disconnectCount})`);
+    assert(errorCount2 === 0, `Stale WebRTC DataChannel error must not fire onError (got ${errorCount2})`);
+
+    peerA.close();
+    peerB.close();
+    console.log('✓ Stale WebRTC DataChannel close/error isolation during relay switchover verified');
   }
 
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');

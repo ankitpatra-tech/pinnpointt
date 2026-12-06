@@ -432,6 +432,7 @@ export class PeerManager {
   private relayFileChannel: RelayedDataChannel | null = null;
   private relayRecvChain: Promise<void> = Promise.resolve();
   private relayOnReady: ((code: string) => void) | null = null;
+  private relayPeerLeftTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(signalingUrl: string, events?: PeerEvents, adapter?: SignalingAdapter) {
     this.signalingUrl = signalingUrl;
@@ -717,7 +718,14 @@ export class PeerManager {
       }
 
       case 'peer-joined':
-        // Avoid tearing down an active or in-progress connection if WS signaling reconnected mid-session.
+        if (this.relayPeerLeftTimer) {
+          clearTimeout(this.relayPeerLeftTimer);
+          this.relayPeerLeftTimer = null;
+        }
+        // Avoid tearing down an active relay or WebRTC session if WS signaling reconnected mid-session.
+        if (this.isRelayFallbackActive || this.hasNotifiedChannels) {
+          return;
+        }
         if (
           this.pc &&
           (this.pc.connectionState === 'connected' ||
@@ -804,6 +812,10 @@ export class PeerManager {
         break;
 
       case 'relay-packet':
+        if (this.relayPeerLeftTimer) {
+          clearTimeout(this.relayPeerLeftTimer);
+          this.relayPeerLeftTimer = null;
+        }
         if (typeof msg.iv === 'string' && typeof msg.data === 'string') {
           const lane = msg.lane === 'file' ? 'file' : 'control';
           const ivB64 = msg.iv;
@@ -816,9 +828,16 @@ export class PeerManager {
 
       case 'peer-left':
         if (this.isRelayFallbackActive) {
-          this.relayControlChannel?.close();
-          this.relayFileChannel?.close();
-          this.events.onDisconnected?.();
+          if (!this.relayPeerLeftTimer) {
+            // Brief 4s grace window in case the peer's mobile WebSocket is auto-reconnecting.
+            this.relayPeerLeftTimer = setTimeout(() => {
+              this.relayPeerLeftTimer = null;
+              if (!this.isActiveGeneration(gen) || !this.isRelayFallbackActive) return;
+              this.relayControlChannel?.close();
+              this.relayFileChannel?.close();
+              this.events.onDisconnected?.();
+            }, 4000);
+          }
           return;
         }
         if (this.controlChannel && this.controlChannel.readyState === 'open') {
@@ -950,6 +969,10 @@ export class PeerManager {
     this.relayAesKey = null;
     this.pendingRemoteRelayKey = null;
     this.relayRecvChain = Promise.resolve();
+    if (this.relayPeerLeftTimer) {
+      clearTimeout(this.relayPeerLeftTimer);
+      this.relayPeerLeftTimer = null;
+    }
     try {
       this.relayControlChannel?.close();
     } catch {}
@@ -1063,14 +1086,8 @@ export class PeerManager {
     this.relayAesKey = derivedKey;
     this.isRelayFallbackActive = true;
 
-    // Tear down stalled WebRTC PeerConnection without triggering onDisconnected
     const stalePc = this.pc;
     this.pc = null;
-    if (stalePc) {
-      try {
-        stalePc.close();
-      } catch {}
-    }
 
     const encryptAndDispatch = async (
       lane: 'control' | 'file',
@@ -1100,9 +1117,16 @@ export class PeerManager {
     this.relayControlChannel = ctrl;
     this.relayFileChannel = file;
 
+    // Attach replacement relay channels BEFORE closing stalePc so old DataChannel close events are ignored.
     this.hasNotifiedChannels = false;
     this.setupControlChannel(ctrl as unknown as RTCDataChannel);
     this.setupFileChannel(file as unknown as RTCDataChannel);
+
+    if (stalePc) {
+      try {
+        stalePc.close();
+      } catch {}
+    }
 
     this.connectionType = 'relayed';
     this.events.onConnectionTypeChange?.('relayed', this.usingCustomRelay);
@@ -1517,7 +1541,7 @@ export class PeerManager {
     this.controlChannel = dc;
 
     const onOpen = () => {
-      this.controlChannel = dc;
+      if (this.controlChannel !== dc) return;
       this.emitTelemetry();
       this.maybeNotifyConnected();
     };
@@ -1529,10 +1553,11 @@ export class PeerManager {
     }
 
     dc.addEventListener('close', () => {
-      console.log('[PeerConnection] Control DataChannel closed');
-      if (this.controlChannel === dc) {
-        this.controlChannel = null;
+      if (this.controlChannel !== dc) {
+        return; // Stale DataChannel closed after switching to relay or reconnecting
       }
+      console.log('[PeerConnection] Control DataChannel closed');
+      this.controlChannel = null;
       this.emitTelemetry();
       if (!this.isClosedManually) {
         this.events.onDisconnected?.();
@@ -1540,6 +1565,7 @@ export class PeerManager {
     });
 
     dc.addEventListener('error', (event) => {
+      if (this.controlChannel !== dc) return;
       const errorEvent = event as RTCErrorEvent;
       console.warn('[PeerConnection] Control DataChannel error:', errorEvent.error || event);
       this.events.onError?.(
@@ -1555,7 +1581,7 @@ export class PeerManager {
     this.fileChannel = dc;
 
     const onOpen = () => {
-      this.fileChannel = dc;
+      if (this.fileChannel !== dc) return;
       this.emitTelemetry();
       this.maybeNotifyConnected();
     };
@@ -1567,10 +1593,11 @@ export class PeerManager {
     }
 
     dc.addEventListener('close', () => {
-      console.log('[PeerConnection] File DataChannel closed');
-      if (this.fileChannel === dc) {
-        this.fileChannel = null;
+      if (this.fileChannel !== dc) {
+        return; // Stale DataChannel closed after switching to relay or reconnecting
       }
+      console.log('[PeerConnection] File DataChannel closed');
+      this.fileChannel = null;
       this.emitTelemetry();
       if (!this.isClosedManually) {
         this.events.onDisconnected?.();
@@ -1578,6 +1605,7 @@ export class PeerManager {
     });
 
     dc.addEventListener('error', (event) => {
+      if (this.fileChannel !== dc) return;
       const errorEvent = event as RTCErrorEvent;
       console.warn('[PeerConnection] File DataChannel error:', errorEvent.error || event);
       this.events.onError?.(
