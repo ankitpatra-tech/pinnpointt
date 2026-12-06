@@ -124,9 +124,6 @@ const WebsiteShell: React.FC = () => {
             <span className="text-lg font-extrabold tracking-tight text-[#111214] dark:text-[#F5F4F0]">
               PinnPointt
             </span>
-            <span className="hidden sm:inline-flex text-[10px] font-bold tracking-[0.06em] uppercase text-[#52555C] dark:text-[#A1A3AA] bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 rounded-full px-2 py-0.5 leading-tight">
-              BETA
-            </span>
           </motion.a>
 
           <nav

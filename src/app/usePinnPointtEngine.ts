@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QREngine } from '../lib/qr/QREngine';
 import { QRCanvas } from '../lib/qr/QRCanvas';
-import { PeerManager, type PeerEvents } from '../lib/webrtc/PeerConnection';
+import {
+  PeerManager,
+  getCustomIceServersFromStorage,
+  type ActiveConnectionType,
+  type PeerEvents,
+} from '../lib/webrtc/PeerConnection';
 import {
   sendFile,
   registerIncomingFileReceiver,
@@ -49,6 +54,7 @@ const getSignalUrl = (): string => {
 };
 
 const SIGNAL_URL = getSignalUrl();
+const RELAY_FILE_LIMIT_BYTES = 3 * 1024 * 1024; // 3 MB public relay cap unless direct or BYO-Relay
 
 export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const [state, setState] = useState<AppConnectionState>('creating');
@@ -65,8 +71,16 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const [isDraggingGlobal, setIsDraggingGlobal] = useState<boolean>(false);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isSoundMuted());
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+  const [connectionType, setConnectionType] = useState<ActiveConnectionType>('unknown');
+  const [usingCustomRelay, setUsingCustomRelay] = useState<boolean>(
+    () => getCustomIceServersFromStorage().usingCustomRelay,
+  );
+  const [relayLimitNotice, setRelayLimitNotice] = useState<string | null>(null);
 
   const stateRef = useRef<AppConnectionState>('creating');
+  const connectionTypeRef = useRef<ActiveConnectionType>('unknown');
+  const usingCustomRelayRef = useRef<boolean>(usingCustomRelay);
+  const lastActionRef = useRef<{ mode: 'host' } | { mode: 'join'; code: string }>({ mode: 'host' });
   const peerRef = useRef<PeerManager | null>(null);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
   const fileChannelRef = useRef<RTCDataChannel | null>(null);
@@ -162,6 +176,9 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     transferManagerRef.current.clear();
     controllersByIdRef.current.clear();
     downloadsByIdRef.current.clear();
+    connectionTypeRef.current = 'unknown';
+    setConnectionType('unknown');
+    setRelayLimitNotice(null);
   }, []);
 
   const patchTransfer = useCallback((id: string, updater: (prev: TransferItemState) => TransferItemState) => {
@@ -193,9 +210,43 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     }, timeoutMs);
   }, [cleanup, updateAppState]);
 
+  const filterFilesForRelayLimit = useCallback(
+    (files: File[]): File[] => {
+      const isPublicRelayed =
+        connectionTypeRef.current === 'relayed' && !usingCustomRelayRef.current;
+      if (!isPublicRelayed) return files;
+
+      const allowed: File[] = [];
+      const blocked: File[] = [];
+      for (const f of files) {
+        if (f.size > RELAY_FILE_LIMIT_BYTES) {
+          blocked.push(f);
+        } else {
+          allowed.push(f);
+        }
+      }
+
+      if (blocked.length > 0) {
+        const label =
+          blocked.length === 1 ? `"${blocked[0].name}"` : `${blocked.length} files`;
+        const notice = `${label} exceeded the 3 MB public relay limit (FILE_SIZE_LIMIT_RELAY). Connect both devices to the same Wi-Fi/hotspot for unlimited transfers, or add your own free 20 GB relay in Settings.`;
+        setRelayLimitNotice(notice);
+        appendSystemNotice(
+          `Skipped ${label} (> 3 MB on public relay). Same Wi-Fi/hotspot or custom relay removes this limit.`,
+        );
+        showToast('Public relay allows files up to 3 MB — add your free relay in Settings');
+      }
+
+      return allowed;
+    },
+    [appendSystemNotice, showToast],
+  );
+
   const sendFilesInternal = useCallback(async (files: File[]) => {
     if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
     if (files.length === 0) return;
+    const allowedFiles = filterFilesForRelayLimit(files);
+    if (allowedFiles.length === 0) return;
     if (isSendingRef.current) {
       showToast('Another file transfer is already running.');
       return;
@@ -205,7 +256,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     void wakeLock.acquire('transfer');
 
     try {
-      for (const rawFile of files) {
+      for (const rawFile of allowedFiles) {
         let fileToSend = rawFile;
         let isMetadataStripped = false;
         if (isMetadataStrippable(rawFile)) {
@@ -326,7 +377,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       isSendingRef.current = false;
       void wakeLock.release('transfer');
     }
-  }, [patchTransfer, sendJSON, showToast]);
+  }, [filterFilesForRelayLimit, patchTransfer, sendJSON, showToast]);
 
   const attachIncomingFiles = useCallback((controlChannel: RTCDataChannel, fileChannel: RTCDataChannel | null) => {
     if (disposeFileReceiverRef.current) disposeFileReceiverRef.current();
@@ -606,6 +657,10 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
 
   const createRoom = useCallback(async () => {
     cleanup();
+    lastActionRef.current = { mode: 'host' };
+    const customStatus = getCustomIceServersFromStorage();
+    usingCustomRelayRef.current = customStatus.usingCustomRelay;
+    setUsingCustomRelay(customStatus.usingCustomRelay);
     const myGen = sessionGenRef.current;
     updateAppState('creating');
     joiningStageRef.current = 'connecting-server';
@@ -632,6 +687,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         onTelemetry: (line) => {
           if (!isCurrent()) return;
           setTelemetryText(line);
+        },
+        onConnectionTypeChange: (connType, customRelay) => {
+          if (!isCurrent()) return;
+          connectionTypeRef.current = connType;
+          setConnectionType(connType);
+          usingCustomRelayRef.current = customRelay;
+          setUsingCustomRelay(customRelay);
         },
         onConnected: () => {
           if (!isCurrent()) return;
@@ -685,6 +747,10 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     cleanup();
     const myGen = sessionGenRef.current;
     const cleanCode = rawCode.replace(/\s+/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    lastActionRef.current = { mode: 'join', code: cleanCode };
+    const customStatus = getCustomIceServersFromStorage();
+    usingCustomRelayRef.current = customStatus.usingCustomRelay;
+    setUsingCustomRelay(customStatus.usingCustomRelay);
     roomCodeRef.current = cleanCode;
     setRoomCode(cleanCode);
     joiningStageRef.current = 'connecting-server';
@@ -708,6 +774,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         onTelemetry: (line) => {
           if (!isCurrent()) return;
           setTelemetryText(line);
+        },
+        onConnectionTypeChange: (connType, customRelay) => {
+          if (!isCurrent()) return;
+          connectionTypeRef.current = connType;
+          setConnectionType(connType);
+          usingCustomRelayRef.current = customRelay;
+          setUsingCustomRelay(customRelay);
         },
         onConnected: () => {
           if (!isCurrent()) return;
@@ -758,6 +831,24 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       updateAppState('error');
     }
   }, [armJoinWatchdog, attachDataChannel, cleanup, updateAppState]);
+
+  const retryConnection = useCallback(() => {
+    const last = lastActionRef.current;
+    if (last.mode === 'join' && last.code) {
+      void joinRoom(last.code);
+    } else {
+      void createRoom();
+    }
+  }, [createRoom, joinRoom]);
+
+  const refreshCustomRelayStatus = useCallback(() => {
+    const { usingCustomRelay: active } = getCustomIceServersFromStorage();
+    usingCustomRelayRef.current = active;
+    setUsingCustomRelay(active);
+    if (active) {
+      setRelayLimitNotice(null);
+    }
+  }, []);
 
   const leaveRoom = useCallback(() => {
     setTransfers([]);
@@ -1093,10 +1184,16 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     isDraggingGlobal,
     soundMuted,
     unreadChatCount,
+    connectionType,
+    usingCustomRelay,
+    relayLimitNotice,
+    dismissRelayLimitNotice: () => setRelayLimitNotice(null),
+    refreshCustomRelayStatus,
     clearUnreadChat: () => setUnreadChatCount(0),
     showToast,
     createRoom,
     joinRoom,
+    retryConnection,
     leaveRoom,
     sendMessage,
     sendClipboard,

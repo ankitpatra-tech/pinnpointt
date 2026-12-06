@@ -6,6 +6,7 @@ import {
   HelpCircle,
   LogOut,
   Moon,
+  Settings,
   Sun,
   Upload,
   Volume2,
@@ -19,6 +20,7 @@ import { openOnboardingModal } from '../ui/onboardingModal';
 import { usePinnPointtEngine } from './usePinnPointtEngine';
 import { PairingLobby } from './components/PairingLobby';
 import { ActiveRoomWorkspace } from './components/ActiveRoomWorkspace';
+import { SettingsModal } from './components/SettingsModal';
 
 interface AppShellProps {
   initialRoomFromUrl: string | null;
@@ -33,6 +35,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
   const [logoHovered, setLogoHovered] = useState(false);
   const [copiedHeaderCode, setCopiedHeaderCode] = useState(false);
   const [confirmLeaveHref, setConfirmLeaveHref] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const stayInRoomBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -98,9 +101,6 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             />
             <span className="nav-title text-[16px] sm:text-[17px] font-extrabold tracking-tight">
               PinnPointt
-            </span>
-            <span className="hidden md:inline-flex text-[10px] font-bold tracking-[0.06em] uppercase text-[#52555C] dark:text-[#A1A3AA] bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 rounded-full px-2 py-0.5 leading-tight">
-              BETA
             </span>
           </a>
 
@@ -193,6 +193,26 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
               className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
               <HelpCircle size={15} strokeWidth={1.9} aria-hidden="true" />
+            </motion.button>
+
+            <motion.button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              whileTap={{ scale: 0.97 }}
+              transition={{ duration: 0.15, ease: 'easeOut' }}
+              data-testid="app-settings-trigger"
+              title="Relay & network settings"
+              aria-label="Settings"
+              style={{ WebkitTapHighlightColor: 'transparent' }}
+              className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] relative"
+            >
+              <Settings size={15} strokeWidth={1.9} aria-hidden="true" />
+              {engine.usingCustomRelay && (
+                <span
+                  className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#059669]"
+                  aria-hidden="true"
+                />
+              )}
             </motion.button>
 
             {/* Shared Circular View Transition Theme Toggle */}
@@ -306,6 +326,11 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             <ActiveRoomWorkspace
               key="view-workspace"
               tier={tier}
+              connectionType={engine.connectionType}
+              usingCustomRelay={engine.usingCustomRelay}
+              relayLimitNotice={engine.relayLimitNotice}
+              onDismissRelayLimitNotice={engine.dismissRelayLimitNotice}
+              onOpenSettings={() => setSettingsOpen(true)}
               transfers={engine.transfers}
               chatEntries={engine.chatEntries}
               unreadChatCount={engine.unreadChatCount}
@@ -333,6 +358,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                 errorMessage={engine.errorMessage}
                 onCreateRoom={engine.createRoom}
                 onJoinRoom={engine.joinRoom}
+                onRetryConnection={engine.retryConnection}
                 onUpdateUsername={engine.updateUsername}
                 onRandomizeUsername={engine.randomizeUsername}
                 onRenderQr={engine.renderQrIntoCanvas}
@@ -349,7 +375,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                   <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
                     <span className="footer-credit">Developed by Ankit Patra for the community</span>
                     <span aria-hidden="true">·</span>
-                    <span className="footer-version font-mono-data">v0.8.0-beta</span>
+                    <span className="footer-version font-mono-data">v1.0.0</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4">
@@ -467,6 +493,16 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Settings & BYO-Relay Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        isConnected={engine.state === 'connected'}
+        onSaved={() => {
+          engine.refreshCustomRelayStatus();
+        }}
+      />
 
       {/* Quiet Toast Feedback */}
       <AnimatePresence>

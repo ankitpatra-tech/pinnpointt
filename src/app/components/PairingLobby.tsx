@@ -25,6 +25,7 @@ interface PairingLobbyProps {
   initialTab?: 'host' | 'join';
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
+  onRetryConnection: () => void;
   onUpdateUsername: (name: string) => void;
   onRandomizeUsername: () => void;
   onRenderQr: (canvas: HTMLCanvasElement, code: string) => void;
@@ -50,6 +51,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
   initialTab = 'host',
   onCreateRoom,
   onJoinRoom,
+  onRetryConnection,
   onUpdateUsername,
   onRandomizeUsername,
   onRenderQr,
@@ -410,7 +412,16 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                   {errorMessage}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={onRetryConnection}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-4 py-2.5 min-h-[44px] text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] focus-visible:ring-offset-2"
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  <span>Retry connection</span>
+                </motion.button>
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
@@ -419,7 +430,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                     setLobbyMode('host');
                     onCreateRoom();
                   }}
-                  className="inline-flex items-center justify-center rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-5 py-2.5 min-h-[44px] text-[13.5px] font-semibold border-0 cursor-pointer hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] focus-visible:ring-offset-2"
+                  className="inline-flex items-center justify-center rounded-full bg-[#FAF9F5] dark:bg-[#1D2028] text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/10 px-4 py-2.5 min-h-[44px] text-[13.5px] font-semibold cursor-pointer hover:bg-[#F3EFE6] dark:hover:bg-white/10 transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                 >
                   Host a new room
                 </motion.button>
@@ -431,7 +442,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                     setLobbyMode('join');
                     onCreateRoom();
                   }}
-                  className="inline-flex items-center justify-center rounded-full bg-[#FAF9F5] dark:bg-[#1D2028] text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/10 px-5 py-2.5 min-h-[44px] text-[13.5px] font-semibold cursor-pointer hover:bg-[#F3EFE6] dark:hover:bg-white/10 transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                  className="inline-flex items-center justify-center rounded-full bg-[#FAF9F5] dark:bg-[#1D2028] text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/10 px-4 py-2.5 min-h-[44px] text-[13.5px] font-semibold cursor-pointer hover:bg-[#F3EFE6] dark:hover:bg-white/10 transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                 >
                   Enter another code
                 </motion.button>
@@ -481,11 +492,14 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
               className="pt-7 flex flex-col items-center text-center"
             >
+              <span className="font-mono-data text-[11px] font-semibold uppercase tracking-[0.06em] text-[#52555C] dark:text-[#A1A3AA] mb-1.5">
+                Zero-Login Encrypted Device Bridge
+              </span>
               <h1 className="text-[1.4rem] sm:text-[1.6rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-1.5 tracking-[-0.02em]">
                 Connect another device
               </h1>
               <p className="text-[14px] text-[#52555C] dark:text-[#A1A3AA] m-0 mb-6 max-w-sm">
-                Scan the QR code with your phone or enter this code on your other screen.
+                Instant clipboard sync, encrypted chat, zero-trace previews, and direct file transfers with zero accounts or cloud storage.
               </p>
 
               {/* Electric Cobalt Framed QR Card with Concentric Hardware Brackets (24px outer = 12px inner + 12px padding) */}
@@ -605,11 +619,14 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
               className="pt-7 flex flex-col items-center text-center"
             >
+              <span className="font-mono-data text-[11px] font-semibold uppercase tracking-[0.06em] text-[#52555C] dark:text-[#A1A3AA] mb-1.5">
+                Zero-Login Encrypted Device Bridge
+              </span>
               <h1 className="text-[1.4rem] sm:text-[1.6rem] font-extrabold text-[#111214] dark:text-[#F5F4F0] m-0 mb-1.5 tracking-[-0.02em]">
                 Join an open room
               </h1>
               <p className="text-[14px] text-[#52555C] dark:text-[#A1A3AA] m-0 mb-6 max-w-sm">
-                Enter the 6-character code from the other screen, paste the invite link, or scan its QR code.
+                Enter the 6-character code, paste an invite link, or scan the QR code to bridge both screens directly.
               </p>
 
               {/* 6-Slot Segmented Room Code Input */}

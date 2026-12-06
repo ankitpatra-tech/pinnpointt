@@ -27,10 +27,16 @@ import {
 } from 'lucide-react';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { copyTextToClipboard } from '../../lib/clipboardSync';
+import type { ActiveConnectionType } from '../../lib/webrtc/PeerConnection';
 import type { ChatFeedEntry, TransferItemState } from '../types';
 
 interface ActiveRoomWorkspaceProps {
   tier: PerformanceTier;
+  connectionType: ActiveConnectionType;
+  usingCustomRelay: boolean;
+  relayLimitNotice: string | null;
+  onDismissRelayLimitNotice: () => void;
+  onOpenSettings: () => void;
   transfers: TransferItemState[];
   chatEntries: ChatFeedEntry[];
   unreadChatCount: number;
@@ -138,6 +144,11 @@ function FileTypeIcon({ name }: { name: string }) {
 
 export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   tier,
+  connectionType,
+  usingCustomRelay,
+  relayLimitNotice,
+  onDismissRelayLimitNotice,
+  onOpenSettings,
   transfers,
   chatEntries,
   unreadChatCount,
@@ -161,6 +172,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [syncedClipboard, setSyncedClipboard] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
+  const [relayTipOpen, setRelayTipOpen] = useState(false);
 
   const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' };
   const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, filter: 'blur(0px)' };
@@ -208,6 +220,79 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   const downloadableCount = useMemo(
     () => visibleTransfers.filter((t) => t.status === 'completed' && t.hasDownload && !t.isBlockedHash && t.riskLevel !== 'warning').length,
     [visibleTransfers],
+  );
+
+  const isRelayed = connectionType === 'relayed';
+  const relayTooltipText = usingCustomRelay
+    ? 'Encrypted · Relayed using your custom relay. Unlimited file transfers, live chat, and clipboard sync are enabled.'
+    : 'Chat, clipboard, and files up to 3 MB work across any network. Unlimited large files transfer directly when both devices share Wi-Fi or a hotspot.';
+
+  const renderStatusBadge = (placement: 'left' | 'right') => (
+    <div
+      className="relative inline-flex items-center"
+      onMouseEnter={() => {
+        if (isRelayed) setRelayTipOpen(true);
+      }}
+      onMouseLeave={() => {
+        if (isRelayed) setRelayTipOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          if (isRelayed) setRelayTipOpen((v) => !v);
+        }}
+        title={isRelayed ? relayTooltipText : 'Direct encrypted browser-to-browser connection'}
+        aria-label={isRelayed ? 'Encrypted relayed connection details' : 'Encrypted direct connection'}
+        aria-expanded={isRelayed ? relayTipOpen : undefined}
+        style={{
+          backgroundColor: isRelayed ? 'var(--ds-warning-soft)' : 'var(--ds-success-soft)',
+          borderColor: 'var(--ds-border)',
+          color: isRelayed ? 'var(--ds-warning)' : 'var(--ds-success)',
+        }}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono-data text-[11px] font-semibold leading-tight ${
+          isRelayed ? 'cursor-pointer' : 'cursor-default'
+        } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]`}
+      >
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0"
+          style={{ backgroundColor: isRelayed ? 'var(--ds-warning)' : 'var(--ds-success)' }}
+          aria-hidden="true"
+        />
+        <span>{isRelayed ? 'Encrypted · Relayed' : 'Encrypted · Direct'}</span>
+      </button>
+
+      {isRelayed && relayTipOpen && (
+        <div
+          role="tooltip"
+          style={{
+            backgroundColor: 'var(--ds-bg)',
+            borderColor: 'var(--ds-border)',
+            color: 'var(--ds-ink)',
+            borderRadius: 'var(--radius-md)',
+          }}
+          className={`absolute top-full mt-2 z-30 w-64 border p-3 text-left text-[12px] leading-relaxed shadow-lg ${
+            placement === 'right' ? 'right-0' : 'left-0'
+          }`}
+        >
+          <p className="m-0 font-medium" style={{ color: 'var(--ds-ink)' }}>
+            {relayTooltipText}
+          </p>
+          {!usingCustomRelay && (
+            <button
+              type="button"
+              onClick={() => {
+                setRelayTipOpen(false);
+                onOpenSettings();
+              }}
+              className="mt-2 inline-flex items-center text-[11.5px] font-semibold text-[#2546FF] dark:text-[#6B8AFF] bg-transparent border-0 p-0 cursor-pointer hover:underline"
+            >
+              Add free 20 GB relay in Settings
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 
   // Auto-scroll chat feed when near bottom or new entry arrives
@@ -412,7 +497,15 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
           mobileTab === 'transfers' ? 'flex' : 'hidden lg:flex'
         }`}
       >
-        <div className="flex-1 flex flex-col gap-6 min-h-0">
+        <div className="flex-1 flex flex-col gap-5 min-h-0">
+          {/* Calm Route Header inside Files Pane */}
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em]">
+              Direct transfers
+            </h2>
+            {renderStatusBadge('right')}
+          </div>
+
           {/* 1. Compact, Tactile Drop & Action Bar */}
           <div
             onClick={() => fileInputRef.current?.click()}
@@ -508,6 +601,60 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               </motion.button>
             </div>
           </div>
+
+          {/* Friendly Relay File Size Limit Notice (FILE_SIZE_LIMIT_RELAY) */}
+          <AnimatePresence>
+            {relayLimitNotice && (
+              <motion.div
+                role="status"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+                style={{
+                  backgroundColor: 'var(--ds-surface)',
+                  borderColor: 'var(--ds-border)',
+                  borderRadius: 'var(--radius-lg)',
+                }}
+                className="border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 text-left min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full mt-1.5 shrink-0"
+                    style={{ backgroundColor: 'var(--ds-warning)' }}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-[#111214] dark:text-[#F5F4F0]">
+                      Relayed connection cap (3 MB)
+                    </div>
+                    <p className="text-[12.5px] m-0 mt-0.5 leading-relaxed" style={{ color: 'var(--ds-ink-muted)' }}>
+                      {relayLimitNotice}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    style={{ borderRadius: 'var(--radius-md)' }}
+                    className="bg-[#111111] dark:bg-[#F5F5F5] text-white dark:text-[#0F1115] px-3 py-1.5 text-[12px] font-semibold border-0 cursor-pointer hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                  >
+                    Open Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissRelayLimitNotice}
+                    aria-label="Dismiss relay limit notice"
+                    style={{ color: 'var(--ds-ink-muted)', borderRadius: 'var(--radius-md)' }}
+                    className="p-1.5 bg-transparent border-0 cursor-pointer hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* 2. Structured Transfer Stage */}
           {visibleTransfers.length === 0 ? (
@@ -772,9 +919,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
             <h2 className="text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em]">
               Live chat
             </h2>
-            <span className="font-mono-data text-[11px] font-medium text-[#52555C] dark:text-[#A1A3AA]">
-              Encrypted · Direct
-            </span>
+            {renderStatusBadge('left')}
           </div>
 
           <motion.button

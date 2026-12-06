@@ -39,7 +39,7 @@ interface IncomingMessage {
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v2.3';
+const SERVER_VERSION = 'v1.0.0';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -592,7 +592,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '0.8.0-beta',
+        version: '1.0.0',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })

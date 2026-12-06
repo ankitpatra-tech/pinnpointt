@@ -1,26 +1,19 @@
-# ═════════════════════════════════════════════════════════════════
-# PinnPointt Full-Stack Container (Signaling Server + Static Frontend)
-# Multi-stage Docker build for 1-click zero-config deployment on Render
-# ═════════════════════════════════════════════════════════════════
-
-# Stage 1: Build the Vite production bundle
+# Stage 1: Build Vite frontend bundle
 FROM node:20-alpine AS builder
-
 WORKDIR /app
 
 COPY package*.json tsconfig*.json vite.config.ts index.html about.html ./
 COPY public/ ./public/
 COPY src/ ./src/
 
-RUN npm install && npm run build
+RUN npm ci && npm run build
 
-# Stage 2: Ephemeral Relay Server + Production Dist
-FROM node:20-alpine
-
+# Stage 2: Minimal runtime (signaling relay + built static frontend)
+FROM node:20-alpine AS runner
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install --omit=dev && npm install -g tsx
+RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
 COPY server/ ./server/
@@ -31,8 +24,7 @@ ENV PORT=8787
 
 EXPOSE 8787
 
-# Health check
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT}/health || exit 1
+  CMD sh -c "wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT}/health || exit 1"
 
-CMD ["tsx", "server/signaling.ts"]
+CMD ["./node_modules/.bin/tsx", "server/signaling.ts"]

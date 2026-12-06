@@ -277,7 +277,19 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>What changed across beta releases, from design improvements to bug fixes.</p>
+        <p>Release notes from v1.0.0 back through our public beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.0.0</span>
+            <span class="changelog-date">Community Open-Source Edition · Smart Relay Guard &amp; BYO-Relay</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Smart Direct vs. Relayed Detection:</strong> Inspects active ICE candidate pairs so direct local transfers run uncapped while public relayed transfers stay free forever with a 3 MB file guard and unrestricted chat &amp; clipboard sync.</li>
+            <li><strong>Bring-Your-Own-Relay (Settings):</strong> Added browser-local custom TURN / Metered Open Relay settings to lift the 3 MB relayed file cap cleanly.</li>
+            <li><strong>Open-Source v1.0.0 Release:</strong> Shipped MIT License, multi-stage Docker self-hosting, and connection retry controls.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

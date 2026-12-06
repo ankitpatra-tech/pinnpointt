@@ -23,6 +23,20 @@ import {
 
 export type PeerRole = 'offerer' | 'answerer';
 
+export type ActiveConnectionType = 'direct' | 'relayed' | 'unknown';
+
+export const CUSTOM_ICE_STORAGE_KEY = 'pinnpointt_custom_ice';
+
+export interface CustomIceSettings {
+  meteredAppName?: string;
+  meteredApiKey?: string;
+  turnUrl?: string;
+  turnUsername?: string;
+  turnCredential?: string;
+  cachedIceServers?: RTCIceServer[];
+  cachedAt?: number;
+}
+
 export type PeerConnectionStage =
   | 'connecting-server'
   | 'joining-room'
@@ -34,6 +48,7 @@ export interface PeerTelemetry {
   openDataChannels: number;
   localCandidateTypes: string[];
   remoteCandidateTypes: string[];
+  connectionType?: ActiveConnectionType;
 }
 
 export interface PeerEvents {
@@ -42,19 +57,127 @@ export interface PeerEvents {
   onError?: (error: Error) => void;
   onStageChange?: (stage: PeerConnectionStage, label: string) => void;
   onTelemetry?: (line: string, data: PeerTelemetry) => void;
+  onConnectionTypeChange?: (connectionType: ActiveConnectionType, usingCustomRelay: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
 // Constants & ICE / TURN Configuration
 // ---------------------------------------------------------------------------
 
+export const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+];
+
+export function readCustomIceSettings(): CustomIceSettings | null {
+  try {
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return null;
+    const raw = window.localStorage.getItem(CUSTOM_ICE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CustomIceSettings;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildDirectTurnServers(settings: CustomIceSettings | null): RTCIceServer[] {
+  if (!settings?.turnUrl?.trim()) return [];
+  const urls = settings.turnUrl
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  if (urls.length === 0) return [];
+  const server: RTCIceServer = { urls };
+  if (settings.turnUsername?.trim()) server.username = settings.turnUsername.trim();
+  if (settings.turnCredential?.trim()) server.credential = settings.turnCredential.trim();
+  return [server];
+}
+
+export function getCustomIceServersFromStorage(): { servers: RTCIceServer[]; usingCustomRelay: boolean } {
+  const settings = readCustomIceSettings();
+  if (!settings) return { servers: [], usingCustomRelay: false };
+  const servers: RTCIceServer[] = [...buildDirectTurnServers(settings)];
+  if (settings.meteredAppName?.trim() && settings.meteredApiKey?.trim() && Array.isArray(settings.cachedIceServers)) {
+    for (const srv of settings.cachedIceServers) {
+      if (srv?.urls) servers.push(srv);
+    }
+  }
+  const usingCustomRelay =
+    servers.length > 0 || Boolean(settings.meteredAppName?.trim() && settings.meteredApiKey?.trim());
+  return { servers, usingCustomRelay };
+}
+
+export async function resolveAndCacheCustomIceServers(
+  settingsOverride?: CustomIceSettings | null,
+): Promise<{ servers: RTCIceServer[]; usingCustomRelay: boolean }> {
+  const settings = settingsOverride !== undefined ? settingsOverride : readCustomIceSettings();
+  if (!settings) return { servers: [], usingCustomRelay: false };
+
+  const directServers = buildDirectTurnServers(settings);
+  const appName = settings.meteredAppName?.trim() || '';
+  const apiKey = settings.meteredApiKey?.trim() || '';
+  let meteredServers: RTCIceServer[] = Array.isArray(settings.cachedIceServers) ? settings.cachedIceServers : [];
+
+  const isCacheFresh =
+    Boolean(settings.cachedAt) &&
+    Date.now() - (settings.cachedAt || 0) < 5 * 60_000 &&
+    meteredServers.length > 0;
+
+  if (appName && apiKey && (!isCacheFresh || settingsOverride !== undefined)) {
+    try {
+      const resp = await fetch(
+        `https://${encodeURIComponent(appName)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(apiKey)}`,
+        { signal: AbortSignal.timeout(2500) },
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as RTCIceServer[];
+        const filtered = Array.isArray(data)
+          ? data.filter((s) => {
+              const u = Array.isArray(s.urls) ? s.urls.join(',') : String(s.urls || '');
+              return u.includes('turn:') || u.includes('turns:');
+            })
+          : [];
+        if (filtered.length > 0) {
+          meteredServers = filtered;
+          try {
+            if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+              window.localStorage.setItem(
+                CUSTOM_ICE_STORAGE_KEY,
+                JSON.stringify({
+                  ...settings,
+                  meteredAppName: appName,
+                  meteredApiKey: apiKey,
+                  cachedIceServers: filtered,
+                  cachedAt: Date.now(),
+                }),
+              );
+            }
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+      }
+    } catch {
+      // Keep any previously cached servers if network fetch fails
+    }
+  }
+
+  const servers = [...directServers, ...meteredServers];
+  const usingCustomRelay = servers.length > 0 || Boolean(appName && apiKey);
+  return { servers, usingCustomRelay };
+}
+
 /**
  * Returns baseline RTCConfiguration using verified live STUN servers
- * plus optional build-time TURN relays (VITE_TURN_URL).
- * Note: Former openrelay.metered.ca was retired & blackholed to 192.0.2.1;
- * runtime TURN credentials are also dynamically fetched from /api/turn when configured.
+ * plus optional user BYO-Relay servers ahead of server/build-time TURN relays.
  */
-export const getRtcConfiguration = (extraTurnServers: RTCIceServer[] = []): RTCConfiguration => {
+export const getRtcConfiguration = (
+  extraTurnServers: RTCIceServer[] = [],
+  customTurnServers?: RTCIceServer[],
+): RTCConfiguration => {
   const env = (
     import.meta as unknown as {
       env?: {
@@ -65,12 +188,20 @@ export const getRtcConfiguration = (extraTurnServers: RTCIceServer[] = []): RTCC
     }
   )?.env;
 
-  const iceServers: RTCIceServer[] = [
-    { urls: 'stun:stun.cloudflare.com:3478' },
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-  ];
+  const iceServers: RTCIceServer[] = DEFAULT_STUN_SERVERS.map((s) => ({ ...s }));
+  const resolvedCustom = customTurnServers ?? getCustomIceServersFromStorage().servers;
+
+  for (const srv of resolvedCustom) {
+    if (srv?.urls) {
+      iceServers.push(srv);
+    }
+  }
+
+  for (const srv of extraTurnServers) {
+    if (srv?.urls) {
+      iceServers.push(srv);
+    }
+  }
 
   if (env?.VITE_TURN_URL) {
     iceServers.push({
@@ -78,12 +209,6 @@ export const getRtcConfiguration = (extraTurnServers: RTCIceServer[] = []): RTCC
       username: env.VITE_TURN_USERNAME,
       credential: env.VITE_TURN_CREDENTIAL,
     });
-  }
-
-  for (const srv of extraTurnServers) {
-    if (srv?.urls) {
-      iceServers.push(srv);
-    }
   }
 
   return {
@@ -133,7 +258,10 @@ export class PeerManager {
   private iceRestartAttempts = 0;
   private lastRestartRequestedAt = 0;
   private runtimeTurnServers: RTCIceServer[] = [];
+  private customTurnServers: RTCIceServer[] = [];
+  private usingCustomRelay = false;
   private hasTurnConfigured = false;
+  private connectionType: ActiveConnectionType = 'unknown';
   private localCandidateTypes = new Set<string>();
   private remoteCandidateTypes = new Set<string>();
 
@@ -159,6 +287,14 @@ export class PeerManager {
   /** Gets active signaling mode ('websocket' or 'serverless'). */
   getSignalingMode(): SignalingMode | null {
     return this.adapter?.mode ?? null;
+  }
+
+  getConnectionType(): ActiveConnectionType {
+    return this.connectionType;
+  }
+
+  isUsingCustomRelay(): boolean {
+    return this.usingCustomRelay;
   }
 
   /** Register a handler for when the control channel is established (legacy compat). */
@@ -279,6 +415,7 @@ export class PeerManager {
 
     this.remoteDescriptionSet = false;
     this.pendingCandidates = [];
+    this.connectionType = 'unknown';
   }
 
   // -----------------------------------------------------------------------
@@ -525,7 +662,67 @@ export class PeerManager {
       openDataChannels,
       localCandidateTypes: localTypes,
       remoteCandidateTypes: remoteTypes,
+      connectionType: this.connectionType,
     });
+  }
+
+  private async inspectActiveCandidatePair(pc: RTCPeerConnection, gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen) || this.pc !== pc || typeof pc.getStats !== 'function') return;
+    try {
+      const stats = await pc.getStats();
+      if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+
+      let selectedPairId: string | null = null;
+      let nominatedPair: Record<string, unknown> | null = null;
+
+      stats.forEach((report: Record<string, unknown>) => {
+        if (report.type === 'transport' && typeof report.selectedCandidatePairId === 'string') {
+          selectedPairId = report.selectedCandidatePairId;
+        }
+      });
+
+      if (selectedPairId && stats.has(selectedPairId)) {
+        nominatedPair = stats.get(selectedPairId) as Record<string, unknown>;
+      } else {
+        stats.forEach((report: Record<string, unknown>) => {
+          if (
+            !nominatedPair &&
+            report.type === 'candidate-pair' &&
+            (report.nominated === true || report.state === 'succeeded')
+          ) {
+            nominatedPair = report;
+          }
+        });
+      }
+
+      if (!nominatedPair) return;
+      const localCand =
+        typeof nominatedPair.localCandidateId === 'string'
+          ? (stats.get(nominatedPair.localCandidateId) as Record<string, unknown> | undefined)
+          : undefined;
+      const remoteCand =
+        typeof nominatedPair.remoteCandidateId === 'string'
+          ? (stats.get(nominatedPair.remoteCandidateId) as Record<string, unknown> | undefined)
+          : undefined;
+
+      const localType = typeof localCand?.candidateType === 'string' ? localCand.candidateType : '';
+      const remoteType = typeof remoteCand?.candidateType === 'string' ? remoteCand.candidateType : '';
+
+      let nextType: ActiveConnectionType = 'unknown';
+      if (localType === 'relay' || remoteType === 'relay') {
+        nextType = 'relayed';
+      } else if (localType || remoteType) {
+        nextType = 'direct';
+      }
+
+      if (nextType !== 'unknown' && nextType !== this.connectionType) {
+        this.connectionType = nextType;
+        this.emitTelemetry();
+        this.events.onConnectionTypeChange?.(nextType, this.usingCustomRelay);
+      }
+    } catch {
+      // Non-fatal — browser may restrict stats in isolated contexts
+    }
   }
 
   private clearIceFailureTimer(): void {
@@ -539,12 +736,19 @@ export class PeerManager {
     this.remoteDescriptionSet = false;
     this.iceRestartAttempts = 0;
     this.lastRestartRequestedAt = 0;
+    this.connectionType = 'unknown';
     this.localCandidateTypes.clear();
     this.remoteCandidateTypes.clear();
     this.clearIceFailureTimer();
 
-    const rtcConfig = getRtcConfiguration(this.runtimeTurnServers);
+    const storedCustom = getCustomIceServersFromStorage();
+    const customServers =
+      this.customTurnServers.length > 0 ? this.customTurnServers : storedCustom.servers;
+    this.usingCustomRelay = this.usingCustomRelay || storedCustom.usingCustomRelay;
+
+    const rtcConfig = getRtcConfiguration(this.runtimeTurnServers, customServers);
     this.hasTurnConfigured =
+      customServers.length > 0 ||
       this.runtimeTurnServers.length > 0 ||
       this.hasBuildTimeTurn();
 
@@ -616,6 +820,7 @@ export class PeerManager {
             this.disconnectGraceTimer = null;
           }
           this.emitTelemetry();
+          void this.inspectActiveCandidatePair(pc, gen);
           this.maybeNotifyConnected();
           break;
         case 'disconnected':
@@ -655,6 +860,12 @@ export class PeerManager {
         pc.iceConnectionState === 'completed'
       ) {
         this.clearIceFailureTimer();
+        if (
+          (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') &&
+          this.connectionType === 'unknown'
+        ) {
+          void this.inspectActiveCandidatePair(pc, gen);
+        }
       } else if (pc.iceConnectionState === 'failed') {
         handleIceFailureTransition();
       }
@@ -692,6 +903,10 @@ export class PeerManager {
   /** Offerer: create dedicated control (ordered) & file (unordered reliable) channels -> create offer. */
   private async startAsOfferer(gen: number): Promise<void> {
     if (!this.isActiveGeneration(gen)) return;
+    const custom = await resolveAndCacheCustomIceServers();
+    if (!this.isActiveGeneration(gen)) return;
+    this.customTurnServers = custom.servers;
+    this.usingCustomRelay = custom.usingCustomRelay;
     this.hasNotifiedChannels = false;
     const pc = this.createPeerConnection(gen);
 
@@ -718,7 +933,17 @@ export class PeerManager {
     gen: number,
   ): Promise<void> {
     if (!this.isActiveGeneration(gen)) return;
-    const isRenegotiation = Boolean(this.pc && this.pc.signalingState !== 'closed' && this.remoteDescriptionSet);
+    const isRenegotiation = Boolean(
+      this.pc &&
+        this.pc.signalingState !== 'closed' &&
+        (this.remoteDescriptionSet || Boolean(this.pc.remoteDescription)),
+    );
+    if (!isRenegotiation) {
+      const custom = await resolveAndCacheCustomIceServers();
+      if (!this.isActiveGeneration(gen)) return;
+      this.customTurnServers = custom.servers;
+      this.usingCustomRelay = custom.usingCustomRelay;
+    }
     const pc = isRenegotiation ? this.pc! : this.createPeerConnection(gen);
     if (pc.signalingState === 'closed') return;
 

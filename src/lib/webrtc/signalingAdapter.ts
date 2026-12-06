@@ -11,7 +11,7 @@
  */
 
 import { joinRoom } from 'trystero/nostr';
-import { getRtcConfiguration } from './PeerConnection';
+import { getCustomIceServersFromStorage, getRtcConfiguration } from './PeerConnection';
 
 export type SignalingMode = 'websocket' | 'serverless';
 
@@ -227,7 +227,11 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
     const deterministicRoomId = `${APP_NAMESPACE}-${this.roomCode}`;
 
     try {
-      const room = joinRoom({ appId: APP_NAMESPACE, rtcConfig: getRtcConfiguration() }, deterministicRoomId);
+      const { servers: customIceServers } = getCustomIceServersFromStorage();
+      const room = joinRoom(
+        { appId: APP_NAMESPACE, rtcConfig: getRtcConfiguration([], customIceServers) },
+        deterministicRoomId,
+      );
       this.room = room;
 
       const action = room.makeAction('pinnpointt_signal', {

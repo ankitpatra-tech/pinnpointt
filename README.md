@@ -1,98 +1,72 @@
-# PinnPointt
+# PinnPointt v1.0.0
 
-Direct browser-to-browser file sharing and ephemeral room chat with zero accounts, zero size caps, and zero server-side file storage.
+**Zero-Login Encrypted Device Bridge** — move files, live clipboard snippets, encrypted notes, and in-memory document previews directly between devices in a browser with no accounts and no cloud storage.
 
-## Overview
+## What PinnPointt Does
 
-PinnPointt connects two screens over encrypted WebRTC DataChannels. Files stream straight between browser memory or Origin Private File System (OPFS) handles rather than passing through cloud buckets or database storage. Once both tabs close, the room code expires and every message, clipboard snippet, and transfer handle disappears.
+- **Direct P2P File Transfers:** Streams binary chunks straight between browsers over WebRTC DataChannels, writing large payloads directly to Origin Private File System (OPFS) handles (`opfsReceiver.worker.ts`) with SHA-256 verification instead of buffering in RAM.
+- **Live Clipboard Sync & Encrypted Chat:** Dual-lane DataChannels keep ordered JSON chat, URL chips, and one-click clipboard sync responsive even during active file transfers.
+- **Zero-Trace In-Memory Previews:** Inspect supported documents and previews in memory without saving permanent copies to disk until you explicitly choose to save.
+- **Client-Side Privacy & Safety Shield:** Losslessly strips JPEG EXIF metadata prior to transmission (`src/lib/privacyShield.ts`) and inspects incoming extensions and hashes locally (`src/lib/safety.ts`).
+- **Zero-Dependency QR Pairing:** Built-in Reed-Solomon / Galois Field QR generator (`src/lib/qr/`) and camera scanner (`src/lib/qrScanner.ts`) pair phones and laptops via a 6-character code.
 
-## Key Features
+---
 
-- **Direct WebRTC DataChannels:** Dual-lane architecture separates ordered JSON control/chat (`control` channel) from reliable unordered binary streaming (`file` channel) so messages stay responsive during active transfers.
-- **NAT Traversal & Fallback:** Pairs Google and Cloudflare STUN with OpenRelay TURN (UDP, TCP, and port 443) and bidirectional ICE restart recovery for strict firewalls and mobile cellular CGNAT networks, backed by hybrid WebSocket and Nostr signaling.
-- **OPFS Disk Streaming:** Writes large multi-gigabyte incoming payloads directly to temporary OPFS storage with backpressure control and SHA-256 verification instead of exhausting RAM.
-- **Zero-Dependency QR Engine:** In-house Reed-Solomon / Galois Field encoder (`src/lib/qr/`) renders crisp pairing QR codes cleanly with zero external QR runtime dependencies.
-- **Privacy & Safety Shield:** Losslessly strips EXIF metadata from supported images prior to transmission (`privacyShield.ts`) and inspects incoming extensions, double extensions, and hashes (`safety.ts`) before saving.
-- **Ephemeral Chat & Clipboard Sync:** Includes auto-detected URL chips, keyboard shortcuts (`/` or `Cmd/Ctrl+K`), IME-safe `Enter` send, and one-click text/code clipboard synchronization.
+## Architecture & Network Reality
 
-## Tech Stack
+PinnPointt uses a lightweight Node.js WebSocket broker (`server/signaling.ts`) solely to exchange WebRTC SDP offers/answers and ICE candidates, with serverless Nostr signaling fallback (`src/lib/webrtc/signalingAdapter.ts`). Once paired, no message or file payload ever touches the server.
 
-- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Framer Motion, Lucide React
-- **Real-Time Transport:** Native WebRTC `RTCPeerConnection` / `RTCDataChannel`, OPFS Web Worker (`opfsReceiver.worker.ts`), Trystero (`trystero/nostr`) serverless signaling fallback
-- **Signaling Server:** Node.js HTTP + WebSocket (`ws`) lightweight room broker (`server/signaling.ts`)
-- **Build & Testing:** Vite 8, `tsx`, Puppeteer Core E2E suite
+- **End-to-End Encryption:** WebRTC DataChannels are encrypted in transit via **DTLS** between the two browsers. The signaling server cannot decrypt DataChannel traffic and stores nothing on disk.
+- **Direct (STUN) vs. Relayed (TURN):**
+  - On shared Wi-Fi, mobile hotspots, or punchable home/office NATs, browsers connect **directly** (`Encrypted · Direct`) using STUN (`stun.cloudflare.com`, `stun.l.google.com`) with **unlimited file sizes and full LAN/WAN speed**.
+  - Across strict enterprise firewalls or symmetric cellular CGNAT, connections fall back to a TURN relay (`Encrypted · Relayed`).
+- **Why the Public Demo Caps Relayed Files at 3 MB:** TURN bandwidth is metered by providers, so the hosted demo applies a smart **3 MB file guard** on public relayed connections to keep PinnPointt ₹0 / \$0 forever without ads, accounts, or paywalls. Live chat, clipboard sync, links, and files up to 3 MB remain completely unrestricted on relayed routes.
+- **Bring-Your-Own-Relay (BYO-Relay):** Open **Settings** in the app bar and paste your own free 20 GB/month [Metered Open Relay](https://www.metered.ca/tools/openrelay/) credentials (or a custom TURN server URL). Credentials are saved only in your browser's `localStorage` (`pinnpointt_custom_ice`) and immediately lift the 3 MB relayed cap.
 
-## Architecture
+---
 
-```text
-.
-├── about.html                  # Product homepage entry (/)
-├── index.html                  # Live sharing workspace entry (/app)
-├── server/
-│   ├── signaling.ts            # Ephemeral 6-char room WebSocket relay
-│   ├── contact.ts              # Rate-limited /api/contact relay proxy
-│   └── dev.ts                  # Local combined Vite + signaling dev runner
-├── src/
-│   ├── app/                    # Active React workspace (/app shell, lobby, active room)
-│   ├── website/                # Product website sections & interactive demos (/)
-│   ├── lib/
-│   │   ├── webrtc/             # PeerConnection, BinaryStreamer, OPFS, TransferController
-│   │   ├── qr/                 # Zero-dependency QR matrix, canvas, and camera scanner
-│   │   ├── privacyShield.ts    # Lossless JPEG EXIF metadata stripper
-│   │   ├── safety.ts           # Client-side executable and double-extension triage
-│   │   └── clipboardSync.ts    # Clipboard formatting and cross-peer sync helpers
-│   ├── ui/                     # Legacy-bridged modal helpers (legal, onboarding, previews)
-│   ├── context/                # Shared Light/Dark ThemeProvider with View Transition support
-│   └── styles/                 # Modal stylesheets shared across routes
-└── test/                       # Unit tests and full dual-browser Puppeteer E2E suite
-```
+## Quick Start
 
-## Quickstart (Local Development)
+### Local Development
 
-### Prerequisites
-
-- Node.js 20+
-- Chrome or Edge installed locally (for `npm run test:e2e`)
-
-### Setup & Run
+Prerequisites: **Node.js 20+**
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Optional: configure environment variables
-cp .env.example .env
-
-# 3. Start both signaling server and Vite dev server
+# 2. Start both Vite frontend and WebSocket signaling server
 npm start
 ```
 
-Or run the frontend dev server alone on Vite:
+Open `http://localhost:5173` for the product site or `http://localhost:5173/app` for the workspace. Works out of the box with zero `.env` configuration.
+
+### Self-Host in One Command (Docker)
 
 ```bash
-npm run dev
+docker build -t pinnpointt .
+docker run -d -p 8787:8787 --name pinnpointt pinnpointt
 ```
 
-### Verification Commands
+Then visit `http://localhost:8787/app` from any device on your network (or behind your HTTPS reverse proxy on `$PORT`).
+
+### Verification Scripts
 
 ```bash
-# Typecheck client and server
-npm run typecheck
-
-# Run unit tests (QR encoder, transfer state machine, signaling fallback, privacy/clipboard)
-npm test
-
-# Run full dual-browser WebRTC E2E verification suite
-npm run test:e2e
-
-# Build production static bundle
-npm run build
+npm run typecheck   # TypeScript check
+npm test            # QR encoder, transfer controller, signaling adapter & privacy/clipboard tests
+npm run build       # Production Vite bundle into dist/
 ```
 
-## Deployment
+---
 
-Frontend static assets build cleanly into `dist/` for platforms such as Vercel (`vercel.json`), while `server/signaling.ts` runs independently via Docker (`Dockerfile`) or Render (`render.yaml`). See [DEPLOYMENT.md](./DEPLOYMENT.md) for setup details.
+## Tech Stack
+
+- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Framer Motion, Lucide React
+- **Real-Time & Storage:** WebRTC (`RTCPeerConnection` + dual `RTCDataChannel`s), OPFS Web Worker, Trystero (`trystero/nostr`) signaling fallback
+- **Signaling Server:** Node.js HTTP + WebSocket (`ws`)
+- **Build & Tooling:** Vite 8, `tsx`
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+Released under the [MIT License](./LICENSE) — Copyright (c) 2026 Ankit Patra.
