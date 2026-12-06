@@ -364,6 +364,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
               <ActiveRoomWorkspace
                 key="view-workspace"
                 tier={tier}
+                peerUsername={engine.peerUsername}
                 connectionType={engine.connectionType}
                 usingCustomRelay={engine.usingCustomRelay}
                 relayLimitNotice={engine.relayLimitNotice}

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowUp,
   Check,
   CheckCheck,
   Clipboard,
@@ -20,8 +21,8 @@ import {
   Pause,
   Play,
   Plus,
-  Send,
   ShieldAlert,
+  Smile,
   Upload,
   X,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import type { ChatFeedEntry, TransferItemState } from '../types';
 
 interface ActiveRoomWorkspaceProps {
   tier: PerformanceTier;
+  peerUsername: string;
   connectionType: ActiveConnectionType;
   usingCustomRelay: boolean;
   relayLimitNotice: string | null;
@@ -144,6 +146,7 @@ function FileTypeIcon({ name }: { name: string }) {
 
 export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   tier,
+  peerUsername,
   connectionType,
   usingCustomRelay,
   relayLimitNotice,
@@ -221,6 +224,11 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
     () => visibleTransfers.filter((t) => t.status === 'completed' && t.hasDownload && !t.isBlockedHash && t.riskLevel !== 'warning').length,
     [visibleTransfers],
   );
+  const hasConversationalEntries = useMemo(
+    () => chatEntries.some((entry) => entry.kind !== 'system'),
+    [chatEntries],
+  );
+  const peerInitial = (peerUsername || 'P').trim().charAt(0).toUpperCase();
 
   const isRelayed = connectionType === 'relayed';
   const relayTooltipText = usingCustomRelay
@@ -376,7 +384,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
       animate={{ opacity: 1, scale: 1 }}
       exit={tier === 'full' && !reduceMotion ? { opacity: 0, scale: 0.99 } : undefined}
       transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-      className="w-full h-[calc(100dvh-3.5rem)] flex flex-col lg:grid lg:grid-cols-12 overflow-hidden bg-[#FAF9F5] dark:bg-[#0E0F12]"
+      className="w-full h-[calc(100dvh-3.5rem)] flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 lg:p-4 overflow-hidden bg-[#F1F2F4] dark:bg-[#0B0C10]"
     >
       {/* Hidden File & Folder Inputs */}
       <input
@@ -471,7 +479,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* LEFT PRIMARY PANE (lg:col-span-7): File Drop & Animated Transfer Queue */}
+      {/* LEFT PRIMARY PANE (lg:col-span-7): Framed Twin Card */}
       <section
         aria-label="Files and transfers"
         onDragEnter={(e) => {
@@ -493,20 +501,27 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
           setPaneDragOver(false);
           if (e.dataTransfer?.files?.length) onFilesSelected(e.dataTransfer.files);
         }}
-        className={`lg:col-span-7 flex-1 min-h-0 flex-col overflow-hidden bg-[#FAF9F5] dark:bg-[#0E0F12] ${
+        className={`lg:col-span-7 flex-1 min-h-0 flex-col overflow-hidden bg-[#F8F9FA] dark:bg-[#12141A] border-0 lg:border border-neutral-200 dark:border-white/[0.07] rounded-none lg:rounded-2xl shadow-xs dark:shadow-none ${
           mobileTab === 'transfers' ? 'flex' : 'hidden lg:flex'
         }`}
       >
-        {/* Unified Fixed-Height Transfers Header */}
-        <div className="h-12 px-5 sm:px-6 border-b border-[#E8E6DF] dark:border-white/10 bg-white/75 dark:bg-[#14171D]/90 flex items-center justify-between gap-3 shrink-0">
-          <h2 className="text-[14px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em]">
-            Transfers
-          </h2>
+        {/* Unified Fixed-Height Header (h-14, px-5) */}
+        <div className="h-14 px-5 border-b border-neutral-200 dark:border-white/[0.07] bg-white/70 dark:bg-[#161922]/70 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em]">
+              Transfers
+            </h2>
+            {visibleTransfers.length > 0 && (
+              <span className="font-mono-data text-[11px] font-semibold px-2 py-0.5 rounded-full bg-neutral-200/70 dark:bg-white/[0.07] text-neutral-600 dark:text-neutral-300">
+                {visibleTransfers.length}
+              </span>
+            )}
+          </div>
           {renderStatusBadge('right')}
         </div>
 
         <div className={visibleTransfers.length === 0 ? 'empty-transfer-stage flex-1 min-h-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col'}>
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 lg:p-6 flex flex-col gap-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 flex flex-col gap-4">
             {/* 1. Compact, Minimal Drop & Action Bar */}
             <div
               onClick={() => fileInputRef.current?.click()}
@@ -519,10 +534,10 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                   fileInputRef.current?.click();
                 }
               }}
-              className={`group stage-dropzone rounded-[14px] border border-dashed p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 cursor-pointer transition-[border-color,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] ${
+              className={`group stage-dropzone rounded-xl border border-dashed p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 cursor-pointer transition-[border-color,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] ${
                 paneDragOver
                   ? 'border-[#2563EB] bg-[#2563EB]/[0.05] dark:bg-[#3B82F6]/[0.08] shadow-[0_0_0_3px_rgba(37,99,235,0.12)]'
-                  : 'border-[#D8D3C8] dark:border-white/15 bg-white dark:bg-[#14171D] shadow-2xs dark:shadow-none hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60'
+                  : 'border-neutral-300 dark:border-white/[0.12] bg-white dark:bg-[#181B23] shadow-2xs dark:shadow-none hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -667,18 +682,18 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
 
           {/* 2. Structured Transfer Stage */}
           {visibleTransfers.length === 0 ? (
-            <div className="flex-1 min-h-[180px] rounded-[14px] bg-white/75 dark:bg-[#14171D]/70 border border-[#E8E6DF] dark:border-white/10 p-6 sm:p-8 flex flex-col justify-center items-center text-center">
+            <div className="flex-1 min-h-[180px] rounded-xl bg-white/85 dark:bg-[#181B23]/80 border border-neutral-200 dark:border-white/[0.07] p-6 sm:p-8 flex flex-col justify-center items-center text-center">
               <div className="flex flex-col items-center max-w-sm">
                 <Upload
                   size={20}
                   strokeWidth={1.7}
-                  className="text-[#52555C] dark:text-[#9CA3AF] mb-3"
+                  className="text-neutral-500 dark:text-neutral-400 mb-3"
                   aria-hidden="true"
                 />
                 <h3 className="text-[15px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 mb-1.5 tracking-[-0.015em]">
                   No files shared yet
                 </h3>
-                <p className="text-[13px] text-[#52555C] dark:text-[#A1A3AA] m-0 leading-relaxed">
+                <p className="text-[13px] text-neutral-500 dark:text-neutral-400 m-0 leading-relaxed">
                   Drop anything above to send at original quality.
                 </p>
               </div>
@@ -701,10 +716,10 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                       exit={tier === 'full' && !reduceMotion ? { opacity: 0, scale: 0.99 } : { opacity: 0 }}
                       transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
                       style={showWarning ? { borderInlineStartColor: 'var(--ds-danger)' } : undefined}
-                      className={`feed-file-row rounded-[14px] border bg-white dark:bg-[#14171D] p-3.5 sm:p-4 shadow-2xs dark:shadow-none ${
+                      className={`feed-file-row rounded-xl border bg-white dark:bg-[#181B23] p-3.5 sm:p-4 shadow-2xs dark:shadow-none ${
                         showWarning
-                          ? 'border-[#E8E6DF] dark:border-white/10 border-s-4'
-                          : 'border-[#E8E6DF] dark:border-white/10'
+                          ? 'border-neutral-200 dark:border-white/[0.08] border-s-4'
+                          : 'border-neutral-200 dark:border-white/[0.08]'
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
@@ -910,8 +925,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
           )}
           </div>
 
-          {/* Aligned Bottom Privacy Status Strip */}
-          <div className="min-h-[68px] px-5 sm:px-6 py-3 border-t border-[#E8E6DF] dark:border-white/10 bg-white/75 dark:bg-[#14171D]/90 flex items-center justify-center shrink-0 font-mono-data text-[11.5px] font-medium text-[#52555C] dark:text-[#9CA3AF]">
+          {/* Harmonized Bottom Footer Matching Right Composer Height */}
+          <div className="min-h-[82px] px-5 py-3 border-t border-neutral-200 dark:border-white/[0.07] bg-white/70 dark:bg-[#161922]/70 flex items-center justify-center shrink-0 font-mono-data text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400">
             {isRelayed
               ? 'End-to-end encrypted · 0 bytes stored on server'
               : 'Direct browser to browser · 0 bytes stored on server'}
@@ -919,25 +934,37 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* RIGHT SECONDARY PANE (lg:col-span-5): Live Browser Chat */}
+      {/* RIGHT SECONDARY PANE (lg:col-span-5): Identical Twin Card */}
       <aside
         aria-label="Live chat"
-        className={`lg:col-span-5 flex-1 min-h-0 flex-col bg-[#F4F3EE] dark:bg-[#0B0D10] lg:border-l border-[#E8E6DF] dark:border-white/10 relative ${
+        className={`lg:col-span-5 flex-1 min-h-0 flex-col overflow-hidden bg-[#F8F9FA] dark:bg-[#12141A] border-0 lg:border border-neutral-200 dark:border-white/[0.07] rounded-none lg:rounded-2xl shadow-xs dark:shadow-none relative ${
           mobileTab === 'chat' ? 'flex' : 'hidden lg:flex'
         }`}
       >
-        {/* Unified Fixed-Height Chat Header */}
-        <div className="h-12 px-5 border-b border-[#E8E6DF] dark:border-white/10 bg-white/90 dark:bg-[#14171D]/90 flex items-center justify-between gap-3 shrink-0">
-          <h2 className="text-[14px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em]">
-            Live chat
-          </h2>
+        {/* Unified Fixed-Height Chat Header (h-14, px-5) */}
+        <div className="h-14 px-5 border-b border-neutral-200 dark:border-white/[0.07] bg-white/70 dark:bg-[#161922]/70 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 className="text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em] shrink-0">
+              Live Chat
+            </h2>
+            {peerUsername && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-neutral-200/65 dark:bg-white/[0.06] border border-neutral-200 dark:border-white/[0.07] px-2.5 py-0.5 text-[11.5px] font-semibold text-neutral-700 dark:text-neutral-200 max-w-[140px]">
+                <span
+                  style={{ backgroundColor: 'var(--ds-success)' }}
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{peerUsername}</span>
+              </span>
+            )}
+          </div>
 
           <motion.button
             type="button"
             whileTap={{ scale: 0.97 }}
             onClick={handleClipboardSyncClick}
             style={{ WebkitTapHighlightColor: 'transparent' }}
-            className="btn-clipboard-sync inline-flex items-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/12 ps-2.5 pe-3 py-1 min-h-[32px] text-[12px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/55 transition-[border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            className="btn-clipboard-sync inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.09] ps-2.5 pe-3 py-1 min-h-[32px] text-[12px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/55 transition-[border-color] duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
           >
             <AnimatePresence initial={false} mode="popLayout">
               <motion.span
@@ -963,19 +990,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         <div
           ref={chatFeedRef}
           onScroll={handleChatScroll}
-          className="chat-feed flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 py-5 flex flex-col"
+          className="chat-feed flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 flex flex-col"
         >
-          {chatEntries.length === 0 && (
-            <div className="my-auto text-center px-6 py-8">
-              <p className="text-[13.5px] font-semibold text-[#111214] dark:text-[#F5F4F0] m-0 mb-1">
-                Ready for quick notes and links
-              </p>
-              <p className="text-[12.5px] text-[#52555C] dark:text-[#A1A3AA] m-0">
-                Everything sent here streams straight between browsers and disappears when you close the tab.
-              </p>
-            </div>
-          )}
-
           <AnimatePresence initial={false}>
             {chatEntries.map((entry, idx) => {
               const prev = idx > 0 ? chatEntries[idx - 1] : null;
@@ -987,12 +1003,28 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               const topSpacingClass = idx === 0 ? '' : isConsecutiveSameSender ? 'mt-1.5' : 'mt-3.5';
 
               if (entry.kind === 'system') {
+                const isDisconnect =
+                  entry.text.toLowerCase().includes('disconnect') ||
+                  entry.text.toLowerCase().includes('left');
                 return (
                   <div
                     key={entry.id}
-                    className={`system-notice self-center inline-flex items-center rounded-full bg-[#E9E6DE]/80 dark:bg-white/[0.06] border border-[#DFDDD4] dark:border-white/10 px-3 py-0.5 text-[11px] font-medium text-[#52555C] dark:text-[#9CA3AF] ${topSpacingClass}`}
+                    className={`system-notice w-full flex items-center gap-3 my-2 ${topSpacingClass}`}
                   >
-                    {entry.text}
+                    <span className="flex-1 h-px bg-neutral-200 dark:bg-white/[0.06]" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#161820] border border-neutral-200 dark:border-white/[0.06] px-3 py-1 text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400 shrink-0">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: isDisconnect ? 'var(--ds-danger)' : 'var(--ds-success)',
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span>{entry.text}</span>
+                      <span className="opacity-45" aria-hidden="true">·</span>
+                      <span className="font-mono-data text-[10.5px] opacity-80">{formatClock(entry.timestamp)}</span>
+                    </span>
+                    <span className="flex-1 h-px bg-neutral-200 dark:bg-white/[0.06]" aria-hidden="true" />
                   </div>
                 );
               }
@@ -1007,23 +1039,24 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                     transition={{ duration: 0.19, ease: [0.2, 0, 0, 1] }}
                     className={`chat-msg flex flex-col ${isMine ? 'mine items-end' : 'peer items-start'} ${topSpacingClass}`}
                   >
-                    <div className="clipboard-sync-card w-[92%] max-w-[380px] rounded-2xl border border-[#E6E4DD] dark:border-white/12 bg-white dark:bg-[#1C2028] p-3.5 shadow-2xs dark:shadow-none">
+                    <div className="clipboard-sync-card w-[92%] max-w-[380px] rounded-2xl border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-[#1B1E26] p-3.5 shadow-2xs dark:shadow-none">
                       <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="clipboard-type-badge font-mono-data text-[10.5px] font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
-                          {item.type.toUpperCase()}
+                        <span className="clipboard-type-badge inline-flex items-center gap-1 font-mono-data text-[10.5px] font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
+                          <Clipboard size={11} aria-hidden="true" />
+                          <span>Clipboard · {item.type.toUpperCase()}</span>
                         </span>
-                        <span className="font-mono-data text-[10.5px] text-[#52555C] dark:text-[#A1A3AA]">
+                        <span className="font-mono-data text-[10.5px] text-neutral-500 dark:text-neutral-400">
                           {formatClock(item.timestamp)}
                         </span>
                       </div>
-                      <pre className="m-0 mb-2.5 text-[12px] font-mono-data text-[#111214] dark:text-[#F5F4F0] whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+                      <pre className="m-0 mb-2.5 text-[12px] font-mono-data text-neutral-900 dark:text-neutral-100 whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
                         {item.content}
                       </pre>
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
                         onClick={() => void handleCopyText(entry.id, item.content, 'Copied to clipboard!')}
-                        className="btn-copy-clipboard inline-flex items-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/15 ps-2.5 pe-3 py-1 min-h-[32px] text-[12px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer hover:border-[#2563EB]/45 transition-[border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                        className="btn-copy-clipboard inline-flex items-center gap-1.5 rounded-full bg-neutral-50 dark:bg-[#12141A] border border-neutral-200 dark:border-white/[0.1] ps-2.5 pe-3 py-1 min-h-[32px] text-[12px] font-semibold text-neutral-900 dark:text-neutral-100 cursor-pointer hover:border-[#2563EB]/45 transition-[border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                       >
                         <AnimatePresence initial={false} mode="popLayout">
                           <motion.span
@@ -1060,12 +1093,24 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                   transition={{ duration: 0.19, ease: [0.2, 0, 0, 1] }}
                   className={`chat-msg flex flex-col w-full ${isMine ? 'mine items-end' : 'peer items-start'} ${topSpacingClass}`}
                 >
+                  {!isMine && !isConsecutiveSameSender && (
+                    <div className="flex items-center gap-1.5 ms-1 mb-1">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                        aria-hidden="true"
+                      />
+                      <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                        {peerUsername || 'Peer'}
+                      </span>
+                    </div>
+                  )}
+
                   <div
                     onClick={() => setActiveNoteId((curr) => (curr === entry.id ? null : entry.id))}
-                    className={`group/bubble chat-bubble max-w-[78%] rounded-2xl px-3.5 py-2 ${
+                    className={`group/bubble chat-bubble max-w-[80%] rounded-2xl px-4 py-2.5 ${
                       isMine
-                        ? 'bg-[#2563EB] text-white rounded-br-sm border border-[#1D4ED8]/80 shadow-[0_1px_2px_rgba(17,18,20,0.08)]'
-                        : 'bg-white dark:bg-[#1C2028] text-[#111214] dark:text-[#F5F4F0] rounded-bl-sm border border-[#E6E4DD] dark:border-white/10 shadow-[0_1px_3px_rgba(17,18,20,0.04)] dark:shadow-none'
+                        ? 'bg-[#2563EB] text-white rounded-br-sm border border-[#1D4ED8]/80 shadow-2xs'
+                        : 'bg-white dark:bg-[#1B1E26] text-neutral-900 dark:text-neutral-100 rounded-bl-sm border border-neutral-200 dark:border-white/[0.08] shadow-2xs dark:shadow-none'
                     }`}
                   >
                     <div
@@ -1075,7 +1120,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                       {renderInlineLinks(entry.text, isMine)}
                     </div>
 
-                    {/* Smart High-Contrast Link Chips */}
+                    {/* Smart High-Contrast Link Snippet Cards */}
                     {urls.length > 0 && (
                       <div className="mt-2 flex flex-col gap-1.5">
                         {urls.map((url, uIdx) => {
@@ -1087,7 +1132,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                               className={`flex items-center justify-between gap-2 rounded-xl p-1.5 ps-2.5 border text-[12px] ${
                                 isMine
                                   ? 'bg-[#FFFFFF] border-[#1E40AF]/25 text-[#111214] shadow-2xs'
-                                  : 'bg-[#FAF9F5] dark:bg-[#12141A] border-[#E8E6DF] dark:border-white/15 text-[#111214] dark:text-[#F5F4F0]'
+                                  : 'bg-neutral-50 dark:bg-[#12141A] border-neutral-200 dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100'
                               }`}
                             >
                               <span className="font-mono-data truncate text-[11.5px] font-semibold max-w-[170px]">
@@ -1101,8 +1146,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                   aria-label="Copy link"
                                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold border cursor-pointer transition-[background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] ${
                                     isMine
-                                      ? 'bg-[#FAF9F5] hover:bg-[#F3EFE6] border-[#E8E6DF] text-[#111214]'
-                                      : 'bg-white dark:bg-[#1C1F26] hover:bg-[#F3EFE6] dark:hover:bg-white/10 border-[#E8E6DF] dark:border-white/15 text-[#111214] dark:text-[#F5F4F0]'
+                                      ? 'bg-neutral-50 hover:bg-neutral-100 border-neutral-200 text-[#111214]'
+                                      : 'bg-white dark:bg-[#1B1E26] hover:bg-neutral-100 dark:hover:bg-white/10 border-neutral-200 dark:border-white/12 text-neutral-900 dark:text-neutral-100'
                                   }`}
                                 >
                                   {copiedId === chipId ? (
@@ -1110,7 +1155,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                   ) : (
                                     <Copy size={11} aria-hidden="true" />
                                   )}
-                                  <span>{copiedId === chipId ? 'Copied' : 'Copy'}</span>
+                                  <span>{copiedId === chipId ? 'Copied' : 'Copy link'}</span>
                                 </motion.button>
                                 <a
                                   href={url}
@@ -1129,14 +1174,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {/* Quiet Timestamp + Hover/Tap/Focus Revealed Copy Action + Read Indicator */}
-                    <div className="mt-1 flex items-center justify-end gap-1.5 leading-none">
-                      {!isMine && !isConsecutiveSameSender && (
-                        <span
-                          className="w-1.5 h-1.5 rounded-full bg-[#2563EB]/75 dark:bg-[#60A5FA]/80 me-auto"
-                          aria-hidden="true"
-                        />
-                      )}
+                    {/* Crisp Timestamp + Hover/Tap/Focus Revealed Copy Action + Read Indicator */}
+                    <div className="mt-1.5 flex items-center justify-end gap-1.5 leading-none">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1152,15 +1191,15 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                         } ${
                           isMine
                             ? 'text-white/75 hover:text-white'
-                            : 'text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-white'
+                            : 'text-neutral-400 dark:text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
                         }`}
                       >
                         {copiedId === entry.id ? <Check size={11} /> : <Copy size={11} />}
                       </button>
 
                       <span
-                        className={`font-mono-data text-[10.5px] ${
-                          isMine ? 'text-white/75' : 'text-[#52555C] dark:text-[#A1A3AA]'
+                        className={`font-mono-data text-[10px] ${
+                          isMine ? 'text-white/70' : 'text-neutral-500 dark:text-neutral-400'
                         }`}
                       >
                         {formatClock(entry.timestamp)}
@@ -1169,7 +1208,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                       {isMine && (
                         <CheckCheck
                           size={12}
-                          className="text-white/80"
+                          className="text-white/75"
                           aria-label="Delivered"
                         />
                       )}
@@ -1179,7 +1218,52 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               );
             })}
           </AnimatePresence>
+
+          {/* Centered Welcoming Scratchpad Empty State (shown until first real message/clipboard) */}
+          {!hasConversationalEntries && (
+            <div className="my-auto flex flex-col items-center text-center px-4 py-6">
+              <div className="w-full max-w-[340px] rounded-2xl border border-neutral-200 dark:border-white/[0.07] bg-white/90 dark:bg-[#161922]/90 p-5 shadow-2xs dark:shadow-none">
+                <div className="relative w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.08] flex items-center justify-center text-[15px] font-bold text-neutral-800 dark:text-neutral-100 mx-auto mb-3">
+                  <span>{peerInitial}</span>
+                  <span
+                    style={{ backgroundColor: 'var(--ds-success)' }}
+                    className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white dark:ring-[#161922]"
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <h3 className="text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 mb-1.5 tracking-[-0.01em]">
+                  Connected with {peerUsername || 'peer'}
+                </h3>
+                <p className="text-[12.5px] text-neutral-500 dark:text-neutral-400 m-0 leading-relaxed">
+                  Ephemeral encrypted bridge · Text, links, and clipboard history stay strictly in memory and vanish when this tab closes.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
+
+        {/* Interactive Quick Action Chips above Composer when chat is fresh */}
+        {!hasConversationalEntries && (
+          <div className="px-4 pb-2.5 flex flex-wrap items-center justify-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleClipboardSyncClick}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.08] hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/45 px-3 py-1.5 text-[12px] font-medium text-neutral-700 dark:text-neutral-200 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            >
+              <Clipboard size={12} aria-hidden="true" />
+              <span>Paste Clipboard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSendMessage(`Hi ${peerUsername || 'there'}, ready to share.`)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.08] hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/45 px-3 py-1.5 text-[12px] font-medium text-neutral-700 dark:text-neutral-200 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            >
+              <Smile size={12} aria-hidden="true" />
+              <span>Send a quick wave</span>
+            </button>
+          </div>
+        )}
 
         {/* Floating Jump to Latest Pill */}
         <AnimatePresence>
@@ -1190,7 +1274,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               onClick={scrollToLatest}
-              className="absolute bottom-20 right-5 inline-flex items-center gap-1.5 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-3.5 py-1.5 text-[12px] font-semibold shadow-lg border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="absolute bottom-24 right-5 inline-flex items-center gap-1.5 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-3.5 py-1.5 text-[12px] font-semibold shadow-lg border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
               <ArrowDown size={13} aria-hidden="true" />
               <span>Jump to latest</span>
@@ -1198,9 +1282,9 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Aligned Dock-Style Chat Composer */}
-        <div className="min-h-[68px] p-3 sm:px-4 sm:py-3 border-t border-[#E8E6DF] dark:border-white/10 bg-white/90 dark:bg-[#14171D]/90 shrink-0 flex items-center">
-          <div className="w-full flex items-end gap-2 rounded-[12px] bg-[#FAF9F5] dark:bg-[#0E1015] border border-[#DFDDD4] dark:border-white/12 p-1.5 shadow-2xs focus-within:border-[#2563EB] dark:focus-within:border-[#60A5FA] transition-[border-color] duration-150">
+        {/* Integrated Docked Composer matching Left Footer Baseline */}
+        <div className="min-h-[82px] px-4 py-2.5 border-t border-neutral-200 dark:border-white/[0.07] bg-white/70 dark:bg-[#161922]/70 shrink-0 flex flex-col justify-center">
+          <div className="w-full flex items-end gap-2 rounded-xl bg-white dark:bg-[#161922] border border-neutral-200 dark:border-white/[0.08] p-1.5 shadow-2xs focus-within:border-[#2563EB] dark:focus-within:border-[#3B82F6] focus-within:ring-2 focus-within:ring-[#2563EB]/15 transition-[border-color,box-shadow] duration-150">
             <motion.button
               type="button"
               whileTap={{ scale: 0.97 }}
@@ -1208,7 +1292,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               title="Attach files"
               aria-label="Attach files"
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="w-9 h-9 rounded-[8px] bg-transparent hover:bg-black/5 dark:hover:bg-white/5 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] border-0 inline-flex items-center justify-center cursor-pointer shrink-0 transition-[background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="w-9 h-9 rounded-lg bg-transparent hover:bg-neutral-100 dark:hover:bg-white/[0.06] text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 border-0 inline-flex items-center justify-center cursor-pointer shrink-0 transition-[background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
               <Paperclip size={16} aria-hidden="true" />
             </motion.button>
@@ -1219,21 +1303,25 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               value={composerValue}
               onChange={handleTextareaChange}
               onKeyDown={handleTextareaKeyDown}
-              placeholder="Type a message or paste a link..."
+              placeholder="Type a message, drop links, or paste text..."
               aria-label="Message input"
-              className="chat-input flex-1 min-w-0 max-h-32 resize-none bg-transparent border-0 py-1.5 text-[14px] leading-snug text-[#111214] dark:text-[#F5F4F0] placeholder-[#686C75] dark:placeholder-[#8C919B] focus:outline-none"
+              className="chat-input flex-1 min-w-0 max-h-32 resize-none bg-transparent border-0 py-1.5 text-[14px] leading-snug text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none"
             />
 
             <motion.button
               type="button"
               whileTap={{ scale: 0.97 }}
               onClick={handleSend}
+              title="Send message"
+              aria-label="Send message"
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="chat-send-btn inline-flex items-center justify-center gap-1.5 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3.5 h-9 text-[13px] font-semibold border-0 cursor-pointer shrink-0 transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="chat-send-btn inline-flex items-center justify-center rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white p-2 min-w-[36px] min-h-[36px] border-0 cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
-              <Send size={13.5} className="translate-x-px" aria-hidden="true" />
-              <span>Send</span>
+              <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
             </motion.button>
+          </div>
+          <div className="hidden sm:flex items-center justify-end mt-1 px-0.5 text-[10.5px] text-neutral-400 dark:text-neutral-500 select-none">
+            <span>Enter to send · Shift+Enter for new line</span>
           </div>
         </div>
       </aside>
