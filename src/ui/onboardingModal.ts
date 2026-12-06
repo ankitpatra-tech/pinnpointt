@@ -6,7 +6,7 @@
  * 3. Direct P2P transfer & End-to-End Encrypted chat (WebRTC DTLS)
  */
 
-import { iconZap, iconX } from './icons';
+import { iconShield, iconX } from './icons';
 
 export function openOnboardingModal(onStart?: () => void): void {
   if (document.getElementById('pinnpointt-onboarding-modal')) return;
@@ -66,7 +66,7 @@ export function openOnboardingModal(onStart?: () => void): void {
         <span>Don't show this again on startup</span>
       </label>
       <button type="button" class="btn btn-primary onboarding-cta-btn">
-        ${iconZap({ size: 14 })} <span>Got It</span>
+        ${iconShield({ size: 14 })} <span>Got It</span>
       </button>
     </div>
   `;

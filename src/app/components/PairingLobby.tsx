@@ -76,8 +76,8 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerHint, setScannerHint] = useState('Aim camera at the QR code on the other screen.');
 
-  const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' };
-  const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, filter: 'blur(0px)' };
+  const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 };
+  const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 };
   const iconTransition = { type: 'spring' as const, duration: 0.18, bounce: 0 };
 
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);

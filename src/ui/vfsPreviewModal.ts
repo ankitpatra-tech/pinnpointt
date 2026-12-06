@@ -5,7 +5,7 @@
  * on-demand directly from the remote peer's disk with 0 local permanent storage.
  */
 
-import { iconX, iconZap, iconDownload, iconFolder } from './icons';
+import { iconX, iconShield, iconDownload, iconFolder } from './icons';
 import type { VfsFileEntry, VfsSliceResult } from '../lib/webrtc/virtualDrive';
 
 function formatBytes(bytes: number): string {
@@ -78,7 +78,7 @@ export function openVfsPreviewModal(options: {
   // 3. Notice badge
   const notice = document.createElement('div');
   notice.className = 'vfs-preview-notice mono text-xs';
-  notice.innerHTML = `${iconZap({ size: 14 })} <span>Live P2P Byte-Slice Preview • Zero Local Disk Allocation</span>`;
+  notice.innerHTML = `${iconShield({ size: 14 })} <span>Live P2P Byte-Slice Preview • Zero Local Disk Allocation</span>`;
 
   // 4. Footer
   const footer = document.createElement('div');

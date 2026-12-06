@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion, useScroll } from 'framer-motion';
 import { Menu, Moon, Sun, X } from 'lucide-react';
@@ -9,11 +9,22 @@ import { MagneticButton } from './components/MagneticButton';
 import { PinnPointtLogo } from '../components/PinnPointtLogo';
 import { HeroStage } from './components/HeroStage';
 import { MarqueeRibbon } from './components/MarqueeRibbon';
-import { ComparisonSection } from './components/ComparisonSection';
-import { ProductStorySection } from './components/ProductStorySection';
-import { SafetySection } from './components/SafetySection';
-import { RoadmapSection } from './components/RoadmapSection';
-import { FaqFounderFooter } from './components/FaqFounderFooter';
+
+const ComparisonSection = lazy(() =>
+  import('./components/ComparisonSection').then((m) => ({ default: m.ComparisonSection })),
+);
+const ProductStorySection = lazy(() =>
+  import('./components/ProductStorySection').then((m) => ({ default: m.ProductStorySection })),
+);
+const SafetySection = lazy(() =>
+  import('./components/SafetySection').then((m) => ({ default: m.SafetySection })),
+);
+const RoadmapSection = lazy(() =>
+  import('./components/RoadmapSection').then((m) => ({ default: m.RoadmapSection })),
+);
+const FaqFounderFooter = lazy(() =>
+  import('./components/FaqFounderFooter').then((m) => ({ default: m.FaqFounderFooter })),
+);
 
 // Preserve direct ?room=XXXX deep-link redirect behavior
 const searchParams = new URLSearchParams(window.location.search);
@@ -73,14 +84,14 @@ const WebsiteShell: React.FC = () => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: tier === 'full' ? 0.28 : 0.14, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[9998] bg-white/80 dark:bg-[#0E0F12]/82 backdrop-blur-2xl flex flex-col items-center justify-center gap-4 pointer-events-none"
+            className="fixed inset-0 z-[9998] bg-white/90 dark:bg-[#0E0F12]/90 backdrop-blur-md flex flex-col items-center justify-center gap-4 pointer-events-none"
             aria-hidden="true"
           >
             <motion.div
-              initial={{ scale: 0.84, opacity: 0, y: 10 }}
-              animate={{ scale: 1.04, opacity: 1, y: 0 }}
-              transition={{ type: 'spring', stiffness: 280, damping: 22 }}
-              className="w-20 h-20 rounded-[26px] bg-white/75 dark:bg-[#191A22]/75 border border-black/10 dark:border-white/15 backdrop-blur-xl shadow-xl flex items-center justify-center"
+              initial={{ scale: 0.9, opacity: 0, y: 8 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 24, bounce: 0 }}
+              className="w-20 h-20 rounded-[22px] bg-white dark:bg-[#191A22] border border-black/10 dark:border-white/15 shadow-xl flex items-center justify-center"
             >
               <PinnPointtLogo size={46} isConnecting />
             </motion.div>
@@ -98,8 +109,8 @@ const WebsiteShell: React.FC = () => {
 
       <motion.div
         initial={tier === 'full' ? { opacity: 0, y: 8 } : false}
-        animate={wipingToApp ? { scale: 0.97, opacity: 0, filter: 'blur(4px)' } : { scale: 1, opacity: 1, y: 0, filter: 'blur(0px)' }}
-        transition={{ duration: tier === 'full' ? 0.34 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+        animate={wipingToApp ? { scale: 0.985, opacity: 0 } : { scale: 1, opacity: 1, y: 0 }}
+        transition={{ duration: tier === 'full' ? 0.28 : 0.14, ease: [0.22, 1, 0.36, 1] }}
       >
 
       {/* Sticky Editorial Glass Navbar */}
@@ -221,11 +232,11 @@ const WebsiteShell: React.FC = () => {
           {drawerOpen && (
             <motion.nav
               id="site-nav-links"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="mobile-open md:hidden overflow-hidden bg-white dark:bg-[#0E0F12] border-t border-[#E8E6DF] dark:border-white/10 px-6 py-2 flex flex-col"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="mobile-open md:hidden bg-white dark:bg-[#0E0F12] border-t border-[#E8E6DF] dark:border-white/10 px-6 py-2 flex flex-col"
               aria-label="Mobile Navigation"
             >
               {[
@@ -250,11 +261,13 @@ const WebsiteShell: React.FC = () => {
       <main className="overflow-x-hidden">
         <HeroStage tier={tier} onStartSharing={navigateToApp} />
         <MarqueeRibbon tier={tier} />
-        <ComparisonSection tier={tier} />
-        <ProductStorySection tier={tier} />
-        <SafetySection tier={tier} />
-        <RoadmapSection tier={tier} />
-        <FaqFounderFooter tier={tier} onStartSharing={navigateToApp} onOpenModal={handleOpenModal} />
+        <Suspense fallback={null}>
+          <ComparisonSection tier={tier} />
+          <ProductStorySection tier={tier} />
+          <SafetySection tier={tier} />
+          <RoadmapSection tier={tier} />
+          <FaqFounderFooter tier={tier} onStartSharing={navigateToApp} onOpenModal={handleOpenModal} />
+        </Suspense>
       </main>
       </motion.div>
     </div>

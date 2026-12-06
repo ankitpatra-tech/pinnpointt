@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Globe, HelpCircle, HeartHandshake, MessageCircle, Plus, Sparkles, Zap } from 'lucide-react';
+import { CheckCircle2, Globe, HelpCircle, HeartHandshake, MessageCircle, Plus } from 'lucide-react';
 import type { DocTab } from '../../ui/legalModal';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { EditorialHeading } from './EditorialHeading';
@@ -27,8 +27,8 @@ const FAQS = [
     a: 'There is no artificial file size cap. Full-resolution photos, multi-gigabyte 4K videos, and large archives stream piece by piece directly to your device storage so browser memory stays smooth.',
   },
   {
-    q: 'Are my chats or files saved anywhere?',
-    a: 'Never. Once two browsers connect, files and messages travel straight from device to device over encrypted browser-to-browser connections. Close the tab and your room disappears completely with nothing saved online.',
+    q: 'Does it work if devices are on mobile data or behind strict firewalls?',
+    a: 'Yes. Live chat, links, clipboard sync, and files up to 3 MB fall back seamlessly through an end-to-end encrypted relay if direct Wi-Fi P2P is blocked. For massive 4K videos across restricted networks, connect both devices to the same Wi-Fi or hotspot or paste your own free 20 GB relay key in Settings.',
   },
   {
     q: 'Does it work between iPhone, Android, Mac, and Windows?',
@@ -67,7 +67,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
 
             <SpotlightCard
               tier={tier}
-              className="bg-[#DFC66A]/35 dark:bg-[#D4B74E]/[0.14] backdrop-blur-2xl text-[#111214] dark:text-[#F5F4F0] border border-[#C7AB44]/35 dark:border-[#DFBE58]/25 rounded-[2rem] p-7 sm:p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_18px_40px_-24px_rgba(17,18,20,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+              className="bg-[#DFC66A]/35 dark:bg-[#D4B74E]/[0.14] backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#C7AB44]/35 dark:border-[#DFBE58]/25 rounded-[2rem] p-7 sm:p-8 shadow-sm"
             >
               <div className="flex items-center gap-2.5 mb-2">
                 <span className="w-8 h-8 rounded-xl bg-white/65 dark:bg-white/10 border border-black/10 dark:border-white/15 inline-flex items-center justify-center shrink-0" aria-hidden="true">
@@ -94,7 +94,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 </motion.button>
                 <div className="flex flex-wrap items-center gap-3 pt-2.5 border-t border-black/10 dark:border-white/15 w-full text-[12px] font-semibold text-[#3C3F47] dark:text-[#D1D5DB]">
                   <span className="inline-flex items-center gap-1.5">
-                    <Zap size={12} className="text-[#D95C2B] dark:text-[#F07A48]" aria-hidden="true" />
+                    <CheckCircle2 size={12} className="text-[#22A06B] dark:text-[#34D399]" aria-hidden="true" />
                     Direct team inbox
                   </span>
                   <span>·</span>
@@ -137,15 +137,10 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                   <AnimatePresence initial={false}>
                     {isOpen && (
                       <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={
-                          tier === 'full'
-                            ? { type: 'spring', stiffness: 280, damping: 28 }
-                            : { duration: 0.18 }
-                        }
-                        className="overflow-hidden"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       >
                         <p className="m-0 pb-6 text-[15px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] max-w-[70ch]">
                           {item.a}
@@ -165,46 +160,30 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
         <div className="max-w-[1440px] w-[94vw] mx-auto">
           <div
             data-testid="founder-stationery-card"
-            className="rotate-0 relative overflow-hidden bg-[#D65A28]/90 dark:bg-[#B94A1E]/85 backdrop-blur-2xl text-white border border-white/25 rounded-[2rem] p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-[inset_0_1px_0_rgba(255,255,255,0.38),0_24px_56px_-24px_rgba(214,90,40,0.34)]"
+            className="rotate-0 relative overflow-hidden bg-[#D65A28]/90 dark:bg-[#B94A1E]/85 backdrop-blur-md text-white border border-white/25 rounded-[2rem] p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-md"
           >
-            {/* Subtle glass refraction glow inside Founder Banner */}
-            <div
-              className="pointer-events-none absolute -top-24 -left-16 w-72 h-72 rounded-full bg-[#FFE66D]/20 blur-3xl"
-              aria-hidden="true"
-            />
-            <div
-              className="pointer-events-none absolute -bottom-24 -right-12 w-80 h-80 rounded-full bg-[#FF3B6B]/18 blur-3xl"
-              aria-hidden="true"
-            />
-
             {/* Left Column: Signal Motif + Serif Moment + Open a room CTA */}
             <div className="relative z-10 lg:col-span-5 flex flex-col items-start gap-6">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center" aria-hidden="true">
+                <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center" aria-hidden="true">
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                    <motion.circle
+                    <circle
                       cx="12"
                       cy="12"
                       r="8"
                       stroke="#FFE66D"
                       strokeWidth="1.6"
                       strokeDasharray="12 6"
-                      animate={tier === 'full' ? { rotate: 360 } : undefined}
-                      transition={{ duration: 8, repeat: Infinity, ease: 'linear' }}
-                      style={{ originX: '12px', originY: '12px' }}
                     />
-                    <motion.circle
+                    <circle
                       cx="12"
                       cy="12"
                       r="3.2"
                       fill="#FFFFFF"
-                      animate={tier === 'full' ? { scale: [1, 1.22, 1] } : undefined}
-                      transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-                      style={{ originX: '12px', originY: '12px' }}
                     />
                   </svg>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 px-3 py-1 text-[12px] font-semibold text-white/95 backdrop-blur-md">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 px-3 py-1 text-[12px] font-semibold text-white/95">
                   <HeartHandshake size={13} aria-hidden="true" />
                   <span>Built for everyone</span>
                 </span>
@@ -234,13 +213,10 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 PinnPointt connects your browsers directly. Your data travels straight from device to device at full local speed, completely skipping the cloud. There are no tracking scripts, no ads, and no hidden catches.
               </p>
               <p className="m-0">
-                We are keeping PinnPointt completely free, and when version 1.0 is ready, the entire project will be released as open source software so the community owns it forever. Thank you for testing it out and helping us make it better.
+                PinnPointt v1.0.0 is free forever and released as MIT open-source software so anyone can inspect the code, self-host with one command, or add their own relay. Thank you for trying it out and sharing it with others.
               </p>
               <div className="wc-founder-signoff mt-4 pt-5 border-t border-white/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[14.5px] font-bold text-white">
-                <span className="inline-flex items-center gap-2 text-white">
-                  <Sparkles size={15} className="text-[#FFE66D]" aria-hidden="true" />
-                  <span>Ankit Patra, Founder of PinnPointt</span>
-                </span>
+                <span>Ankit Patra, Founder of PinnPointt</span>
                 <span className="text-[12.5px] font-semibold text-white/90">
                   Built by the PinnPointt Team
                 </span>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, useScroll, useTransform } from 'framer-motion';
-import { Check, Cloud, Copy, Film, Link2, Sparkles, Wifi } from 'lucide-react';
+import { Check, Cloud, Copy, Film, Link2, Lock, Wifi } from 'lucide-react';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { EditorialHeading } from './EditorialHeading';
 import { SpotlightCard } from './SpotlightCard';
@@ -237,7 +237,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
           >
             <SpotlightCard
               tier={tier}
-              className="h-full bg-white/90 dark:bg-[#181A22]/90 backdrop-blur-xl border border-[#4E6BBE]/25 dark:border-[#7B95EE]/30 border-t-4 border-t-[#4E6BBE] dark:border-t-[#5E7CE2] rounded-3xl p-6 sm:p-8 shadow-[0_24px_60px_-24px_rgba(78,107,190,0.18)] dark:shadow-[0_28px_70px_-20px_rgba(0,0,0,0.65)]"
+              className="h-full bg-white/95 dark:bg-[#181A22]/95 backdrop-blur-md border border-[#4E6BBE]/25 dark:border-[#7B95EE]/30 border-t-4 border-t-[#4E6BBE] dark:border-t-[#5E7CE2] rounded-3xl p-6 sm:p-8 shadow-[0_24px_60px_-24px_rgba(78,107,190,0.18)] dark:shadow-[0_28px_70px_-20px_rgba(0,0,0,0.65)]"
             >
               <div data-testid="comparison-pinnpointt-card" className="flex flex-col justify-between h-full">
                 <div>
@@ -245,7 +245,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                     <span className="text-[14.5px] sm:text-[15.5px] font-bold text-[#111214] dark:text-[#F5F4F0] whitespace-nowrap">
                       In a PinnPointt room
                     </span>
-                    <span className="inline-flex items-center gap-1.5 font-mono-data text-[11px] sm:text-[11.5px] font-semibold text-[#059669] dark:text-[#34D399] bg-[#ECFDF5]/85 dark:bg-[#10B981]/15 backdrop-blur-md border border-[#A7F3D0] dark:border-[#10B981]/30 px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0">
+                    <span className="inline-flex items-center gap-1.5 font-mono-data text-[11px] sm:text-[11.5px] font-semibold text-[#22A06B] dark:text-[#34D399] bg-[#ECFDF5] dark:bg-[#22A06B]/15 border border-[#A7F3D0] dark:border-[#34D399]/30 px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0">
                       <Wifi size={12} aria-hidden="true" />
                       <span>Live room · 89X-402</span>
                     </span>
@@ -302,7 +302,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                         <span>maps.link/dinner</span>
                         <span className="text-[#52555C] dark:text-[#A1A3AA]">·</span>
                         {copiedLink ? (
-                          <span className="inline-flex items-center gap-1 text-[#059669] dark:text-[#34D399]">
+                          <span className="inline-flex items-center gap-1 text-[#22A06B] dark:text-[#34D399]">
                             <Check size={12} />
                             Copied
                           </span>
@@ -319,7 +319,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
 
                 <div className="mt-6 pt-4 border-t border-[#E8E6DF] dark:border-white/10 flex items-center justify-between gap-2 text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA]">
                   <span>Private browser chat + unlimited files. Gone when you close the tab.</span>
-                  <Sparkles size={14} className="text-[#FF4F00] dark:text-[#FF5E1A] shrink-0" aria-hidden="true" />
+                  <Lock size={14} className="text-[#52555C] dark:text-[#A1A3AA] shrink-0" aria-hidden="true" />
                 </div>
               </div>
             </SpotlightCard>

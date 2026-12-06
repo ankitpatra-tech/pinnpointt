@@ -114,15 +114,15 @@ html.dark .bg-dot-grid {
   --ds-border: #E5E5E5;
   --ds-ink: #111111;
   --ds-ink-muted: #666666;
-  --ds-success: #059669;
+  --ds-success: #22A06B;
   --ds-success-soft: #ECFDF5;
-  --ds-warning: #D97706;
+  --ds-warning: #D9822B;
   --ds-warning-soft: #FFFBEB;
-  --ds-danger: #E11D48;
+  --ds-danger: #C94A4A;
   --ds-danger-soft: #FFF1F2;
   --radius-md: 8px;
   --radius-lg: 12px;
-  --font-ui-sans: "Google Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-ui-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
 }
 
 .dark {
@@ -132,9 +132,9 @@ html.dark .bg-dot-grid {
   --ds-ink: #F5F5F5;
   --ds-ink-muted: #9CA3AF;
   --ds-success: #34D399;
-  --ds-success-soft: rgba(16, 185, 129, 0.14);
-  --ds-warning: #FBBF24;
-  --ds-warning-soft: rgba(245, 158, 11, 0.14);
-  --ds-danger: #FB7185;
-  --ds-danger-soft: rgba(244, 63, 94, 0.14);
+  --ds-success-soft: rgba(34, 160, 107, 0.14);
+  --ds-warning: #F59E0B;
+  --ds-warning-soft: rgba(217, 130, 43, 0.14);
+  --ds-danger: #F87171;
+  --ds-danger-soft: rgba(201, 74, 74, 0.14);
 }

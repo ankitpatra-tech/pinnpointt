@@ -1003,7 +1003,10 @@ async function run(): Promise<void> {
 
     // Verify connected top workspace bar loaded & polish attributes
     await pageSender.bringToFront();
-    await pageSender.waitForSelector('header .peer-name', { timeout: 5000 });
+    await Promise.all([
+      pageSender.waitForSelector('header .peer-name', { timeout: 5000 }),
+      pageSender.waitForSelector('.stage-dropzone', { timeout: 5000 }),
+    ]);
     const peerHeader = await pageSender.$eval('header .peer-name', (el) => el.textContent || '');
     console.log(`✓ Verified connected top bar peer: "${peerHeader.trim()}"`);
 
@@ -1155,17 +1158,17 @@ async function run(): Promise<void> {
       sendBtn?.click();
     });
 
-    // Verify Warm Butter outgoing bubble (#FFE66D = rgb(255, 230, 109)) with dark ink (#111214 = rgb(17, 18, 20))
+    // Verify cobalt primary outgoing bubble (#2563EB = rgb(37, 99, 235)) with crisp white ink (#FFFFFF = rgb(255, 255, 255))
     await pageSender.waitForSelector('.chat-msg.mine .chat-bubble', { timeout: 3000 });
     const butterAudit = await pageSender.evaluate(() => {
       const b = document.querySelector('.chat-msg.mine .chat-bubble') as HTMLElement;
       const st = getComputedStyle(b);
       return { bg: st.backgroundColor, color: st.color };
     });
-    if (!butterAudit.bg.includes('255, 230, 109') || !butterAudit.color.includes('17, 18, 20')) {
-      throw new Error(`Expected Warm Butter #FFE66D bubble with #111214 ink, got ${JSON.stringify(butterAudit)}`);
+    if (!butterAudit.bg.includes('37, 99, 235') || !butterAudit.color.includes('255, 255, 255')) {
+      throw new Error(`Expected cobalt #2563EB bubble with #FFFFFF ink, got ${JSON.stringify(butterAudit)}`);
     }
-    console.log('✓ Verified IME-safe Enter, Shift+Enter newline, and Warm Butter outgoing bubble!');
+    console.log('✓ Verified IME-safe Enter, Shift+Enter newline, and cobalt primary outgoing bubble!');
 
     // Bob receives chat message
     await pageReceiver.waitForFunction(

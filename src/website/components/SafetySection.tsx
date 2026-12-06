@@ -37,7 +37,7 @@ const SAMPLES: SafetySample[] = [
     id: 'clean',
     fileName: 'Holiday-Album.pdf',
     size: '14.2 MB',
-    dotColor: '#10B981',
+    dotColor: '#22A06B',
     statusLabel: 'Verified safe',
     status: 'safe',
     verdictTitle: 'Looks safe to save',
@@ -48,7 +48,7 @@ const SAMPLES: SafetySample[] = [
     id: 'double-ext',
     fileName: 'Invoice_Receipt.pdf.exe',
     size: '1.4 MB',
-    dotColor: '#EF4444',
+    dotColor: '#C94A4A',
     statusLabel: 'Disguised file',
     status: 'danger',
     verdictTitle: 'Hold on, disguised program',
@@ -59,7 +59,7 @@ const SAMPLES: SafetySample[] = [
     id: 'archive',
     fileName: 'Project_Video.zip',
     size: '4.8 GB',
-    dotColor: '#10B981',
+    dotColor: '#22A06B',
     statusLabel: 'Verified intact',
     status: 'safe',
     verdictTitle: 'Looks safe to save',
@@ -80,7 +80,7 @@ const SAMPLES: SafetySample[] = [
 ];
 
 function SampleIcon({ id }: { id: SampleId }) {
-  if (id === 'double-ext') return <FileWarning size={17} strokeWidth={1.9} className="text-[#EF4444]" />;
+  if (id === 'double-ext') return <FileWarning size={17} strokeWidth={1.9} className="text-[#C94A4A]" />;
   if (id === 'archive') return <FileArchive size={17} strokeWidth={1.9} className="text-[#D1D5DB]" />;
   if (id === 'script') return <FileCode2 size={17} strokeWidth={1.9} className="text-[#A1A1AA]" />;
   return <FileText size={17} strokeWidth={1.9} className="text-[#D1D5DB]" />;
@@ -480,10 +480,10 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2.5 text-[13px] font-semibold text-[#D1D5DB] mb-2">
                     {activeSample.status === 'safe' && (
-                      <CheckCircle2 size={15} className="text-[#10B981]" aria-hidden="true" />
+                      <CheckCircle2 size={15} className="text-[#22A06B]" aria-hidden="true" />
                     )}
                     {activeSample.status === 'danger' && (
-                      <AlertTriangle size={15} className="text-[#EF4444]" aria-hidden="true" />
+                      <AlertTriangle size={15} className="text-[#C94A4A]" aria-hidden="true" />
                     )}
                     {activeSample.status === 'warn' && (
                       <FileWarning size={15} className="text-[#A1A1AA]" aria-hidden="true" />

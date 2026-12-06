@@ -16,7 +16,7 @@ import {
   Image as ImageIcon,
   Link2,
   MessageSquare,
-  Sparkles,
+  Smile,
   Wifi,
 } from 'lucide-react';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
@@ -153,41 +153,15 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
       ref={heroRootRef}
       className="relative overflow-hidden bg-white dark:bg-[#0E0F12] bg-dot-grid pt-10 pb-16 sm:pt-16 sm:pb-24"
     >
-      {/* Muted Frosted Ambient Optical Glow (Light + Dark Tuned) */}
-      <div
-        className="pointer-events-none absolute inset-x-0 top-[26%] flex justify-center overflow-hidden"
-        aria-hidden="true"
-      >
-        <div className="relative w-full max-w-[1440px] h-[520px]">
-          <motion.div
-            animate={tier === 'full' ? { scale: [1, 1.06, 1], opacity: [0.85, 1, 0.85] } : undefined}
-            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute left-[4%] top-[8%] w-[420px] h-[340px] rounded-full bg-[#D9C265]/[0.15] dark:bg-[#D95C2B]/[0.11] blur-[100px]"
-          />
-          <motion.div
-            animate={tier === 'full' ? { scale: [1.04, 0.97, 1.04] } : undefined}
-            transition={{ duration: 8.5, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute left-[32%] top-[4%] w-[440px] h-[360px] rounded-full bg-[#C95A7D]/[0.10] dark:bg-[#DC6D90]/[0.11] blur-[100px]"
-          />
-          <motion.div
-            animate={tier === 'full' ? { scale: [0.98, 1.05, 0.98] } : undefined}
-            transition={{ duration: 7.8, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute right-[4%] top-[8%] w-[460px] h-[360px] rounded-full bg-[#4E6BBE]/[0.11] dark:bg-[#5E7CE2]/[0.15] blur-[100px]"
-          />
-        </div>
-      </div>
-
       <div className="relative z-10 w-[94vw] max-w-[1520px] mx-auto">
         {/* Centered Bold Display Hero */}
         <motion.div
           style={tier === 'full' ? { y: heroCopyY, opacity: heroCopyOpacity } : undefined}
           className="text-center max-w-5xl mx-auto"
         >
-          <p className="inline-flex items-center justify-center gap-2 rounded-full bg-[#FAF9F5]/85 dark:bg-[#171920]/80 backdrop-blur-md border border-[#E8E6DF] dark:border-white/10 px-3.5 py-1 text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] m-0 mb-5 shadow-2xs">
+          <p className="inline-flex items-center justify-center gap-2 rounded-full bg-[#FAF9F5] dark:bg-[#171920] border border-[#E8E6DF] dark:border-white/10 px-3.5 py-1 text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] m-0 mb-5 shadow-2xs">
             <span
-              className={`w-2 h-2 rounded-full bg-[#10B981] shrink-0 ${
-                tier === 'full' ? 'animate-pulse' : ''
-              }`}
+              className="w-2 h-2 rounded-full bg-[#22A06B] dark:bg-[#34D399] shrink-0"
               aria-hidden="true"
             />
             <span>Free forever · Zero-Login Encrypted Device Bridge · Open Source v1.0.0</span>
@@ -264,15 +238,11 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               {tier === 'full' && (
                 <motion.div
                   data-testid="hero-floating-popup"
-                  initial={{ opacity: 0, y: 12, scale: 0.94 }}
-                  animate={{ opacity: 1, y: [0, -4, 0], scale: 1 }}
-                  whileHover={{ scale: 1.04 }}
-                  transition={{
-                    opacity: { duration: 0.45, delay: 0.35 },
-                    scale: { duration: 0.45, delay: 0.35 },
-                    y: { duration: 5.2, repeat: Infinity, ease: 'easeInOut', delay: 0.35 },
-                  }}
-                  className="hidden xl:inline-flex items-center gap-2 bg-[#E9D77A]/65 dark:bg-[#D4B74E]/20 backdrop-blur-xl text-[#111214] dark:text-[#F5E9B8] border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 rounded-2xl rounded-bl-sm px-3.5 py-2 text-[12.5px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_14px_30px_-14px_rgba(17,18,20,0.14)] whitespace-nowrap cursor-default"
+                  initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  whileHover={{ scale: 1.03 }}
+                  transition={{ duration: 0.4, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                  className="hidden xl:inline-flex items-center gap-2 bg-[#E9D77A]/75 dark:bg-[#D4B74E]/20 text-[#111214] dark:text-[#F5E9B8] border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 rounded-2xl rounded-bl-sm px-3.5 py-2 text-[12.5px] font-semibold shadow-sm whitespace-nowrap cursor-default"
                 >
                   <ImageIcon size={13} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
                   <span>Sending 42 raw photos</span>
@@ -287,7 +257,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                     <div className="flex items-center justify-between text-[11px] font-semibold text-[#52555C] dark:text-[#A1A3AA] pb-3 mb-3 border-b border-[#E8E6DF] dark:border-white/10">
                       <span className="text-[#111214] dark:text-[#F5F4F0] font-bold">Phone</span>
                       <span className="inline-flex items-center gap-1.5 text-[#111214] dark:text-[#F5F4F0]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#22A06B] dark:bg-[#34D399]" />
                         Paired
                       </span>
                     </div>
@@ -298,7 +268,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                         <div className="text-[12px] font-bold text-[#111214] dark:text-[#F5F4F0] truncate">Trip_Photos.zip</div>
                         <div className="font-mono-data text-[10.5px] text-[#52555C] dark:text-[#A1A3AA]">420 MB · Raw</div>
                       </div>
-                      <CheckCircle2 size={15} className="text-[#10B981] shrink-0" />
+                      <CheckCircle2 size={15} className="text-[#22A06B] dark:text-[#34D399] shrink-0" />
                     </div>
 
                     <div className="bg-white dark:bg-[#1B1D24] border border-[#E8E6DF] dark:border-white/10 rounded-2xl p-2.5 flex items-center gap-2.5 shadow-xs mb-3">
@@ -326,17 +296,13 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               {tier === 'full' && (
                 <motion.div
                   data-testid="hero-floating-popup"
-                  initial={{ opacity: 0, y: 12, scale: 0.94 }}
-                  animate={{ opacity: 1, y: [0, -4, 0], scale: 1 }}
-                  whileHover={{ scale: 1.04 }}
-                  transition={{
-                    opacity: { duration: 0.45, delay: 0.55 },
-                    scale: { duration: 0.45, delay: 0.55 },
-                    y: { duration: 5.8, repeat: Infinity, ease: 'easeInOut', delay: 1.1 },
-                  }}
-                  className="hidden xl:inline-flex items-center gap-2 bg-white/95 dark:bg-[#15171C]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/12 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_30px_-12px_rgba(17,18,20,0.14)] whitespace-nowrap cursor-default"
+                  initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  whileHover={{ scale: 1.03 }}
+                  transition={{ duration: 0.4, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                  className="hidden xl:inline-flex items-center gap-2 bg-white dark:bg-[#15171C] text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/12 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-sm whitespace-nowrap cursor-default"
                 >
-                  <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse shrink-0" aria-hidden="true" />
+                  <span className="w-2 h-2 rounded-full bg-[#22A06B] dark:bg-[#34D399] shrink-0" aria-hidden="true" />
                   <span>Linked in 1 second</span>
                 </motion.div>
               )}
@@ -431,9 +397,9 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   whileHover={tier === 'full' ? { scale: 1.03, y: -1 } : undefined}
                   whileTap={{ scale: 0.96 }}
                   data-testid="demo-react-burst"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#4E6BBE]/20 dark:bg-[#5E7CE2]/25 backdrop-blur-xl border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-4 py-1.5 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_18px_-8px_rgba(78,107,190,0.16)] transition whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22 border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-4 py-1.5 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer shadow-2xs transition whitespace-nowrap"
                 >
-                  <Sparkles size={14} aria-hidden="true" />
+                  <Smile size={14} aria-hidden="true" />
                   <span>React</span>
                 </motion.button>
               </div>
@@ -447,15 +413,11 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               {tier === 'full' && (
                 <motion.div
                   data-testid="hero-floating-popup"
-                  initial={{ opacity: 0, y: 12, scale: 0.94 }}
-                  animate={{ opacity: 1, y: [0, -4, 0], scale: 1 }}
-                  whileHover={{ scale: 1.04 }}
-                  transition={{
-                    opacity: { duration: 0.45, delay: 0.45 },
-                    scale: { duration: 0.45, delay: 0.45 },
-                    y: { duration: 5.5, repeat: Infinity, ease: 'easeInOut', delay: 0.7 },
-                  }}
-                  className="hidden xl:inline-flex items-center gap-2 bg-white/95 dark:bg-[#15171C]/95 backdrop-blur-md text-[#111214] dark:text-[#F5F4F0] border border-[#2546FF]/25 dark:border-[#4B6BFF]/35 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-[0_14px_30px_-12px_rgba(37,70,255,0.2)] whitespace-nowrap cursor-default"
+                  initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  whileHover={{ scale: 1.03 }}
+                  transition={{ duration: 0.4, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                  className="hidden xl:inline-flex items-center gap-2 bg-white dark:bg-[#15171C] text-[#111214] dark:text-[#F5F4F0] border border-[#2546FF]/25 dark:border-[#4B6BFF]/35 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold shadow-sm whitespace-nowrap cursor-default"
                 >
                   <span className="w-2 h-2 rounded-full bg-[#2546FF] dark:bg-[#4B6BFF] shrink-0" aria-hidden="true" />
                   <span className="font-mono-data text-[12px]">Goa_Reel_4K.mp4 · 4.8 GB done</span>
@@ -469,7 +431,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   <div className="flex-1 bg-white dark:bg-[#141519] rounded-[14px] p-5 flex flex-col justify-between overflow-hidden">
                     <div className="flex items-center justify-between pb-3 border-b border-[#E8E6DF] dark:border-white/10">
                       <div className="flex items-center gap-2">
-                        <Wifi size={14} className="text-[#10B981]" aria-hidden="true" />
+                        <Wifi size={14} className="text-[#22A06B] dark:text-[#34D399]" aria-hidden="true" />
                         <span className="text-[13px] font-bold text-[#111214] dark:text-[#F5F4F0]">Laptop Workspace</span>
                       </div>
                       <span className="font-mono-data text-[11px] font-semibold text-[#52555C] dark:text-[#A1A3AA] bg-[#FAF9F5] dark:bg-[#1D1F26] px-2.5 py-0.5 rounded-full">
@@ -493,7 +455,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                               data-testid="hero-video-percent"
                             >
                               {videoProgress === 100 ? (
-                                <span className="inline-flex items-center gap-1 text-[#10B981]">
+                                <span className="inline-flex items-center gap-1 text-[#22A06B] dark:text-[#34D399]">
                                   <CheckCircle2 size={13} />
                                   100%
                                 </span>
@@ -504,9 +466,10 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                           </div>
                           <div className="h-2 rounded-full bg-white dark:bg-[#111214] overflow-hidden">
                             <motion.div
-                              className="h-full rounded-full bg-[#FF3B6B] dark:bg-[#FF4F7B]"
+                              className="h-full w-full rounded-full bg-[#FF3B6B] dark:bg-[#FF4F7B]"
+                              style={{ originX: 0 }}
                               initial={false}
-                              animate={{ width: `${videoProgress}%` }}
+                              animate={{ scaleX: videoProgress / 100 }}
                               transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                             />
                           </div>
@@ -519,7 +482,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                         </div>
                         <div className="min-w-0">
                           <div className="text-[11.5px] font-bold text-[#111214] dark:text-[#F5F4F0] truncate">Trip_Photos.zip</div>
-                          <div className="font-mono-data text-[10px] text-[#10B981]">Verified ready</div>
+                          <div className="font-mono-data text-[10px] text-[#22A06B] dark:text-[#34D399]">Verified ready</div>
                         </div>
                       </div>
 
@@ -533,7 +496,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                           aria-label="Copy link"
                           className="w-6 h-6 rounded-md bg-white/90 flex items-center justify-center text-[#111214] hover:bg-white cursor-pointer border-0 shrink-0"
                         >
-                          {copiedLink ? <Check size={12} className="text-[#10B981]" /> : <Copy size={12} />}
+                          {copiedLink ? <Check size={12} className="text-[#22A06B]" /> : <Copy size={12} />}
                         </button>
                       </div>
                     </div>
@@ -592,15 +555,11 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               {tier === 'full' && (
                 <motion.div
                   data-testid="hero-floating-popup"
-                  initial={{ opacity: 0, y: 12, scale: 0.94 }}
-                  animate={{ opacity: 1, y: [0, -4, 0], scale: 1 }}
-                  whileHover={{ scale: 1.04 }}
-                  transition={{
-                    opacity: { duration: 0.45, delay: 0.65 },
-                    scale: { duration: 0.45, delay: 0.65 },
-                    y: { duration: 6.0, repeat: Infinity, ease: 'easeInOut', delay: 1.4 },
-                  }}
-                  className="hidden xl:inline-flex items-center gap-2 bg-[#FFF0F4] dark:bg-[#2A151C] text-[#111214] dark:text-[#FFE4EC] border border-[#FF3B6B]/25 dark:border-[#FF4F7B]/35 rounded-2xl rounded-tl-sm px-3.5 py-2 text-[12.5px] font-semibold shadow-[0_14px_30px_-12px_rgba(255,59,107,0.18)] whitespace-nowrap cursor-default"
+                  initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  whileHover={{ scale: 1.03 }}
+                  transition={{ duration: 0.4, delay: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                  className="hidden xl:inline-flex items-center gap-2 bg-[#FFF0F4] dark:bg-[#2A151C] text-[#111214] dark:text-[#FFE4EC] border border-[#FF3B6B]/25 dark:border-[#FF4F7B]/35 rounded-2xl rounded-tl-sm px-3.5 py-2 text-[12.5px] font-semibold shadow-sm whitespace-nowrap cursor-default"
                 >
                   <Link2 size={13} className="text-[#FF3B6B] dark:text-[#FF4F7B]" strokeWidth={2.2} aria-hidden="true" />
                   <span>Wait, full 4K?! Link copied</span>
@@ -616,7 +575,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 Room 89X-402
               </span>
               <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#111214] dark:text-[#F5F4F0] shrink-0">
-                <span className="w-2 h-2 rounded-full bg-[#10B981]" aria-hidden="true" />
+                <span className="w-2 h-2 rounded-full bg-[#22A06B] dark:bg-[#34D399]" aria-hidden="true" />
                 Live
               </span>
             </div>
@@ -672,9 +631,9 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               <button
                 type="button"
                 onClick={triggerReactionDemo}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#4E6BBE]/20 dark:bg-[#5E7CE2]/25 backdrop-blur-md border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-3 py-2 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer active:scale-[0.97]"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22 border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-3 py-2 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer active:scale-[0.97]"
               >
-                <Sparkles size={14} aria-hidden="true" />
+                <Smile size={14} aria-hidden="true" />
                 <span>React</span>
               </button>
             </div>

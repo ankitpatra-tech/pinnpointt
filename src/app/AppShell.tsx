@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion';
 import {
   Check,
@@ -18,9 +18,16 @@ import { PinnPointtLogo } from '../components/PinnPointtLogo';
 import { openDocModal, type DocTab } from '../ui/legalModal';
 import { openOnboardingModal } from '../ui/onboardingModal';
 import { usePinnPointtEngine } from './usePinnPointtEngine';
-import { PairingLobby } from './components/PairingLobby';
-import { ActiveRoomWorkspace } from './components/ActiveRoomWorkspace';
-import { SettingsModal } from './components/SettingsModal';
+
+const PairingLobby = lazy(() =>
+  import('./components/PairingLobby').then((m) => ({ default: m.PairingLobby })),
+);
+const ActiveRoomWorkspace = lazy(() =>
+  import('./components/ActiveRoomWorkspace').then((m) => ({ default: m.ActiveRoomWorkspace })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
 
 interface AppShellProps {
   initialRoomFromUrl: string | null;
@@ -36,7 +43,19 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
   const [copiedHeaderCode, setCopiedHeaderCode] = useState(false);
   const [confirmLeaveHref, setConfirmLeaveHref] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsMounted, setSettingsMounted] = useState(false);
   const stayInRoomBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handleOpenSettings = () => {
+    setSettingsMounted(true);
+    setSettingsOpen(true);
+  };
+
+  useEffect(() => {
+    if (engine.state === 'creating' || engine.state === 'joining') {
+      void import('./components/ActiveRoomWorkspace');
+    }
+  }, [engine.state]);
 
   useEffect(() => {
     if (!confirmLeaveHref) return;
@@ -50,9 +69,9 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [confirmLeaveHref]);
 
-  const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' };
-  const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, filter: 'blur(0px)' };
-  const iconTransition = { type: 'spring' as const, duration: 0.3, bounce: 0 };
+  const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 };
+  const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 };
+  const iconTransition = { type: 'spring' as const, duration: 0.24, bounce: 0 };
 
   const hasActiveTransfer = useMemo(
     () => engine.transfers.some((t) => t.status === 'transferring'),
@@ -83,16 +102,22 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
       data-performance-tier={tier}
       className="min-h-screen flex flex-col bg-[#FAF9F5] dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]"
     >
-      {/* Minimal Top Workspace Bar (h-14, Zero Clutter) */}
-      <header className="sticky top-0 z-50 h-14 w-full backdrop-blur-md bg-white/85 dark:bg-[#0E0F12]/85 border-b border-[#E8E6DF] dark:border-white/10">
-        <div className="h-full max-w-[1520px] w-[96vw] mx-auto flex items-center justify-between gap-2 sm:gap-4">
-          {/* Left: Brand Logo + Wordmark */}
+      {/* Full-Width Top Workspace Bar (h-14, mathematically centered 3-column grid when connected) */}
+      <header className="sticky top-0 z-50 h-14 w-full backdrop-blur-md bg-white/90 dark:bg-[#0E0F12]/90 border-b border-[#E8E6DF] dark:border-white/10">
+        <div
+          className={
+            engine.state === 'connected'
+              ? 'h-full w-full px-4 sm:px-6 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4'
+              : 'h-full max-w-[1520px] w-[94vw] mx-auto grid grid-cols-[1fr_auto] items-center gap-2 sm:gap-4'
+          }
+        >
+          {/* Left column: Brand Logo + Wordmark */}
           <a
             href="/"
             onClick={handleBrandClick}
             onMouseEnter={() => setLogoHovered(true)}
             onMouseLeave={() => setLogoHovered(false)}
-            className="inline-flex items-center gap-2 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            className="justify-self-start inline-flex items-center gap-2 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
           >
             <PinnPointtLogo
               size={26}
@@ -104,12 +129,13 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             </span>
           </a>
 
-          {/* Center (Desktop & Tablet sm+: live connection pill; mobile uses full-width strip below so names never clip at 375px) */}
+          {/* Center column: Live connection pill locked to mathematical viewport center */}
           {engine.state === 'connected' && (
-            <div className="hidden sm:flex items-center gap-2 min-w-0">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/12 px-3.5 py-1 min-w-0">
+            <div className="justify-self-center hidden sm:flex items-center justify-center min-w-0">
+              <div className="inline-flex items-center gap-2 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/12 px-3.5 h-9 min-w-0">
                 <span
-                  className={`status-dot connected w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0 ${
+                  style={{ backgroundColor: 'var(--ds-success)' }}
+                  className={`status-dot connected w-1.5 h-1.5 rounded-full shrink-0 ${
                     tier === 'full' ? 'animate-pulse' : ''
                   }`}
                   aria-hidden="true"
@@ -125,7 +151,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                   onClick={handleHeaderCodeCopy}
                   title="Copy room code"
                   aria-label={`Copy room code ${formattedCode}`}
-                  className="room-code-chip inline-flex items-center gap-1.5 font-mono-data text-[12px] font-bold text-[#111214] dark:text-[#F5F4F0] bg-transparent border-0 p-0 cursor-pointer hover:text-[#2546FF] dark:hover:text-[#60A5FA] transition-[color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
+                  className="room-code-chip inline-flex items-center gap-1.5 font-mono-data text-[12px] font-bold text-[#111214] dark:text-[#F5F4F0] bg-transparent border-0 p-0 cursor-pointer hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-[color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
                 >
                   <span>{formattedCode}</span>
                   <AnimatePresence initial={false} mode="popLayout">
@@ -138,7 +164,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                       className="inline-flex items-center"
                     >
                       {copiedHeaderCode ? (
-                        <Check size={12} className="text-[#10B981]" aria-hidden="true" />
+                        <Check size={12} style={{ color: 'var(--ds-success)' }} aria-hidden="true" />
                       ) : (
                         <Copy size={12} className="opacity-70" aria-hidden="true" />
                       )}
@@ -149,8 +175,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             </div>
           )}
 
-          {/* Right: Sound effects, Room help, Toggle theme & Leave room (>=8px gap-2) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right column: Sound, Help, Settings, Theme toggle & Leave room */}
+          <div className="justify-self-end flex items-center gap-2 shrink-0">
             <motion.button
               type="button"
               onClick={engine.toggleSound}
@@ -197,7 +223,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
 
             <motion.button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={handleOpenSettings}
               whileTap={{ scale: 0.97 }}
               transition={{ duration: 0.15, ease: 'easeOut' }}
               data-testid="app-settings-trigger"
@@ -209,7 +235,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
               <Settings size={15} strokeWidth={1.9} aria-hidden="true" />
               {engine.usingCustomRelay && (
                 <span
-                  className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#059669]"
+                  style={{ backgroundColor: 'var(--ds-success)' }}
+                  className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full"
                   aria-hidden="true"
                 />
               )}
@@ -281,7 +308,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
         >
           <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0 ${tier === 'full' ? 'animate-pulse' : ''}`}
+              style={{ backgroundColor: 'var(--ds-success)' }}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${tier === 'full' ? 'animate-pulse' : ''}`}
               aria-hidden="true"
             />
             <span className="text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] shrink-0">
@@ -309,7 +337,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                 className="inline-flex items-center"
               >
                 {copiedHeaderCode ? (
-                  <Check size={11} className="text-[#10B981]" aria-hidden="true" />
+                  <Check size={11} style={{ color: 'var(--ds-success)' }} aria-hidden="true" />
                 ) : (
                   <Copy size={11} className="opacity-70" aria-hidden="true" />
                 )}
@@ -321,54 +349,64 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
 
       {/* Main Content: Pairing Lobby <-> Connected Workspace */}
       <main className="flex-1 flex flex-col">
-        <AnimatePresence mode="wait">
-          {engine.state === 'connected' ? (
-            <ActiveRoomWorkspace
-              key="view-workspace"
-              tier={tier}
-              connectionType={engine.connectionType}
-              usingCustomRelay={engine.usingCustomRelay}
-              relayLimitNotice={engine.relayLimitNotice}
-              onDismissRelayLimitNotice={engine.dismissRelayLimitNotice}
-              onOpenSettings={() => setSettingsOpen(true)}
-              transfers={engine.transfers}
-              chatEntries={engine.chatEntries}
-              unreadChatCount={engine.unreadChatCount}
-              onClearUnreadChat={engine.clearUnreadChat}
-              onSendMessage={engine.sendMessage}
-              onFilesSelected={engine.handleQueueOrSendFiles}
-              onSendClipboard={engine.sendClipboard}
-              onPauseTransfer={engine.pauseTransfer}
-              onResumeTransfer={engine.resumeTransfer}
-              onCancelTransfer={engine.cancelTransfer}
-              onDownloadTransfer={engine.downloadTransfer}
-              onDownloadAllReady={engine.downloadAllReady}
-              onDismissTransfer={engine.dismissTransfer}
-              onShowToast={engine.showToast}
-            />
-          ) : (
-            <div key="view-lobby" className="flex-1 flex flex-col justify-between">
-              <PairingLobby
-                tier={tier}
-                state={engine.state}
-                roomCode={engine.roomCode}
-                myUsername={engine.myUsername}
-                joiningStageText={engine.joiningStageText}
-                telemetryText={engine.telemetryText}
-                errorMessage={engine.errorMessage}
-                onCreateRoom={engine.createRoom}
-                onJoinRoom={engine.joinRoom}
-                onRetryConnection={engine.retryConnection}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onUpdateUsername={engine.updateUsername}
-                onRandomizeUsername={engine.randomizeUsername}
-                onRenderQr={engine.renderQrIntoCanvas}
-                onCopyCode={engine.copyRoomCode}
-                onCopyLink={engine.copyRoomLink}
-                onStartScanner={engine.startScanner}
-                onStopScanner={engine.stopScanner}
-                extractRoomCode={engine.extractRoomCode}
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center p-8" aria-busy="true">
+              <span
+                className="w-5 h-5 rounded-full border-2 border-[#E8E6DF] dark:border-white/15 border-t-[#111214] dark:border-t-white animate-spin"
+                aria-label="Loading workspace"
               />
+            </div>
+          }
+        >
+          <AnimatePresence mode="wait">
+            {engine.state === 'connected' ? (
+              <ActiveRoomWorkspace
+                key="view-workspace"
+                tier={tier}
+                connectionType={engine.connectionType}
+                usingCustomRelay={engine.usingCustomRelay}
+                relayLimitNotice={engine.relayLimitNotice}
+                onDismissRelayLimitNotice={engine.dismissRelayLimitNotice}
+                onOpenSettings={handleOpenSettings}
+                transfers={engine.transfers}
+                chatEntries={engine.chatEntries}
+                unreadChatCount={engine.unreadChatCount}
+                onClearUnreadChat={engine.clearUnreadChat}
+                onSendMessage={engine.sendMessage}
+                onFilesSelected={engine.handleQueueOrSendFiles}
+                onSendClipboard={engine.sendClipboard}
+                onPauseTransfer={engine.pauseTransfer}
+                onResumeTransfer={engine.resumeTransfer}
+                onCancelTransfer={engine.cancelTransfer}
+                onDownloadTransfer={engine.downloadTransfer}
+                onDownloadAllReady={engine.downloadAllReady}
+                onDismissTransfer={engine.dismissTransfer}
+                onShowToast={engine.showToast}
+              />
+            ) : (
+              <div key="view-lobby" className="flex-1 flex flex-col justify-between">
+                <PairingLobby
+                  tier={tier}
+                  state={engine.state}
+                  roomCode={engine.roomCode}
+                  myUsername={engine.myUsername}
+                  joiningStageText={engine.joiningStageText}
+                  telemetryText={engine.telemetryText}
+                  errorMessage={engine.errorMessage}
+                  onCreateRoom={engine.createRoom}
+                  onJoinRoom={engine.joinRoom}
+                  onRetryConnection={engine.retryConnection}
+                  onOpenSettings={handleOpenSettings}
+                  onUpdateUsername={engine.updateUsername}
+                  onRandomizeUsername={engine.randomizeUsername}
+                  onRenderQr={engine.renderQrIntoCanvas}
+                  onCopyCode={engine.copyRoomCode}
+                  onCopyLink={engine.copyRoomLink}
+                  onStartScanner={engine.startScanner}
+                  onStopScanner={engine.stopScanner}
+                  extractRoomCode={engine.extractRoomCode}
+                />
 
               {/* Compact Editorial App Footer */}
               <footer className="border-t border-[#E8E6DF] dark:border-white/10 bg-white dark:bg-[#0E0F12] py-5 px-4">
@@ -409,7 +447,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
               </footer>
             </div>
           )}
-        </AnimatePresence>
+          </AnimatePresence>
+        </Suspense>
       </main>
 
       {/* Full-Window Magnetic Drag Overlay */}
@@ -427,10 +466,10 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.99, opacity: 0 }}
               transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-              className="w-full max-w-lg rounded-3xl border-2 border-dashed border-[#FF3B6B] bg-white/95 dark:bg-[#15171C]/95 p-8 text-center flex flex-col items-center gap-3 shadow-2xl"
+              className="w-full max-w-lg rounded-3xl border-2 border-dashed border-[#2563EB] bg-white/95 dark:bg-[#15171C]/95 p-8 text-center flex flex-col items-center gap-3 shadow-2xl"
             >
-              <div className="w-12 h-12 rounded-2xl bg-[#FF3B6B]/10 text-[#FF3B6B] dark:text-[#FF4F7B] flex items-center justify-center">
-                <Upload size={24} aria-hidden="true" />
+              <div className="text-[#2563EB] dark:text-[#60A5FA] flex items-center justify-center">
+                <Upload size={26} strokeWidth={1.8} aria-hidden="true" />
               </div>
               <div className="text-[1.25rem] font-extrabold text-[#111214] dark:text-[#F5F4F0]">
                 {engine.state === 'connected' ? 'Drop to send straight across' : 'Drop to queue files for pairing'}
@@ -495,15 +534,19 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
         )}
       </AnimatePresence>
 
-      {/* Settings & BYO-Relay Modal */}
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        isConnected={engine.state === 'connected'}
-        onSaved={() => {
-          engine.refreshCustomRelayStatus();
-        }}
-      />
+      {/* Settings & BYO-Relay Modal (Lazy Loaded) */}
+      {settingsMounted && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            isConnected={engine.state === 'connected'}
+            onSaved={() => {
+              engine.refreshCustomRelayStatus();
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Quiet Toast Feedback */}
       <AnimatePresence>
@@ -517,7 +560,11 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             transition={{ duration: 0.18 }}
             className="pinnpointt-toast visible fixed bottom-5 left-1/2 -translate-x-1/2 z-[9997] inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-4 py-2 text-[12.5px] font-semibold shadow-xl pointer-events-none"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
+            <span
+              style={{ backgroundColor: 'var(--ds-success)' }}
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              aria-hidden="true"
+            />
             <span>{engine.toastMessage}</span>
           </motion.div>
         )}
