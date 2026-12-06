@@ -229,6 +229,120 @@ async function run() {
     globalThis.RTCIceCandidate = prevCand;
   }
 
+  // 4. Test Built-In E2E-Encrypted WebSocket Relay Fallback (ECDH P-256 + AES-256-GCM)
+  console.log('Test 4: Built-in E2E-encrypted WebSocket relay fallback (chat + binary frames)');
+  {
+    let hostOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let guestOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let hostType = 'unknown';
+    let guestType = 'unknown';
+    let hostConnected = false;
+    let guestConnected = false;
+
+    const hostAdapter: SignalingAdapter = {
+      mode: 'websocket',
+      connect: async () => {},
+      send: (m) => {
+        setTimeout(() => guestOnMsg?.(m), 5);
+      },
+      close: () => {},
+    };
+    const guestAdapter: SignalingAdapter = {
+      mode: 'websocket',
+      connect: async () => {},
+      send: (m) => {
+        setTimeout(() => hostOnMsg?.(m), 5);
+      },
+      close: () => {},
+    };
+
+    const hostPeer = new PeerManager(
+      'ws://mock',
+      {
+        onConnected: () => {
+          hostConnected = true;
+        },
+        onConnectionTypeChange: (t) => {
+          hostType = t;
+        },
+      },
+      hostAdapter,
+    );
+    const guestPeer = new PeerManager(
+      'ws://mock',
+      {
+        onConnected: () => {
+          guestConnected = true;
+        },
+        onConnectionTypeChange: (t) => {
+          guestType = t;
+        },
+      },
+      guestAdapter,
+    );
+
+    const hostAny = hostPeer as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      activateWsRelayFallback: (g: number, r?: (c: string) => void) => Promise<void>;
+    };
+    const guestAny = guestPeer as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+    };
+
+    void hostPeer.createRoom('REL001');
+    const guestJoinPromise = guestPeer.joinRoom('REL001');
+    const hostGen = hostAny.sessionGeneration;
+    const guestGen = guestAny.sessionGeneration;
+
+    let guestJoinResolved = false;
+    void guestJoinPromise.then(() => {
+      guestJoinResolved = true;
+    });
+
+    hostOnMsg = (m) => hostAny.handleSignalingMessage(m, () => {}, () => {}, hostGen);
+    guestOnMsg = (m) => guestAny.handleSignalingMessage(m, () => {}, () => {}, guestGen);
+
+    await hostAny.activateWsRelayFallback(hostGen);
+    await new Promise((r) => setTimeout(r, 150));
+
+    assert(hostConnected && guestConnected, 'Both peers must connect via encrypted WS relay');
+    assert(hostType === 'relayed' && guestType === 'relayed', 'Connection type must report relayed');
+    assert(guestJoinResolved, 'joinRoom promise must resolve when relay channels open');
+
+    const hostCtrl = hostPeer.getControlChannel()!;
+    const guestCtrl = guestPeer.getControlChannel()!;
+    const hostFile = hostPeer.getFileChannel()!;
+    const guestFile = guestPeer.getFileChannel()!;
+
+    let receivedText = '';
+    guestCtrl.addEventListener('message', (ev: MessageEvent) => {
+      receivedText = String(ev.data || '');
+    });
+
+    let receivedBytes = new Uint8Array(0);
+    guestFile.addEventListener('message', (ev: MessageEvent) => {
+      receivedBytes = new Uint8Array(ev.data as ArrayBuffer);
+    });
+
+    hostCtrl.send(JSON.stringify({ type: 'chat-msg', text: 'hello over encrypted relay' }));
+    const samplePayload = new Uint8Array([10, 20, 30, 40, 255, 128, 7]);
+    hostFile.send(samplePayload);
+
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert(receivedText.includes('hello over encrypted relay'), `Expected relayed text, got "${receivedText}"`);
+    assert(
+      receivedBytes.length === samplePayload.length && receivedBytes[4] === 255 && receivedBytes[6] === 7,
+      'Expected exact binary payload over encrypted file relay channel',
+    );
+
+    hostPeer.close();
+    guestPeer.close();
+    console.log('✓ Built-in E2E-encrypted WebSocket relay fallback (ECDH + AES-GCM) verified');
+  }
+
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');
   process.exit(0);
 }

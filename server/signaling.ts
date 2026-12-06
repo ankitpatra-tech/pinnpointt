@@ -30,7 +30,13 @@ interface IncomingMessage {
   room?: string;
   sdp?: string;
   candidate?: object;
+  publicKey?: JsonWebKey;
+  lane?: string;
+  iv?: string;
+  data?: string;
 }
+
+const MAX_RELAY_PACKET_CHARS = 262_144; // 256 KB ceiling per encrypted relay frame
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -443,6 +449,49 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       const other = getOtherPeer(room, ws);
       if (other) {
         sendJSON(other, { type: 'ice-restart-request' });
+      }
+      break;
+    }
+
+    case 'relay-kex': {
+      const code = peerRooms.get(ws);
+      if (!code) {
+        sendJSON(ws, { type: 'error', message: 'Not in a room' });
+        return;
+      }
+      const room = rooms.get(code);
+      if (!room) return;
+      resetRoomExpiry(code);
+
+      const other = getOtherPeer(room, ws);
+      if (other && msg.publicKey) {
+        sendJSON(other, { type: 'relay-kex', publicKey: msg.publicKey });
+      }
+      break;
+    }
+
+    case 'relay-packet': {
+      if (raw.length > MAX_RELAY_PACKET_CHARS) {
+        sendJSON(ws, { type: 'error', message: 'Relay frame exceeds maximum frame size' });
+        return;
+      }
+      const code = peerRooms.get(ws);
+      if (!code) {
+        sendJSON(ws, { type: 'error', message: 'Not in a room' });
+        return;
+      }
+      const room = rooms.get(code);
+      if (!room) return;
+      resetRoomExpiry(code);
+
+      const other = getOtherPeer(room, ws);
+      if (other && typeof msg.iv === 'string' && typeof msg.data === 'string') {
+        sendJSON(other, {
+          type: 'relay-packet',
+          lane: msg.lane === 'file' ? 'file' : 'control',
+          iv: msg.iv,
+          data: msg.data,
+        });
       }
       break;
     }

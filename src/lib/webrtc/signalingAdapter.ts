@@ -22,6 +22,10 @@ export interface SignalingMessage {
   candidate?: RTCIceCandidateInit;
   iceServers?: RTCIceServer[];
   hasTurn?: boolean;
+  publicKey?: JsonWebKey;
+  lane?: 'control' | 'file';
+  iv?: string;
+  data?: string;
   message?: string;
 }
 

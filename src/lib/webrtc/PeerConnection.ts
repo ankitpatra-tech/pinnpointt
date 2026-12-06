@@ -227,6 +227,162 @@ function extractCandidateType(candidateStr?: string): string | null {
 
 const CONTROL_CHANNEL_LABEL = 'control';
 const FILE_CHANNEL_LABEL = 'file';
+const WS_RELAY_FALLBACK_MS = 9000;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x2000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+/**
+ * Lightweight RTCDataChannel-compatible adapter layered over E2E-encrypted
+ * WebSocket relay frames (ECDH P-256 + AES-256-GCM) when direct P2P ICE is blocked.
+ */
+class RelayedDataChannel {
+  readonly label: 'control' | 'file';
+  binaryType: BinaryType = 'arraybuffer';
+  bufferedAmountLowThreshold = 0;
+  private _readyState: RTCDataChannelState = 'connecting';
+  private _bufferedBytes = 0;
+  private sendChain: Promise<void> = Promise.resolve();
+  private listeners = new Map<string, Set<(event: unknown) => void>>();
+
+  constructor(
+    label: 'control' | 'file',
+    private readonly dispatchEncrypted: (
+      lane: 'control' | 'file',
+      payload: Uint8Array,
+      byteSize: number,
+      onFlushed: () => void,
+    ) => Promise<void>,
+  ) {
+    this.label = label;
+  }
+
+  get readyState(): RTCDataChannelState {
+    return this._readyState;
+  }
+
+  get bufferedAmount(): number {
+    return this._bufferedBytes;
+  }
+
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
+    const fn =
+      typeof listener === 'function'
+        ? (listener as (e: unknown) => void)
+        : (e: unknown) => listener.handleEvent(e as Event);
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    const once = typeof options === 'object' && Boolean(options?.once);
+    if (once) {
+      const wrapper = (ev: unknown) => {
+        this.listeners.get(type)?.delete(wrapper);
+        fn(ev);
+      };
+      set.add(wrapper);
+    } else {
+      set.add(fn);
+    }
+  }
+
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject): void {
+    const set = this.listeners.get(type);
+    if (!set) return;
+    set.delete(listener as (e: unknown) => void);
+  }
+
+  private emit(type: string, eventObj: unknown = {}): void {
+    const set = this.listeners.get(type);
+    if (!set) return;
+    for (const fn of Array.from(set)) {
+      try {
+        fn(eventObj);
+      } catch {
+        // Isolate listener errors
+      }
+    }
+  }
+
+  send(data: string | ArrayBuffer | ArrayBufferView): void {
+    if (this._readyState !== 'open') {
+      throw new Error(`RelayedDataChannel "${this.label}" is not open`);
+    }
+
+    let tagged: Uint8Array;
+    if (typeof data === 'string') {
+      const encoded = new TextEncoder().encode(data);
+      tagged = new Uint8Array(1 + encoded.length);
+      tagged[0] = 0x01;
+      tagged.set(encoded, 1);
+    } else {
+      const raw =
+        data instanceof ArrayBuffer
+          ? new Uint8Array(data)
+          : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      tagged = new Uint8Array(1 + raw.length);
+      tagged[0] = 0x02;
+      tagged.set(raw, 1);
+    }
+
+    const byteSize = tagged.length;
+    this._bufferedBytes += byteSize;
+
+    this.sendChain = this.sendChain
+      .then(() =>
+        this.dispatchEncrypted(this.label, tagged, byteSize, () => {
+          const prev = this._bufferedBytes;
+          this._bufferedBytes = Math.max(0, this._bufferedBytes - byteSize);
+          if (prev > this.bufferedAmountLowThreshold && this._bufferedBytes <= this.bufferedAmountLowThreshold) {
+            this.emit('bufferedamountlow', {});
+          }
+        }),
+      )
+      .catch((err) => {
+        this._bufferedBytes = Math.max(0, this._bufferedBytes - byteSize);
+        this.emit('error', { error: err instanceof Error ? err : new Error(String(err)) });
+      });
+  }
+
+  _open(): void {
+    if (this._readyState === 'open') return;
+    this._readyState = 'open';
+    this.emit('open', {});
+  }
+
+  _emitMessage(data: string | ArrayBuffer): void {
+    if (this._readyState !== 'open') return;
+    this.emit('message', { data });
+  }
+
+  close(): void {
+    if (this._readyState === 'closed') return;
+    this._readyState = 'closed';
+    this._bufferedBytes = 0;
+    this.emit('close', {});
+  }
+}
 
 // ---------------------------------------------------------------------------
 // PeerManager
@@ -255,6 +411,7 @@ export class PeerManager {
   private signalingQueue: Promise<void> = Promise.resolve();
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsRelayFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private iceRestartAttempts = 0;
   private lastRestartRequestedAt = 0;
   private runtimeTurnServers: RTCIceServer[] = [];
@@ -264,6 +421,17 @@ export class PeerManager {
   private connectionType: ActiveConnectionType = 'unknown';
   private localCandidateTypes = new Set<string>();
   private remoteCandidateTypes = new Set<string>();
+
+  /** Built-in E2E-encrypted WebSocket relay fallback state (used only when direct P2P is blocked). */
+  private isRelayFallbackActive = false;
+  private relayStarted = false;
+  private relayKeyPair: CryptoKeyPair | null = null;
+  private relayAesKey: CryptoKey | null = null;
+  private pendingRemoteRelayKey: JsonWebKey | null = null;
+  private relayControlChannel: RelayedDataChannel | null = null;
+  private relayFileChannel: RelayedDataChannel | null = null;
+  private relayRecvChain: Promise<void> = Promise.resolve();
+  private relayOnReady: ((code: string) => void) | null = null;
 
   constructor(signalingUrl: string, events?: PeerEvents, adapter?: SignalingAdapter) {
     this.signalingUrl = signalingUrl;
@@ -352,6 +520,7 @@ export class PeerManager {
     this.roomCode = (code || generateRoomCode()).replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
     this.pendingCandidates = [];
+    this.resetRelayState();
 
     return new Promise<string>((resolve, reject) => {
       this.setupSignaling(true, resolve, reject, this.sessionGeneration);
@@ -370,9 +539,12 @@ export class PeerManager {
     this.roomCode = code.replace(/\s+/g, '').toUpperCase();
     this.isClosedManually = false;
     this.pendingCandidates = [];
+    this.resetRelayState();
 
     return new Promise<void>((resolve, reject) => {
-      this.setupSignaling(false, () => resolve(), reject, this.sessionGeneration);
+      const onReady = () => resolve();
+      this.relayOnReady = onReady;
+      this.setupSignaling(false, onReady, reject, this.sessionGeneration);
     });
   }
 
@@ -391,6 +563,8 @@ export class PeerManager {
       clearTimeout(this.iceFailureTimer);
       this.iceFailureTimer = null;
     }
+    this.clearWsRelayFallbackTimer();
+    this.resetRelayState();
 
     try {
       this.controlChannel?.close();
@@ -618,7 +792,35 @@ export class PeerManager {
         }
         break;
 
+      case 'relay-kex':
+        if (msg.publicKey) {
+          this.pendingRemoteRelayKey = msg.publicKey;
+          if (!this.relayStarted) {
+            void this.activateWsRelayFallback(gen, onRoomReady);
+          } else {
+            void this.completeRelayKeyExchange(gen, onRoomReady);
+          }
+        }
+        break;
+
+      case 'relay-packet':
+        if (typeof msg.iv === 'string' && typeof msg.data === 'string') {
+          const lane = msg.lane === 'file' ? 'file' : 'control';
+          const ivB64 = msg.iv;
+          const dataB64 = msg.data;
+          this.relayRecvChain = this.relayRecvChain.then(async () => {
+            await this.handleIncomingRelayPacket(lane, ivB64, dataB64, gen);
+          });
+        }
+        break;
+
       case 'peer-left':
+        if (this.isRelayFallbackActive) {
+          this.relayControlChannel?.close();
+          this.relayFileChannel?.close();
+          this.events.onDisconnected?.();
+          return;
+        }
         if (this.controlChannel && this.controlChannel.readyState === 'open') {
           console.log('[PeerConnection] Signaling peer-left received, but P2P WebRTC DataChannel is still active.');
           return;
@@ -648,7 +850,9 @@ export class PeerManager {
   // -----------------------------------------------------------------------
 
   private emitTelemetry(): void {
-    const iceConnectionState = this.pc?.iceConnectionState || 'new';
+    const iceConnectionState = this.isRelayFallbackActive
+      ? 'relay (e2e-ws)'
+      : this.pc?.iceConnectionState || 'new';
     const openDataChannels =
       (this.controlChannel?.readyState === 'open' ? 1 : 0) +
       (this.fileChannel?.readyState === 'open' ? 1 : 0);
@@ -732,6 +936,227 @@ export class PeerManager {
     }
   }
 
+  private clearWsRelayFallbackTimer(): void {
+    if (this.wsRelayFallbackTimer) {
+      clearTimeout(this.wsRelayFallbackTimer);
+      this.wsRelayFallbackTimer = null;
+    }
+  }
+
+  private resetRelayState(): void {
+    this.isRelayFallbackActive = false;
+    this.relayStarted = false;
+    this.relayKeyPair = null;
+    this.relayAesKey = null;
+    this.pendingRemoteRelayKey = null;
+    this.relayRecvChain = Promise.resolve();
+    try {
+      this.relayControlChannel?.close();
+    } catch {}
+    try {
+      this.relayFileChannel?.close();
+    } catch {}
+    this.relayControlChannel = null;
+    this.relayFileChannel = null;
+  }
+
+  private armWsRelayFallbackTimer(gen: number): void {
+    if (
+      this.wsRelayFallbackTimer ||
+      this.isRelayFallbackActive ||
+      this.hasNotifiedChannels ||
+      this.hasTurnConfigured ||
+      this.adapter?.mode !== 'websocket'
+    ) {
+      return;
+    }
+    this.wsRelayFallbackTimer = setTimeout(() => {
+      this.wsRelayFallbackTimer = null;
+      if (!this.isActiveGeneration(gen) || this.hasNotifiedChannels || this.isRelayFallbackActive) {
+        return;
+      }
+      if (this.pc?.connectionState === 'connected') return;
+      console.log('[PeerConnection] Direct P2P timed out on this network. Engaging encrypted WebSocket relay fallback...');
+      void this.activateWsRelayFallback(gen, this.relayOnReady || undefined);
+    }, WS_RELAY_FALLBACK_MS);
+  }
+
+  private async activateWsRelayFallback(
+    gen: number,
+    onReady?: (code: string) => void,
+  ): Promise<void> {
+    if (
+      !this.isActiveGeneration(gen) ||
+      this.relayStarted ||
+      this.hasNotifiedChannels ||
+      this.adapter?.mode !== 'websocket'
+    ) {
+      return;
+    }
+    this.relayStarted = true;
+    this.clearIceFailureTimer();
+    this.clearWsRelayFallbackTimer();
+    if (!this.relayOnReady && onReady) this.relayOnReady = onReady;
+
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) {
+      this.events.onError?.(
+        new Error('Encrypted fallback relay requires HTTPS (WebCrypto unavailable on plain HTTP LAN).'),
+      );
+      return;
+    }
+
+    this.events.onStageChange?.('opening-channels', 'Switching to encrypted relay...');
+    try {
+      const keyPair = await subtle.generateKey(
+        { name: 'ECDH', namedCurve: 'P-256' },
+        false,
+        ['deriveKey'],
+      );
+      if (!this.isActiveGeneration(gen)) return;
+      this.relayKeyPair = keyPair;
+      const publicJwk = await subtle.exportKey('jwk', keyPair.publicKey);
+      if (!this.isActiveGeneration(gen)) return;
+
+      this.send({ type: 'relay-kex', publicKey: publicJwk });
+      await this.completeRelayKeyExchange(gen, onReady);
+    } catch {
+      if (this.isActiveGeneration(gen) && !this.hasNotifiedChannels) {
+        this.events.onError?.(new Error('Could not initialize encrypted relay session.'));
+      }
+    }
+  }
+
+  private async completeRelayKeyExchange(
+    gen: number,
+    onReady?: (code: string) => void,
+  ): Promise<void> {
+    if (
+      !this.isActiveGeneration(gen) ||
+      this.relayAesKey ||
+      !this.relayKeyPair ||
+      !this.pendingRemoteRelayKey
+    ) {
+      return;
+    }
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return;
+
+    const remotePublic = await subtle.importKey(
+      'jwk',
+      this.pendingRemoteRelayKey,
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      [],
+    );
+    if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
+
+    const derivedKey = await subtle.deriveKey(
+      { name: 'ECDH', public: remotePublic },
+      this.relayKeyPair.privateKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+    if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
+
+    this.relayAesKey = derivedKey;
+    this.isRelayFallbackActive = true;
+
+    // Tear down stalled WebRTC PeerConnection without triggering onDisconnected
+    const stalePc = this.pc;
+    this.pc = null;
+    if (stalePc) {
+      try {
+        stalePc.close();
+      } catch {}
+    }
+
+    const encryptAndDispatch = async (
+      lane: 'control' | 'file',
+      payload: Uint8Array,
+      _byteSize: number,
+      onFlushed: () => void,
+    ): Promise<void> => {
+      if (!this.isActiveGeneration(gen) || !this.relayAesKey) {
+        onFlushed();
+        return;
+      }
+      const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+      const plainCopy = new Uint8Array(payload.byteLength);
+      plainCopy.set(payload);
+      const cipherBuf = await subtle.encrypt({ name: 'AES-GCM', iv }, this.relayAesKey, plainCopy);
+      this.send({
+        type: 'relay-packet',
+        lane,
+        iv: bytesToBase64(iv),
+        data: bytesToBase64(new Uint8Array(cipherBuf)),
+      });
+      onFlushed();
+    };
+
+    const ctrl = new RelayedDataChannel('control', encryptAndDispatch);
+    const file = new RelayedDataChannel('file', encryptAndDispatch);
+    this.relayControlChannel = ctrl;
+    this.relayFileChannel = file;
+
+    this.hasNotifiedChannels = false;
+    this.setupControlChannel(ctrl as unknown as RTCDataChannel);
+    this.setupFileChannel(file as unknown as RTCDataChannel);
+
+    this.connectionType = 'relayed';
+    this.events.onConnectionTypeChange?.('relayed', this.usingCustomRelay);
+
+    ctrl._open();
+    file._open();
+    const readyCb = this.relayOnReady || onReady;
+    if (this.role === 'answerer' && readyCb) {
+      readyCb(this.roomCode);
+    }
+    this.emitTelemetry();
+    this.maybeNotifyConnected();
+  }
+
+  private async handleIncomingRelayPacket(
+    lane: 'control' | 'file',
+    ivB64: string,
+    dataB64: string,
+    gen: number,
+  ): Promise<void> {
+    if (!this.isActiveGeneration(gen) || !this.relayAesKey) return;
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return;
+    try {
+      const ivBytes = base64ToBytes(ivB64);
+      const ivCopy = new Uint8Array(ivBytes.byteLength);
+      ivCopy.set(ivBytes);
+      const cipherBytes = base64ToBytes(dataB64);
+      const cipherCopy = new Uint8Array(cipherBytes.byteLength);
+      cipherCopy.set(cipherBytes);
+      const plainBuf = await subtle.decrypt(
+        { name: 'AES-GCM', iv: ivCopy },
+        this.relayAesKey,
+        cipherCopy,
+      );
+      if (!this.isActiveGeneration(gen)) return;
+      const bytes = new Uint8Array(plainBuf);
+      if (bytes.length === 0) return;
+      const tag = bytes[0];
+      const body = bytes.subarray(1);
+      const target = lane === 'file' ? this.relayFileChannel : this.relayControlChannel;
+      if (!target) return;
+      if (tag === 0x01) {
+        target._emitMessage(new TextDecoder().decode(body));
+      } else if (tag === 0x02) {
+        const out = new ArrayBuffer(body.byteLength);
+        new Uint8Array(out).set(body);
+        target._emitMessage(out);
+      }
+    } catch {
+      // Ignore malformed or out-of-session packets
+    }
+  }
+
   private createPeerConnection(gen: number): RTCPeerConnection {
     this.remoteDescriptionSet = false;
     this.iceRestartAttempts = 0;
@@ -772,9 +1197,14 @@ export class PeerManager {
     };
 
     const handleIceFailureTransition = () => {
+      if (this.isRelayFallbackActive || this.hasNotifiedChannels) return;
       const now = Date.now();
       // Coalesce duplicate connectionstatechange + iceconnectionstatechange 'failed' events within 1s
       if (now - this.lastRestartRequestedAt < 1000) {
+        return;
+      }
+      if (!this.hasTurnConfigured && this.adapter?.mode === 'websocket' && this.iceRestartAttempts >= 1) {
+        void this.activateWsRelayFallback(gen, this.relayOnReady || undefined);
         return;
       }
       if (this.iceRestartAttempts < 2) {
@@ -814,6 +1244,7 @@ export class PeerManager {
           break;
         case 'connected':
           this.clearIceFailureTimer();
+          this.clearWsRelayFallbackTimer();
           if (this.disconnectGraceTimer) {
             clearTimeout(this.disconnectGraceTimer);
             this.disconnectGraceTimer = null;
@@ -923,6 +1354,7 @@ export class PeerManager {
     if (!this.isActiveGeneration(gen) || this.pc !== pc || !pc.localDescription) return;
 
     this.send({ type: 'offer', sdp: pc.localDescription.sdp });
+    this.armWsRelayFallbackTimer(gen);
   }
 
   /** Answerer: receive offer -> reuse existing PeerConnection on ICE restart or attach channels -> send answer. */
@@ -980,6 +1412,7 @@ export class PeerManager {
 
     this.send({ type: 'answer', sdp: pc.localDescription.sdp });
     await this.flushPendingCandidates(gen);
+    this.armWsRelayFallbackTimer(gen);
   }
 
   /** Offerer: receive the answer and set it as remote description only in have-local-offer state. */
@@ -1071,6 +1504,8 @@ export class PeerManager {
       this.fileChannel.readyState === 'open'
     ) {
       this.hasNotifiedChannels = true;
+      this.clearIceFailureTimer();
+      this.clearWsRelayFallbackTimer();
       this.events.onConnected?.();
       this.dataChannelCallback?.(this.controlChannel);
       this.channelsReadyCallback?.(this.controlChannel, this.fileChannel);
