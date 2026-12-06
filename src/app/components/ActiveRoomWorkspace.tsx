@@ -3,7 +3,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowDown,
-  ArrowUp,
   Check,
   CheckCheck,
   Clipboard,
@@ -21,6 +20,7 @@ import {
   Pause,
   Play,
   Plus,
+  Send,
   ShieldAlert,
   Smile,
   Upload,
@@ -945,7 +945,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         <div className="h-14 px-5 border-b border-neutral-200 dark:border-white/[0.07] bg-white/70 dark:bg-[#161922]/70 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <h2 className="text-[14.5px] font-bold text-[#111214] dark:text-[#F5F4F0] m-0 tracking-[-0.015em] shrink-0">
-              Live Chat
+              Live chat
             </h2>
             {peerUsername && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-neutral-200/65 dark:bg-white/[0.06] border border-neutral-200 dark:border-white/[0.07] px-2.5 py-0.5 text-[11.5px] font-semibold text-neutral-700 dark:text-neutral-200 max-w-[140px]">
@@ -1129,15 +1129,26 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                             <div
                               key={chipId}
                               onClick={(e) => e.stopPropagation()}
-                              className={`flex items-center justify-between gap-2 rounded-xl p-1.5 ps-2.5 border text-[12px] ${
+                              className={`flex items-center justify-between gap-2 rounded-xl p-1.5 ps-2 border text-[12px] ${
                                 isMine
                                   ? 'bg-[#FFFFFF] border-[#1E40AF]/25 text-[#111214] shadow-2xs'
                                   : 'bg-neutral-50 dark:bg-[#12141A] border-neutral-200 dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100'
                               }`}
                             >
-                              <span className="font-mono-data truncate text-[11.5px] font-semibold max-w-[170px]">
-                                {url.replace(/^https?:\/\//, '')}
-                              </span>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`font-mono-data text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0 ${
+                                    isMine
+                                      ? 'bg-neutral-100 text-neutral-600'
+                                      : 'bg-white dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.08] text-neutral-500 dark:text-neutral-400'
+                                  }`}
+                                >
+                                  Link
+                                </span>
+                                <span className="font-mono-data truncate text-[11.5px] font-semibold max-w-[140px]">
+                                  {url.replace(/^https?:\/\//, '')}
+                                </span>
+                              </div>
                               <div className="flex items-center gap-1 shrink-0">
                                 <motion.button
                                   type="button"
@@ -1236,7 +1247,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                   Connected with {peerUsername || 'peer'}
                 </h3>
                 <p className="text-[12.5px] text-neutral-500 dark:text-neutral-400 m-0 leading-relaxed">
-                  Ephemeral encrypted bridge · Text, links, and clipboard history stay strictly in memory and vanish when this tab closes.
+                  Messages, links, and clipboard items stay strictly in browser memory and clear when you close this tab.
                 </p>
               </div>
             </div>
@@ -1252,7 +1263,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.08] hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/45 px-3 py-1.5 text-[12px] font-medium text-neutral-700 dark:text-neutral-200 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
               <Clipboard size={12} aria-hidden="true" />
-              <span>Paste Clipboard</span>
+              <span>Paste clipboard</span>
             </button>
             <button
               type="button"
@@ -1260,7 +1271,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#1B1E26] border border-neutral-200 dark:border-white/[0.08] hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/45 px-3 py-1.5 text-[12px] font-medium text-neutral-700 dark:text-neutral-200 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
               <Smile size={12} aria-hidden="true" />
-              <span>Send a quick wave</span>
+              <span>Say hi</span>
             </button>
           </div>
         )}
@@ -1315,9 +1326,10 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
               title="Send message"
               aria-label="Send message"
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="chat-send-btn inline-flex items-center justify-center rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white p-2 min-w-[36px] min-h-[36px] border-0 cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="chat-send-btn inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3.5 h-9 text-[13px] font-semibold border-0 cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
-              <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+              <Send size={13.5} className="translate-x-px" aria-hidden="true" />
+              <span>Send</span>
             </motion.button>
           </div>
           <div className="hidden sm:flex items-center justify-end mt-1 px-0.5 text-[10.5px] text-neutral-400 dark:text-neutral-500 select-none">

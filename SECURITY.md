@@ -12,7 +12,7 @@ PinnPointt is built around direct browser-to-browser data exchange with no serve
 
 ## Scope & Limitations
 
-- When peer networks block direct UDP traversal, encrypted DTLS WebRTC traffic routes through TURN relay servers (`PeerConnection.ts`), which cannot decrypt DTLS payloads inside the tunnel.
+- When peer networks block direct UDP traversal, connections fall back to encrypted TURN relays or PinnPointt's built-in end-to-end encrypted WebSocket relay (browser-side ECDH key exchange + AES-256-GCM encryption in `src/lib/webrtc/PeerConnection.ts`), so intermediary servers cannot decrypt payloads in transit.
 - Files sent directly to disk or downloaded by a peer remain governed by the recipient's local browser security and OS environment.
 
 ## Reporting a Vulnerability

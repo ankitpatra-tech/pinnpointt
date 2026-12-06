@@ -4,7 +4,7 @@
 
 ## What PinnPointt Does
 
-- **Direct P2P File Transfers:** Streams binary chunks straight between browsers over WebRTC DataChannels, writing large payloads directly to Origin Private File System (OPFS) handles (`opfsReceiver.worker.ts`) with SHA-256 verification instead of buffering in RAM.
+- **Direct P2P + Built-In E2E WS Relay:** Connects via direct WebRTC DataChannels (`Encrypted · Direct`) using OPFS disk streaming (`src/lib/webrtc/opfsReceiver.worker.ts`) with SHA-256 verification. On strict firewalls or symmetric cellular CGNAT, automatically bridges chat, clipboard sync, and files up to 3 MB over an ephemeral E2E-encrypted WebSocket relay (browser-side ECDH + AES-256-GCM in `src/lib/webrtc/PeerConnection.ts` + `src/lib/webrtc/signalingAdapter.ts`).
 - **Live Clipboard Sync & Encrypted Chat:** Dual-lane DataChannels keep ordered JSON chat, URL chips, and one-click clipboard sync responsive even during active file transfers.
 - **Zero-Trace In-Memory Previews:** Inspect supported documents and previews in memory without saving permanent copies to disk until you explicitly choose to save.
 - **Client-Side Privacy & Safety Shield:** Losslessly strips JPEG EXIF metadata prior to transmission (`src/lib/privacyShield.ts`) and inspects incoming extensions and hashes locally (`src/lib/safety.ts`).
@@ -17,10 +17,10 @@
 PinnPointt uses a lightweight Node.js WebSocket broker (`server/signaling.ts`) solely to exchange WebRTC SDP offers/answers and ICE candidates, with serverless Nostr signaling fallback (`src/lib/webrtc/signalingAdapter.ts`). Once paired, no message or file payload ever touches the server.
 
 - **End-to-End Encryption:** WebRTC DataChannels are encrypted in transit via **DTLS** between the two browsers. The signaling server cannot decrypt DataChannel traffic and stores nothing on disk.
-- **Direct (STUN) vs. Relayed (TURN):**
+- **Direct (STUN) vs. Relayed (Built-in E2E WS / BYO-TURN):**
   - On shared Wi-Fi, mobile hotspots, or punchable home/office NATs, browsers connect **directly** (`Encrypted · Direct`) using STUN (`stun.cloudflare.com`, `stun.l.google.com`) with **unlimited file sizes and full LAN/WAN speed**.
-  - Across strict enterprise firewalls or symmetric cellular CGNAT, connections fall back to a TURN relay (`Encrypted · Relayed`).
-- **Why the Public Demo Caps Relayed Files at 3 MB:** TURN bandwidth is metered by providers, so the hosted demo applies a smart **3 MB file guard** on public relayed connections to keep PinnPointt ₹0 / \$0 forever without ads, accounts, or paywalls. Live chat, clipboard sync, links, and files up to 3 MB remain completely unrestricted on relayed routes.
+  - Across strict enterprise firewalls or symmetric cellular CGNAT, connections fall back to a relay (`Encrypted · Relayed`): either the built-in ECDH + AES-256-GCM WebSocket relay or a user-configured TURN relay.
+- **Why Public Relayed Files Are Guarded at 3 MB:** Server/relay bandwidth is metered, so relayed routes apply a smart **3 MB file guard** on the built-in/public relay to keep PinnPointt ₹0 / \$0 forever without ads, accounts, or paywalls. Live chat, clipboard sync, links, and files up to 3 MB remain unrestricted on relayed routes.
 - **Bring-Your-Own-Relay (BYO-Relay):** Open **Settings** in the app bar and paste your own free 20 GB/month [Metered Open Relay](https://www.metered.ca/tools/openrelay/) credentials (or a custom TURN server URL). Credentials are saved only in your browser's `localStorage` (`pinnpointt_custom_ice`) and immediately lift the 3 MB relayed cap.
 
 ---
@@ -32,10 +32,14 @@ PinnPointt uses a lightweight Node.js WebSocket broker (`server/signaling.ts`) s
 Prerequisites: **Node.js 20+**
 
 ```bash
-# 1. Install dependencies
+# 1. Clone the repository
+git clone https://github.com/ankitpatra-tech/pinnpointt.git
+cd pinnpointt
+
+# 2. Install dependencies
 npm install
 
-# 2. Start both Vite frontend and WebSocket signaling server
+# 3. Start both Vite frontend and WebSocket signaling server
 npm start
 ```
 
@@ -56,6 +60,7 @@ Then visit `http://localhost:8787/app` from any device on your network (or behin
 npm run typecheck   # TypeScript check
 npm test            # QR encoder, transfer controller, signaling adapter & privacy/clipboard tests
 npm run build       # Production Vite bundle into dist/
+npm run test:e2e    # Dual-browser Puppeteer verification suite
 ```
 
 ---

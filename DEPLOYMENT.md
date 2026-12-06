@@ -28,7 +28,7 @@ Unlike traditional cloud file storage platforms (Dropbox, Google Drive, WeTransf
 ### Step 1: Deploy the Signaling Server (Free WebSocket Relay)
 
 #### Option A: Render.com (Recommended)
-1. Push your repository to **GitHub**.
+1. Push or fork [`ankitpatra-tech/pinnpointt`](https://github.com/ankitpatra-tech/pinnpointt) on **GitHub**.
 2. Sign up at [Render.com](https://render.com) (free).
 3. Click **New +** → **Web Service**.
 4. Connect your GitHub repository.
@@ -62,8 +62,8 @@ Unlike traditional cloud file storage platforms (Dropbox, Google Drive, WeTransf
 6. Click **Deploy**.
 
 Your site will be live instantly with global SSL:
-- **Web App**: `https://your-project.vercel.app/`
-- **Product Showcase**: `https://your-project.vercel.app/about`
+- **Product Showcase**: `https://pinnpointt.app/` (`about.html`)
+- **Web App**: `https://pinnpointt.app/app` (`index.html`)
 
 ---
 
@@ -83,8 +83,8 @@ If you wish to run PinnPointt completely self-hosted on your own home server or 
 
 ```bash
 # Build the Docker image
-docker build -t pinnpointt-signal .
+docker build -t pinnpointt .
 
 # Run on port 8787
-docker run -d -p 8787:8787 --name pinnpointt pinnpointt-signal
+docker run -d -p 8787:8787 --name pinnpointt pinnpointt
 ```
