@@ -14,15 +14,30 @@ import path from 'path';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import { handleContactRequest } from './contact';
+import { hashClientIp } from './clientIp';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
+interface EcJwkPublicKey {
+  kty: string;
+  crv: string;
+  x: string;
+  y: string;
+  [key: string]: unknown;
+}
+
 interface Room {
   peers: WebSocket[];
   /** Timer handle for the auto-expiry timeout. */
   expiryTimer: ReturnType<typeof setTimeout>;
+  /** Total ciphertext characters relayed in this room session. */
+  relayBytesTotal: number;
+  /** Sliding 1-minute window start timestamp (ms) for relay bandwidth throttling. */
+  relayWindowStart: number;
+  /** Ciphertext characters relayed during the current 1-minute window. */
+  relayWindowBytes: number;
 }
 
 interface IncomingMessage {
@@ -30,21 +45,26 @@ interface IncomingMessage {
   room?: string;
   sdp?: string;
   candidate?: object;
-  publicKey?: JsonWebKey;
+  publicKey?: EcJwkPublicKey;
   lane?: string;
   iv?: string;
   data?: string;
 }
 
 const MAX_RELAY_PACKET_CHARS = 262_144; // 256 KB ceiling per encrypted relay frame
+const MAX_RELAY_BYTES_PER_MINUTE = 16 * 1024 * 1024;
+const MAX_RELAY_BYTES_PER_ROOM =
+  parseInt(process.env['RELAY_ROOM_QUOTA_BYTES'] ?? String(64 * 1024 * 1024), 10) || 64 * 1024 * 1024;
 const MAX_WS_PAYLOAD_BYTES = 384 * 1024; // 384 KB WebSocket frame cap to prevent OOM
 const MAX_SDP_CHARS = 65_536;
 const MAX_ACTIVE_ROOMS = 5000;
+const MAX_RATE_MAP_ENTRIES = 10_000;
 const RATE_WINDOW_MS = 60_000;
 const MAX_ROOM_CREATES_PER_MINUTE = 30;
 const MAX_ROOM_JOINS_PER_MINUTE = 40;
 const MAX_WS_CONNS_PER_IP = 25;
 const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,12}$/;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -53,7 +73,7 @@ const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,12}$/;
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.0.1';
+const SERVER_VERSION = 'v1.0.2';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -187,17 +207,6 @@ const activeConnsByIp = new Map<string, number>();
 const roomCreateRateMap = new Map<string, number[]>();
 const roomJoinRateMap = new Map<string, number[]>();
 
-function extractClientIp(req: http.IncomingMessage): string {
-  const xRealIp = req.headers['x-real-ip'];
-  if (typeof xRealIp === 'string' && xRealIp.trim()) return xRealIp.trim();
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[parts.length - 1];
-  }
-  return req.socket.remoteAddress || 'unknown';
-}
-
 function isRateLimited(
   map: Map<string, number[]>,
   ipHash: string,
@@ -209,6 +218,13 @@ function isRateLimited(
   if (recent.length >= limit) {
     map.set(ipHash, recent);
     return true;
+  }
+  if (!map.has(ipHash) && map.size >= MAX_RATE_MAP_ENTRIES) {
+    sweepRateMap(map, windowMs, now);
+    if (map.size >= MAX_RATE_MAP_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
   }
   recent.push(now);
   map.set(ipHash, recent);
@@ -354,11 +370,6 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
         sendJSON(ws, { type: 'error', message: 'Invalid room code' });
         return;
       }
-      const ipHash = peerIpHashes.get(ws) || 'unknown';
-      if (isRateLimited(roomJoinRateMap, ipHash, MAX_ROOM_JOINS_PER_MINUTE)) {
-        sendJSON(ws, { type: 'error', message: 'Too many join attempts. Please wait a moment and try again.' });
-        return;
-      }
 
       const ipHash = peerIpHashes.get(ws) || 'unknown';
       if (isRateLimited(roomCreateRateMap, ipHash, MAX_ROOM_CREATES_PER_MINUTE)) {
@@ -389,12 +400,19 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
         destroyRoom(code);
       }, ROOM_EXPIRY_MS);
 
-      rooms.set(code, { peers: [ws], expiryTimer });
+      rooms.set(code, {
+        peers: [ws],
+        expiryTimer,
+        relayBytesTotal: 0,
+        relayWindowStart: Date.now(),
+        relayWindowBytes: 0,
+      });
       peerRooms.set(ws, code);
 
       log(`Room ${code} created`);
       const turn = await resolveServerTurnServers();
-      sendJSON(ws, { type: 'room-created', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
+      // Only report TURN availability on create; dispense TURN credentials once a second peer actually joins.
+      sendJSON(ws, { type: 'room-created', room: code, hasTurn: turn.hasTurn });
       break;
     }
 
@@ -448,7 +466,12 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       sendJSON(ws, { type: 'room-joined', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
       for (const peer of room.peers) {
         if (room.peers.length >= 2 || peer !== ws) {
-          sendJSON(peer, { type: 'peer-joined', room: code });
+          sendJSON(peer, {
+            type: 'peer-joined',
+            room: code,
+            iceServers: peer !== ws ? turn.iceServers : undefined,
+            hasTurn: turn.hasTurn,
+          });
         }
       }
       break;
@@ -544,7 +567,13 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
         pk.kty !== 'EC' ||
         pk.crv !== 'P-256' ||
         typeof pk.x !== 'string' ||
-        typeof pk.y !== 'string'
+        typeof pk.y !== 'string' ||
+        pk.x.length === 0 ||
+        pk.x.length > 128 ||
+        pk.y.length === 0 ||
+        pk.y.length > 128 ||
+        !BASE64URL_PATTERN.test(pk.x) ||
+        !BASE64URL_PATTERN.test(pk.y)
       ) {
         sendJSON(ws, { type: 'error', message: 'Invalid relay key exchange payload' });
         return;
@@ -560,14 +589,22 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
 
       const other = getOtherPeer(room, ws);
       if (other) {
-        sendJSON(other, { type: 'relay-kex', publicKey: pk });
+        sendJSON(other, { type: 'relay-kex', publicKey: { kty: 'EC', crv: 'P-256', x: pk.x, y: pk.y } });
       }
       break;
     }
 
     case 'relay-packet': {
-      if (raw.length > MAX_RELAY_PACKET_CHARS) {
-        sendJSON(ws, { type: 'error', message: 'Relay frame exceeds maximum frame size' });
+      if (
+        raw.length > MAX_RELAY_PACKET_CHARS ||
+        typeof msg.iv !== 'string' ||
+        typeof msg.data !== 'string' ||
+        msg.iv.length === 0 ||
+        msg.iv.length > 64 ||
+        msg.data.length === 0 ||
+        msg.data.length > 260_000
+      ) {
+        sendJSON(ws, { type: 'error', message: 'Relay frame invalid or exceeds maximum frame size' });
         return;
       }
       const code = peerRooms.get(ws);
@@ -579,8 +616,24 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       if (!room) return;
       resetRoomExpiry(code);
 
+      const now = Date.now();
+      if (now - room.relayWindowStart >= RATE_WINDOW_MS) {
+        room.relayWindowStart = now;
+        room.relayWindowBytes = 0;
+      }
+      const packetChars = msg.data.length;
+      if (
+        room.relayWindowBytes + packetChars > MAX_RELAY_BYTES_PER_MINUTE ||
+        room.relayBytesTotal + packetChars > MAX_RELAY_BYTES_PER_ROOM
+      ) {
+        sendJSON(ws, { type: 'error', message: 'Public relay bandwidth limit reached for this room.' });
+        return;
+      }
+      room.relayWindowBytes += packetChars;
+      room.relayBytesTotal += packetChars;
+
       const other = getOtherPeer(room, ws);
-      if (other && typeof msg.iv === 'string' && typeof msg.data === 'string') {
+      if (other) {
         sendJSON(other, {
           type: 'relay-packet',
           lane: msg.lane === 'file' ? 'file' : 'control',
@@ -622,7 +675,7 @@ const distDir = path.resolve(process.cwd(), 'dist');
 
 const CSP_POLICY = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob:",
@@ -635,18 +688,40 @@ const CSP_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-function applySecurityHeaders(res: http.ServerResponse): void {
+function applySecurityHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', CSP_POLICY);
+  if (req.headers['x-forwarded-proto'] === 'https' || process.env['ENABLE_HSTS'] === 'true') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+}
+
+function streamFileSafely(filePath: string, res: http.ServerResponse, headOnly: boolean): void {
+  if (headOnly) {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', (err) => {
+    console.error('[Server] Static file read error:', err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    res.end('Internal Server Error');
+  });
+  stream.pipe(res);
 }
 
 function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): boolean {
-  if (!fs.existsSync(distDir)) {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !fs.existsSync(distDir)) {
     return false;
   }
+  const headOnly = req.method === 'HEAD';
 
   let parsedUrl: URL;
   let pathname: string;
@@ -688,12 +763,12 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-    const noCache = ext === '.html' || pathname === '/sw.js' || pathname === '/manifest.json';
+    const noCache = ext === '.html' || pathname === '/sw.js' || pathname === '/manifest.json' || pathname === '/theme-init.js';
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': noCache ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable',
     });
-    fs.createReadStream(filePath).pipe(res);
+    streamFileSafely(filePath, res, headOnly);
     return true;
   }
 
@@ -707,7 +782,7 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-cache, no-store, must-revalidate',
       });
-      fs.createReadStream(fallbackFile).pipe(res);
+      streamFileSafely(fallbackFile, res, headOnly);
       return true;
     }
   }
@@ -716,7 +791,7 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
 }
 
 const server = http.createServer(async (req, res) => {
-  applySecurityHeaders(res);
+  applySecurityHeaders(req, res);
 
   const reqPathname = (req.url ?? '/').split('?')[0];
   if (reqPathname.startsWith('/api/')) {
@@ -759,7 +834,7 @@ const server = http.createServer(async (req, res) => {
           status: 'healthy',
           service: 'pinnpointt',
           version: SERVER_VERSION,
-          appVersion: '1.0.1',
+          appVersion: '1.0.2',
           activeRooms: rooms.size,
           uptimeSeconds: Math.floor(process.uptime()),
         })
@@ -786,7 +861,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.0.1',
+        version: '1.0.2',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -805,7 +880,7 @@ interface AliveWebSocket extends WebSocket {
 const wss = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
 wss.on('connection', (ws: AliveWebSocket, req: http.IncomingMessage) => {
-  const ipHash = crypto.createHash('sha256').update(extractClientIp(req)).digest('hex');
+  const ipHash = hashClientIp(req);
 
   const allowedWsOrigins = (process.env['ALLOWED_WS_ORIGINS'] || '')
     .split(',')

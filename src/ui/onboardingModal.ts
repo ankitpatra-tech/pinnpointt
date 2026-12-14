@@ -7,6 +7,7 @@
  */
 
 import { iconShield, iconX } from './icons';
+import { attachModalFocusTrap } from './modalFocus';
 
 export function openOnboardingModal(onStart?: () => void): void {
   if (document.getElementById('pinnpointt-onboarding-modal')) return;
@@ -76,8 +77,11 @@ export function openOnboardingModal(onStart?: () => void): void {
   document.body.appendChild(overlay);
   document.body.classList.add('modal-open');
 
+  let closed = false;
   const close = () => {
-    window.removeEventListener('keydown', handleKeydown);
+    if (closed) return;
+    closed = true;
+    detachFocusTrap();
     document.body.classList.remove('modal-open');
     const checkbox = modal.querySelector('#onboarding-dont-show') as HTMLInputElement | null;
     if (checkbox?.checked) {
@@ -90,6 +94,8 @@ export function openOnboardingModal(onStart?: () => void): void {
     }, 200);
   };
 
+  const detachFocusTrap = attachModalFocusTrap(modal, close);
+
   const closeBtn = modal.querySelector('.onboarding-close-btn') as HTMLButtonElement;
   closeBtn?.addEventListener('click', close);
 
@@ -100,14 +106,6 @@ export function openOnboardingModal(onStart?: () => void): void {
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
   });
-
-  const handleKeydown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      window.removeEventListener('keydown', handleKeydown);
-      close();
-    }
-  };
-  window.addEventListener('keydown', handleKeydown);
 }
 
 export function shouldShowOnboardingOnStartup(): boolean {

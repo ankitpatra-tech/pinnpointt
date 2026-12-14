@@ -67,7 +67,32 @@ const MAX_CONCURRENT_RECEIVE_SESSIONS = 16;
 const MAX_PRE_INIT_FRAMES = 2048;
 const MAX_PRE_INIT_BYTES = 128 * 1024 * 1024;
 const MAX_PENDING_FRAME_TRANSFERS = 16;
-const MAX_PENDING_FRAMES_PER_TRANSFER = 64;
+const MAX_PENDING_FRAMES_PER_TRANSFER = 512;
+const META_ACK_WAIT_MS = 120;
+
+/**
+ * Removes orphaned OPFS temporary files left behind by crashed or closed tabs.
+ * Should be called once at app startup before opening receive sessions.
+ */
+export async function cleanupOrphanedOpfsTempFiles(): Promise<void> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return;
+  try {
+    const root = (await navigator.storage.getDirectory()) as FileSystemDirectoryHandle & {
+      keys?: () => AsyncIterable<string>;
+    };
+    if (typeof root.keys !== 'function') return;
+    for await (const name of root.keys()) {
+      if (
+        (name.startsWith('pp-rx-') && name.endsWith('.part')) ||
+        (name.startsWith('pinnpoint_stream_') && name.endsWith('.tmp'))
+      ) {
+        await root.removeEntry(name).catch(() => {});
+      }
+    }
+  } catch {
+    // OPFS may be unavailable in private browsing or plain HTTP contexts
+  }
+}
 
 function normalizeIncomingFileMetadata(raw: FileMetadata): FileMetadata {
   if (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size < 0) {
@@ -340,9 +365,15 @@ export async function sendFile(
   }
 
   // Unique uint32 transferId per file transfer
+  let randomNonce = String(Math.random());
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    randomNonce = String(arr[0]);
+  }
   const transferId =
     computeNumericFileIdHash(
-      `${file.name}:${file.size}:${file.lastModified}:${Date.now()}:${Math.random()}`,
+      `${file.name}:${file.size}:${file.lastModified}:${Date.now()}:${randomNonce}`,
     ) || 1;
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE) || 1;
   const fileId = options?.fileId || options?.controller?.fileId || `tx-${transferId}-${file.name}`;
@@ -356,7 +387,40 @@ export async function sendFile(
       }
     });
 
-  // 2. Send file-meta on ordered control channel
+  // 2. Send file-meta on ordered control channel (and wait briefly for ack if using separate unordered file channel)
+  let metaAckPromise: Promise<void> | null = null;
+  if (
+    dataChannel !== controlChannel &&
+    typeof controlChannel.addEventListener === 'function' &&
+    typeof controlChannel.removeEventListener === 'function'
+  ) {
+    metaAckPromise = new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        controlChannel.removeEventListener('message', onAck);
+        controlChannel.removeEventListener('close', finish);
+        resolve();
+      };
+      const onAck = (ev: MessageEvent) => {
+        if (typeof ev.data !== 'string') return;
+        try {
+          const parsed = JSON.parse(ev.data) as { type?: string; transferId?: number };
+          if (parsed.type === 'file-meta-ack' && parsed.transferId === transferId) {
+            finish();
+          }
+        } catch {
+          // ignore
+        }
+      };
+      const timer = setTimeout(finish, META_ACK_WAIT_MS);
+      controlChannel.addEventListener('message', onAck);
+      controlChannel.addEventListener('close', finish);
+    });
+  }
+
   const meta: FileMetadata = {
     type: 'file-meta',
     fileId,
@@ -371,6 +435,9 @@ export async function sendFile(
     isZeroTrace: options?.isZeroTrace,
   };
   controlChannel.send(JSON.stringify(meta));
+  if (metaAckPromise) {
+    await metaAckPromise;
+  }
 
   // Configure low-water mark once on the binary channel
   try {
@@ -929,6 +996,7 @@ export function registerIncomingFileReceiver(
     number,
     Array<{ buffer: ArrayBuffer; byteOffset: number; payloadLength: number }>
   >();
+  const droppedFrameTransfers = new Set<number>();
   const endedTransferIds = new Set<number>();
 
   const markTransferEnded = (transferId: number) => {
@@ -938,6 +1006,7 @@ export function registerIncomingFileReceiver(
       if (oldest !== undefined) endedTransferIds.delete(oldest);
     }
     pendingFramesByTransferId.delete(transferId);
+    droppedFrameTransfers.delete(transferId);
   };
 
   let disposed = false;
@@ -969,8 +1038,32 @@ export function registerIncomingFileReceiver(
       }
 
       const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
-      if (sessionsByTransferId.has(transferId)) {
+      if (droppedFrameTransfers.has(transferId)) {
+        droppedFrameTransfers.delete(transferId);
+        pendingFramesByTransferId.delete(transferId);
+        callbacks.onError?.(
+          meta.fileId || `tx-${transferId}`,
+          new Error('Transfer buffer overflowed before metadata arrived; please retry.'),
+        );
         return;
+      }
+      if (sessionsByTransferId.has(transferId)) {
+        const existing = sessionsByTransferId.get(transferId)!;
+        if (existing.fileId !== meta.fileId) {
+          callbacks.onError?.(
+            meta.fileId || `tx-${transferId}`,
+            new Error('Duplicate transfer ID collision detected; please retry.'),
+          );
+        }
+        return;
+      }
+
+      if (controlChannel.readyState === 'open') {
+        try {
+          controlChannel.send(JSON.stringify({ type: 'file-meta-ack', transferId }));
+        } catch {
+          // Non-fatal if control channel closed simultaneously
+        }
       }
 
       let session: FileReceiveSession;
@@ -1063,7 +1156,11 @@ export function registerIncomingFileReceiver(
         queued = [];
         pendingFramesByTransferId.set(header.transferId, queued);
       }
-      if (queued.length >= MAX_PENDING_FRAMES_PER_TRANSFER) return;
+      if (queued.length >= MAX_PENDING_FRAMES_PER_TRANSFER) {
+        droppedFrameTransfers.add(header.transferId);
+        pendingFramesByTransferId.delete(header.transferId);
+        return;
+      }
       queued.push({
         buffer,
         byteOffset: header.byteOffset,
@@ -1180,8 +1277,9 @@ export function downloadFile(blob: Blob | File, filename: string): void {
     }
   }, 250);
 
-  // Keep ObjectURL alive for 30s so large OPFS-backed video downloads are never truncated mid-copy.
+  // Keep ObjectURL alive longer for large OPFS-backed video downloads so OS copies are never truncated.
+  const revokeDelayMs = blob.size > OPFS_WORKER_THRESHOLD ? 120_000 : 30_000;
   setTimeout(() => {
     URL.revokeObjectURL(url);
-  }, 30_000);
+  }, revokeDelayMs);
 }

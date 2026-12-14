@@ -134,7 +134,8 @@ export async function readSystemClipboard(): Promise<{
         const imageType = item.types.find((t) => t.startsWith('image/'));
         if (imageType) {
           const blob = await item.getType(imageType);
-          const ext = imageType.split('/')[1] || 'png';
+          const rawExt = (imageType.split('/')[1] || 'png').split('+')[0];
+          const ext = rawExt.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'png';
           const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imageType });
           return {
             type: 'image',

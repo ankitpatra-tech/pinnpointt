@@ -1,6 +1,6 @@
 {
   "name": "pinnpointt",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "signal": "tsx server/signaling.ts",
     "test": "tsx src/lib/qr/qr.test.ts && tsx test/transferController.test.ts && tsx test/signalingAdapter.test.ts && tsx test/privacyAndClipboard.test.ts",
     "test:qr": "tsx src/lib/qr/qr.test.ts",

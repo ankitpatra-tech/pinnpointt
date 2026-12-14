@@ -7,6 +7,7 @@
 
 import { iconX, iconShield, iconDownload, iconFolder } from './icons';
 import type { VfsFileEntry, VfsSliceResult } from '../lib/webrtc/virtualDrive';
+import { attachModalFocusTrap } from './modalFocus';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -34,6 +35,9 @@ export function openVfsPreviewModal(options: {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'vfs-preview-backdrop fade-in';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-label', `Preview: ${options.entry.name}`);
 
   const modal = document.createElement('div');
   modal.className = 'vfs-preview-modal';
@@ -101,18 +105,13 @@ export function openVfsPreviewModal(options: {
   document.body.append(backdrop);
   document.body.classList.add('modal-open');
 
-  const handleKeydown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      window.removeEventListener('keydown', handleKeydown);
-      close();
-    }
-  };
-  window.addEventListener('keydown', handleKeydown);
-
   const activeBlobUrls: string[] = [];
+  let closed = false;
 
   const close = () => {
-    window.removeEventListener('keydown', handleKeydown);
+    if (closed) return;
+    closed = true;
+    detachFocusTrap();
     for (const url of activeBlobUrls) {
       try {
         URL.revokeObjectURL(url);
@@ -123,6 +122,9 @@ export function openVfsPreviewModal(options: {
     backdrop.remove();
     options.onClose?.();
   };
+
+  const detachFocusTrap = attachModalFocusTrap(modal, close);
+  closeBtn.focus();
 
   closeBtn.addEventListener('click', close);
   dismissBtn.addEventListener('click', close);

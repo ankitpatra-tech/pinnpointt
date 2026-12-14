@@ -147,10 +147,13 @@ export function inspectFileSafety(
   }
 
   // 4. Clean / standard document or media file
+  const hasRealDigest = Boolean(hash && /^[0-9a-f]{64}$/.test(hash));
   return {
     riskLevel: 'safe',
     badgeLabel: 'Verified Safe',
-    reason: 'Standard document or media format. Bit-exact SHA-256 checksum verified.',
+    reason: hasRealDigest
+      ? 'Standard document or media format. Bit-exact SHA-256 checksum verified.'
+      : 'Standard document or media format. Byte size integrity verified.',
     isExecutable: false,
     isDoubleExtension: false,
     isBlockedHash: false,

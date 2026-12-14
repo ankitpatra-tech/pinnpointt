@@ -218,6 +218,7 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
   private roomCode = '';
   private isCreate = false;
   private hasOffered = false;
+  private activePeerId: string | null = null;
 
   constructor(private readonly events: SignalingAdapterEvents) {}
 
@@ -233,17 +234,27 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
     try {
       const { servers: customIceServers } = getCustomIceServersFromStorage();
       const room = joinRoom(
-        { appId: APP_NAMESPACE, rtcConfig: getRtcConfiguration([], customIceServers) },
+        {
+          appId: APP_NAMESPACE,
+          password: deterministicRoomId,
+          rtcConfig: getRtcConfiguration([], customIceServers),
+        },
         deterministicRoomId,
       );
       this.room = room;
+      this.activePeerId = null;
 
       const action = room.makeAction('pinnpointt_signal', {
-        onMessage: (data: unknown) => {
+        onMessage: (data: unknown, context) => {
+          const peerId = context?.peerId;
           if (!data || typeof data !== 'object') return;
+          if (this.activePeerId && peerId && peerId !== this.activePeerId) return;
           const msg = data as SignalingMessage;
 
           if (this.isCreate && msg.type === 'peer-announce') {
+            if (!this.activePeerId && peerId) {
+              this.activePeerId = peerId;
+            }
             if (!this.hasOffered) {
               this.hasOffered = true;
               this.events.onMessage?.({ type: 'peer-joined', room: this.roomCode });
@@ -251,13 +262,21 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
             return;
           }
 
+          if (!this.activePeerId && peerId) {
+            this.activePeerId = peerId;
+          }
           this.events.onMessage?.(msg);
         },
       });
       this.action = action;
 
-      // Handle peer presence
+      // Handle peer presence (1:1 room cap)
       room.onPeerJoin = (peerId: string) => {
+        if (this.activePeerId && this.activePeerId !== peerId) {
+          console.warn(`[ServerlessSignaling] Ignoring extra peer ${peerId} (1:1 room full)`);
+          return;
+        }
+        this.activePeerId = peerId;
         console.log(`[ServerlessSignaling] Peer joined room via Nostr: ${peerId}`);
         if (this.isCreate && !this.hasOffered) {
           this.hasOffered = true;
@@ -266,7 +285,9 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
       };
 
       room.onPeerLeave = (peerId: string) => {
+        if (this.activePeerId && peerId !== this.activePeerId) return;
         console.log(`[ServerlessSignaling] Peer left room via Nostr: ${peerId}`);
+        this.activePeerId = null;
         this.hasOffered = false;
         this.events.onMessage?.({ type: 'peer-left' });
       };

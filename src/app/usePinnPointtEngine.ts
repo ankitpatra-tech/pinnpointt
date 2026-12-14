@@ -11,6 +11,7 @@ import {
   sendFile,
   registerIncomingFileReceiver,
   downloadFile,
+  cleanupOrphanedOpfsTempFiles,
   type TransferProgress,
   type ReceivedFile,
 } from '../lib/webrtc/BinaryStreamer';
@@ -23,11 +24,6 @@ import {
 } from '../lib/clipboardSync';
 import { getSavedUsername, saveUsername, generateDefaultUsername } from '../lib/username';
 import { wakeLock } from '../lib/wakeLock';
-import {
-  VirtualDriveManager,
-  type VfsFileEntry,
-} from '../lib/webrtc/virtualDrive';
-import { openVfsPreviewModal } from '../ui/vfsPreviewModal';
 import { stripImageMetadata, isMetadataStrippable } from '../lib/privacyShield';
 import { TransferController, TransferManager } from '../lib/webrtc/transferController';
 import { openZeroTraceViewer } from '../ui/zeroTraceViewer';
@@ -57,6 +53,30 @@ const getSignalUrl = (): string => {
 const SIGNAL_URL = getSignalUrl();
 const RELAY_FILE_LIMIT_BYTES = 3 * 1024 * 1024; // 3 MB public relay cap unless direct or BYO-Relay
 const MAX_CONTROL_TEXT_BYTES = 48 * 1024; // 48 KB safe JSON ceiling across WebRTC SCTP & WS relay
+const MAX_INCOMING_CHAT_CHARS = 65_536;
+const MAX_CHAT_ENTRIES = 500;
+
+function sanitizeDisplayName(raw: unknown, fallback = 'Other Device'): string {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw
+    .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 24);
+  return clean || fallback;
+}
+
+function sanitizeChatText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+    .slice(0, MAX_INCOMING_CHAT_CHARS);
+}
+
+function appendCappedChatEntry(prev: ChatFeedEntry[], next: ChatFeedEntry): ChatFeedEntry[] {
+  if (prev.length < MAX_CHAT_ENTRIES) return [...prev, next];
+  return [...prev.slice(-(MAX_CHAT_ENTRIES - 1)), next];
+}
 
 export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const [state, setState] = useState<AppConnectionState>('creating');
@@ -96,7 +116,6 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const isSendingRef = useRef<boolean>(false);
   const pendingSendQueueRef = useRef<File[]>([]);
   const queuedFilesRef = useRef<File[]>([]);
-  const virtualDriveRef = useRef<VirtualDriveManager | null>(null);
   const transferManagerRef = useRef<TransferManager>(new TransferManager());
   const controllersByIdRef = useRef<Map<string, TransferController>>(new Map());
   const downloadsByIdRef = useRef<Map<string, () => void>>(new Map());
@@ -122,15 +141,14 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   }, []);
 
   const appendSystemNotice = useCallback((text: string) => {
-    setChatEntries((prev) => [
-      ...prev,
-      {
+    setChatEntries((prev) =>
+      appendCappedChatEntry(prev, {
         kind: 'system',
         id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         text,
         timestamp: Date.now(),
-      },
-    ]);
+      }),
+    );
   }, []);
 
   const sendJSON = useCallback((data: object): boolean => {
@@ -181,10 +199,6 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     setRoomCode('');
     isSendingRef.current = false;
     pendingSendQueueRef.current = [];
-    if (virtualDriveRef.current) {
-      virtualDriveRef.current.cleanup();
-      virtualDriveRef.current = null;
-    }
     transferManagerRef.current.clear();
     controllersByIdRef.current.clear();
     downloadsByIdRef.current.clear();
@@ -286,9 +300,15 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
             if (stripRes.stripped) {
               fileToSend = stripRes.file;
               isMetadataStripped = true;
+            } else if (stripRes.failed) {
+              appendSystemNotice(
+                `Could not strip EXIF metadata from "${rawFile.name}"; sent original file.`,
+              );
             }
           } catch {
-            // Keep original file if metadata strip is unsupported
+            appendSystemNotice(
+              `Could not strip EXIF metadata from "${rawFile.name}"; sent original file.`,
+            );
           }
         }
 
@@ -408,6 +428,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       fileChannel,
       {
         onMeta: (meta) => {
+          if (peerRef.current?.isWsRelayActive() && meta.size > RELAY_FILE_LIMIT_BYTES) {
+            meta.controller.cancel(true);
+            appendSystemNotice(
+              `Blocked incoming file "${meta.name}" (> 3 MB on public relay).`,
+            );
+            return;
+          }
           void wakeLock.acquire('transfer');
           transferManagerRef.current.register(meta.controller);
           controllersByIdRef.current.set(meta.fileId, meta.controller);
@@ -561,7 +588,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       },
       peerRef.current?.getPeerConnection() || null,
     );
-  }, [patchTransfer]);
+  }, [appendSystemNotice, patchTransfer]);
 
   const attachDataChannel = useCallback((channel: RTCDataChannel, fileChannel?: RTCDataChannel) => {
     dataChannelRef.current = channel;
@@ -573,27 +600,6 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     playConnectSound();
     void wakeLock.acquire('webrtc');
 
-    virtualDriveRef.current = new VirtualDriveManager(
-      (data) => sendJSON(data),
-      {
-        onRemoteManifestUpdated: (files: VfsFileEntry[]) => {
-          appendSystemNotice(
-            files.length > 0
-              ? `${peerUsernameRef.current} shared ${files.length} item(s)`
-              : `${peerUsernameRef.current} stopped sharing folder`
-          );
-        },
-        onRemoteUnmounted: () => {
-          appendSystemNotice(`${peerUsernameRef.current} stopped sharing folder`);
-        },
-        onFilePullRequested: (file: File) => {
-          appendSystemNotice(`${peerUsernameRef.current} requested "${file.name}"`);
-          void sendFilesInternal([file]);
-        },
-        onNotice: (text: string) => appendSystemNotice(text),
-      },
-    );
-
     sendJSON({
       type: 'peer-intro',
       username: myUsernameRef.current,
@@ -603,7 +609,6 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       if (typeof event.data !== 'string') return;
       try {
         const msg = JSON.parse(event.data) as Record<string, unknown>;
-        if (virtualDriveRef.current?.handleMessage(msg)) return;
         if (transferManagerRef.current.handleControlMessage(msg)) return;
 
         if (isClipboardSyncMessage(msg)) {
@@ -615,25 +620,27 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
             typeof msg.item.timestamp === 'number' && Number.isFinite(msg.item.timestamp)
               ? msg.item.timestamp
               : Date.now();
-          setChatEntries((prev) => [
-            ...prev,
-            {
+          const safeContent = sanitizeChatText(msg.item.content);
+          setChatEntries((prev) =>
+            appendCappedChatEntry(prev, {
               kind: 'clipboard',
               id: safeId,
               item: {
                 ...msg.item,
                 id: safeId,
+                sender: sanitizeDisplayName(msg.item.sender, peerUsernameRef.current),
+                content: safeContent,
                 timestamp: safeTimestamp,
               },
               isMine: false,
-            },
-          ]);
+            }),
+          );
           setUnreadChatCount((c) => c + 1);
           return;
         }
 
         if (msg.type === 'peer-intro') {
-          const name = String(msg.username || 'Other Device');
+          const name = sanitizeDisplayName(msg.username, 'Other Device');
           peerUsernameRef.current = name;
           setPeerUsername(name);
           appendSystemNotice(`${name} connected`);
@@ -642,21 +649,30 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         } else if (msg.type === 'dc-pong') {
           return;
         } else if (msg.type === 'chat-msg') {
-          setChatEntries((prev) => [
-            ...prev,
-            {
+          const text = sanitizeChatText(msg.text);
+          if (!text) return;
+          const safeMsgId =
+            typeof msg.id === 'string' && msg.id.length > 0 && msg.id.length <= 128
+              ? msg.id
+              : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const safeTs =
+            typeof msg.timestamp === 'number' && Number.isFinite(msg.timestamp)
+              ? msg.timestamp
+              : Date.now();
+          setChatEntries((prev) =>
+            appendCappedChatEntry(prev, {
               kind: 'message',
-              id: String(msg.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
-              sender: String(msg.sender || peerUsernameRef.current),
-              text: String(msg.text || ''),
-              timestamp: Number(msg.timestamp || Date.now()),
+              id: safeMsgId,
+              sender: sanitizeDisplayName(msg.sender, peerUsernameRef.current),
+              text,
+              timestamp: safeTs,
               isMine: false,
-            },
-          ]);
+            }),
+          );
           setUnreadChatCount((c) => c + 1);
         } else if (msg.type === 'username-update') {
           const oldName = peerUsernameRef.current;
-          const newName = String(msg.username || 'Other Device');
+          const newName = sanitizeDisplayName(msg.username, 'Other Device');
           peerUsernameRef.current = newName;
           setPeerUsername(newName);
           appendSystemNotice(`${oldName} changed name to ${newName}`);
@@ -917,17 +933,16 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       showToast('Message could not be sent — connection not ready');
       return;
     }
-    setChatEntries((prev) => [
-      ...prev,
-      {
+    setChatEntries((prev) =>
+      appendCappedChatEntry(prev, {
         kind: 'message',
         id,
         sender: myUsernameRef.current,
         text: clean,
         timestamp,
         isMine: true,
-      },
-    ]);
+      }),
+    );
   }, [appendSystemNotice, sendFilesInternal, sendJSON, showToast]);
 
   const dispatchClipboardSync = useCallback((text: string, overrideType?: 'text' | 'url' | 'code' | 'image') => {
@@ -950,10 +965,9 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       showToast('Clipboard sync failed — connection not ready');
       return;
     }
-    setChatEntries((prev) => [
-      ...prev,
-      { kind: 'clipboard', id: item.id, item, isMine: true },
-    ]);
+    setChatEntries((prev) =>
+      appendCappedChatEntry(prev, { kind: 'clipboard', id: item.id, item, isMine: true }),
+    );
     showToast('Sent to connected device');
   }, [appendSystemNotice, sendFilesInternal, sendJSON, showToast]);
 
@@ -1129,8 +1143,9 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     }
   }, []);
 
-  // Initialize room on mount or auto-join URL code
+  // Initialize room on mount or auto-join URL code (and sweep stale OPFS temp files)
   useEffect(() => {
+    void cleanupOrphanedOpfsTempFiles();
     if (initialRoomFromUrl) {
       localStorage.setItem('pinnpointt_onboarding_dismissed', '1');
       void joinRoom(initialRoomFromUrl);
@@ -1249,9 +1264,6 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [dispatchClipboardSync, handleQueueOrSendFiles, showToast]);
-
-  // Keep unused utility import check clean if VFS preview is invoked dynamically
-  void openVfsPreviewModal;
 
   return {
     state,

@@ -1,4 +1,14 @@
-const CACHE_NAME = 'pinnpointt-v6';
+const CACHE_NAME = 'pinnpointt-v7';
+const MAX_CACHE_ENTRIES = 60;
+
+async function trimCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length > maxEntries) {
+    const excess = keys.length - maxEntries;
+    await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+  }
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -19,6 +29,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
   if (
+    url.origin !== self.location.origin ||
     url.pathname.startsWith('/ws') ||
     url.pathname.startsWith('/socket.io') ||
     url.pathname.startsWith('/api/')
@@ -43,7 +54,11 @@ self.addEventListener('fetch', (event) => {
           return response;
         }
         const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        caches
+          .open(CACHE_NAME)
+          .then((cache) => cache.put(event.request, clone))
+          .then(() => trimCache(CACHE_NAME, MAX_CACHE_ENTRIES))
+          .catch(() => {});
         return response;
       })
       .catch(() => caches.match(event.request).then((cached) => cached || Response.error())),

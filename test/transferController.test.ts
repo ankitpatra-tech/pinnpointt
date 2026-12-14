@@ -601,6 +601,81 @@ async function runTests() {
     console.log('✓ Incoming metadata validation and filename sanitization verified');
   }
 
+  // -------------------------------------------------------------------------
+  // Test 8: Out-of-Order Binary Frames (>64 frames racing ahead of file-meta)
+  // -------------------------------------------------------------------------
+  console.log('Test 8: Out-of-order >64 binary frames before file-meta & file-meta-ack');
+  {
+    const { registerIncomingFileReceiver } = await import('../src/lib/webrtc/BinaryStreamer');
+    const { createChunkFrame } = await import('../src/lib/webrtc/fastChunker');
+
+    const ctrl = new MockDataChannel('control', 0, true);
+    const fileCh = new MockDataChannel('file', 1, false);
+    const acks: string[] = [];
+    ctrl.send = (data: string | ArrayBuffer | Blob) => {
+      if (typeof data === 'string') acks.push(data);
+    };
+
+    let completedFile: { size: number; verified: boolean } | null = null;
+    let errMsg: string | null = null;
+    const dispose = registerIncomingFileReceiver(
+      ctrl as unknown as RTCDataChannel,
+      fileCh as unknown as RTCDataChannel,
+      {
+        options: { forceMemory: true },
+        onComplete: (_id, f) => {
+          completedFile = { size: f.size, verified: f.verified };
+        },
+        onError: (_id, err) => {
+          errMsg = err.message;
+        },
+      },
+    );
+
+    const totalChunks = 80;
+    const chunkSize = 1024;
+    const transferId = 77777;
+    // Deliver all 80 binary frames on unordered file channel BEFORE file-meta arrives
+    for (let i = 0; i < totalChunks; i++) {
+      const payload = new Uint8Array(chunkSize).fill(i & 0xff);
+      const frame = createChunkFrame(transferId, i * chunkSize, payload);
+      fileCh.dispatchEvent(new MessageEvent('message', { data: frame }));
+    }
+
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Now deliver file-meta on ordered control channel
+    ctrl.dispatchEvent(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'file-meta',
+          fileId: 'tx-ooo-80',
+          transferId,
+          name: 'ooo-80.bin',
+          size: totalChunks * chunkSize,
+          chunkSize,
+          totalChunks,
+          sha256: 'stream-ooo',
+        }),
+      }),
+    );
+
+    await new Promise((r) => setTimeout(r, 30));
+    dispose();
+
+    if (errMsg) {
+      throw new Error(`Out-of-order 80-frame test failed: ${errMsg}`);
+    }
+    const done = completedFile as { size: number; verified: boolean } | null;
+    if (!done || !done.verified || done.size !== totalChunks * chunkSize) {
+      throw new Error(`Expected verified 80 KB transfer, got ${JSON.stringify(done)}`);
+    }
+    if (!acks.some((a) => a.includes('file-meta-ack'))) {
+      throw new Error('Expected receiver to emit file-meta-ack on control channel');
+    }
+    console.log('✓ Out-of-order >64 frames buffered and finalized cleanly with file-meta-ack');
+  }
+
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');
 }
 

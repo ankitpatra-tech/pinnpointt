@@ -13,6 +13,7 @@
  */
 
 import { iconLock, iconShield, iconX } from './icons';
+import { attachModalFocusTrap } from './modalFocus';
 
 export interface ZeroTraceViewerOptions {
   blob: Blob | File;
@@ -128,27 +129,25 @@ export async function openZeroTraceViewer(options: ZeroTraceViewerOptions): Prom
     }
   };
 
+  let closed = false;
   const closeViewer = () => {
-    window.removeEventListener('keydown', handleKeydown);
+    if (closed) return;
+    closed = true;
+    detachFocusTrap();
     document.body.classList.remove('modal-open');
     wipeMemory();
     backdrop.remove();
     options.onClose?.();
   };
 
+  const detachFocusTrap = attachModalFocusTrap(modal, closeViewer);
+  dismissBtn.focus();
+
   closeBtn.addEventListener('click', closeViewer);
   dismissBtn.addEventListener('click', closeViewer);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) closeViewer();
   });
-
-  const handleKeydown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      window.removeEventListener('keydown', handleKeydown);
-      closeViewer();
-    }
-  };
-  window.addEventListener('keydown', handleKeydown);
 
   // Render blob
   try {

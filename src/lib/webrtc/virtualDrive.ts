@@ -5,6 +5,8 @@
  * over WebRTC RTCDataChannel without requiring a full push of gigabytes.
  */
 
+import { sanitizeFileName } from '../safety';
+
 export interface VfsFileEntry {
   id: string;
   name: string;
@@ -74,6 +76,26 @@ export interface VirtualDriveCallbacks {
 
 /** Default slice window for on-demand preview (512 KB) */
 export const DEFAULT_PREVIEW_SLICE_SIZE = 512 * 1024; // 512 KB
+const MAX_VFS_SLICE_SIZE = 1024 * 1024; // 1 MB hard ceiling per slice request
+const MAX_VFS_MANIFEST_ENTRIES = 1000;
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x2000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToUtf8Text(b64: string): string {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
 
 export class VirtualDriveManager {
   private localFiles = new Map<string, { entry: VfsFileEntry; file: File }>();
@@ -216,7 +238,34 @@ export class VirtualDriveManager {
 
     switch (type) {
       case 'VFS_MANIFEST': {
-        const files = (Array.isArray(msg.files) ? msg.files : []) as VfsFileEntry[];
+        const rawFiles = Array.isArray(msg.files) ? msg.files : [];
+        const files: VfsFileEntry[] = [];
+        for (const item of rawFiles.slice(0, MAX_VFS_MANIFEST_ENTRIES)) {
+          if (!item || typeof item !== 'object') continue;
+          const raw = item as Record<string, unknown>;
+          if (typeof raw.id !== 'string' || !raw.id || raw.id.length > 160) continue;
+          if (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size < 0) continue;
+          const safeName = sanitizeFileName(typeof raw.name === 'string' ? raw.name : 'file');
+          const safeRel =
+            typeof raw.relativePath === 'string'
+              ? raw.relativePath
+                  .split(/[/\\]+/)
+                  .filter((seg) => seg && seg !== '.' && seg !== '..')
+                  .map((seg) => sanitizeFileName(seg))
+                  .join('/') || safeName
+              : safeName;
+          files.push({
+            id: raw.id,
+            name: safeName,
+            relativePath: safeRel.slice(0, 512),
+            size: raw.size,
+            mimeType: typeof raw.mimeType === 'string' ? raw.mimeType.slice(0, 128) : inferMimeType(safeName),
+            lastModified:
+              typeof raw.lastModified === 'number' && Number.isFinite(raw.lastModified)
+                ? raw.lastModified
+                : Date.now(),
+          });
+        }
         this.remoteFiles = files;
         this.callbacks.onRemoteManifestUpdated(files);
         return true;
@@ -263,19 +312,18 @@ export class VirtualDriveManager {
 
     try {
       const file = local.file;
-      const start = Math.max(0, req.offset || 0);
-      const end = Math.min(file.size, start + (req.length || DEFAULT_PREVIEW_SLICE_SIZE));
+      const reqOffset = typeof req.offset === 'number' && Number.isFinite(req.offset) ? Math.floor(req.offset) : 0;
+      const reqLen =
+        typeof req.length === 'number' && Number.isFinite(req.length) && req.length > 0
+          ? Math.min(Math.floor(req.length), MAX_VFS_SLICE_SIZE)
+          : DEFAULT_PREVIEW_SLICE_SIZE;
+      const start = Math.max(0, Math.min(file.size, reqOffset));
+      const end = Math.min(file.size, start + reqLen);
       const sliceBlob = file.slice(start, end);
       const arrayBuffer = await sliceBlob.arrayBuffer();
 
-      // Convert ArrayBuffer to base64
       const bytes = new Uint8Array(arrayBuffer);
-      let binary = '';
-      const len = bytes.byteLength;
-      for (let i = 0; i < len; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      const dataBase64 = btoa(binary);
+      const dataBase64 = uint8ArrayToBase64(bytes);
 
       const res: VfsSliceResMessage = {
         type: 'VFS_SLICE_RES',
@@ -316,7 +364,7 @@ export class VirtualDriveManager {
       res.mimeType.includes('svg')
     ) {
       try {
-        text = atob(res.dataBase64);
+        text = base64ToUtf8Text(res.dataBase64);
       } catch {
         // Fallback
       }

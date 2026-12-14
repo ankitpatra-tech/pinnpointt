@@ -14,6 +14,7 @@ export interface StripResult {
   file: File;
   stripped: boolean;
   removedBytes: number;
+  failed?: boolean;
 }
 
 /**
@@ -59,6 +60,10 @@ export async function stripImageMetadata(file: File): Promise<StripResult> {
         });
         return { file: cleanFile, stripped: true, removedBytes: stripped.removedBytes };
       }
+      if (stripped.parsedCleanly) {
+        // JPEG parsed cleanly with zero metadata markers present
+        return { file, stripped: false, removedBytes: 0 };
+      }
     }
 
     // Fallback or PNG/WebP: Canvas re-encoding
@@ -71,28 +76,30 @@ export async function stripImageMetadata(file: File): Promise<StripResult> {
       const removedBytes = Math.max(0, file.size - cleanFile.size);
       return { file: cleanFile, stripped: true, removedBytes };
     }
+    return { file, stripped: false, removedBytes: 0, failed: true };
   } catch (err) {
     console.warn('[PrivacyShield] Metadata stripping failed, using original file:', err);
+    return { file, stripped: false, removedBytes: 0, failed: true };
   }
-
-  return { file, stripped: false, removedBytes: 0 };
 }
 
 /**
- * Losslessly strips EXIF/GPS (APP1), Photoshop (APP13), and comment (COM)
- * markers from a JPEG ArrayBuffer without recompressing pixel data.
+ * Losslessly strips EXIF/GPS (APP1), Extended EXIF (APP2), Camera/Maker APP3-APP12,
+ * Photoshop (APP13), APP15, and comment (COM) markers from a JPEG ArrayBuffer
+ * without recompressing pixel data. Preserves APP0 (JFIF) and APP14 (Adobe).
  */
 export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
   buffer: ArrayBuffer;
   stripped: boolean;
   removedBytes: number;
+  parsedCleanly?: boolean;
 } {
   const view = new DataView(inputBuffer);
   const length = inputBuffer.byteLength;
 
   // Must start with SOI marker (0xFF, 0xD8)
   if (length < 4 || view.getUint8(0) !== 0xff || view.getUint8(1) !== 0xd8) {
-    return { buffer: inputBuffer, stripped: false, removedBytes: 0 };
+    return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
   }
 
   const parts: Uint8Array[] = [];
@@ -105,9 +112,10 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
   while (offset < length) {
     if (view.getUint8(offset) !== 0xff) {
       // Non-marker byte before SOS; abort lossless strip and fallback
-      return { buffer: inputBuffer, stripped: false, removedBytes: 0 };
+      return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
     }
 
+    if (offset + 1 >= length) break;
     const marker = view.getUint8(offset + 1);
 
     // SOS (Start of Scan 0xDA) or EOI (0xD9): entropy image data begins.
@@ -126,19 +134,18 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
 
     if (offset + 4 > length) break;
     const segmentLength = view.getUint16(offset + 2, false); // big-endian segment length including length bytes
+    if (segmentLength < 2) {
+      return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
+    }
     const totalSegmentBytes = segmentLength + 2;
 
     if (offset + totalSegmentBytes > length) break;
 
-    // Markers to strip:
-    // 0xE1: APP1 (EXIF, XMP, GPS coordinates)
-    // 0xE2: APP2 (Extended EXIF / FlashPix)
-    // 0xED: APP13 (Photoshop IPTC metadata)
-    // 0xFE: COM (Comment text)
+    // Strip APP1..APP13 (0xE1..0xED), APP15 (0xEF), and COM (0xFE).
+    // Preserve APP0 (0xE0 JFIF) and APP14 (0xEE Adobe color transform).
     const shouldStrip =
-      marker === 0xe1 ||
-      marker === 0xe2 ||
-      marker === 0xed ||
+      (marker >= 0xe1 && marker <= 0xed) ||
+      marker === 0xef ||
       marker === 0xfe;
 
     if (shouldStrip) {
@@ -152,7 +159,7 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
   }
 
   if (!didStrip) {
-    return { buffer: inputBuffer, stripped: false, removedBytes: 0 };
+    return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: true };
   }
 
   // Concatenate cleaned segments
@@ -168,6 +175,7 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
     buffer: cleanBuffer.buffer,
     stripped: true,
     removedBytes,
+    parsedCleanly: true,
   };
 }
 

@@ -1,6 +1,7 @@
 import { stripJpegExifLossless, isMetadataStrippable } from '../src/lib/privacyShield';
 import { detectClipboardContentType, formatClipboardSnippet, isClipboardSyncMessage } from '../src/lib/clipboardSync';
 import { inspectFileSafety, sanitizeFileName } from '../src/lib/safety';
+import { VirtualDriveManager } from '../src/lib/webrtc/virtualDrive';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -104,6 +105,55 @@ assert(inspectFileSafety('clip.mp4', 1024).riskLevel === 'safe', 'Clean video .m
 assert(sanitizeFileName('../../etc/passwd') === '.._.._etc_passwd'.replace(/^\.+/, '') || !sanitizeFileName('../../etc/passwd').includes('/'), 'sanitizeFileName strips slashes');
 assert(sanitizeFileName('..\\.\\secret\u202E.txt\x00') === '_._secret.txt', `Unexpected sanitized name: ${sanitizeFileName('..\\.\\secret\u202E.txt\x00')}`);
 assert(sanitizeFileName('...   ') === 'downloaded-file', 'Empty/dot-only name falls back safely');
+assert(
+  !inspectFileSafety('clip.mp4', 1024).reason.includes('SHA-256'),
+  'Unverified/stream safety assessment must not claim SHA-256 verification',
+);
 console.log('✓ inspectFileSafety & sanitizeFileName triage tests passed');
 
-console.log('\nALL PRIVACY & CLIPBOARD TESTS PASSED!');
+// 7. Malformed JPEG segmentLength guard & APP12 stripping
+const malformedJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x00, 0xff, 0xd9]);
+const malformedRes = stripJpegExifLossless(malformedJpeg.buffer);
+assert(!malformedRes.stripped, 'Malformed JPEG segmentLength < 2 must bail cleanly without stripping');
+
+// 8. VirtualDriveManager UTF-8 slice decode & manifest sanitization
+const vfsSent: unknown[] = [];
+const vfs = new VirtualDriveManager(
+  (d) => vfsSent.push(d),
+  {
+    onRemoteManifestUpdated: (files) => {
+      assert(files.length === 1, 'Expected 1 valid manifest entry');
+      assert(files[0].name === '_hello.txt', `Expected sanitized name, got ${files[0].name}`);
+      assert(files[0].relativePath === 'dir/hello.txt', `Expected sanitized relativePath, got ${files[0].relativePath}`);
+    },
+    onRemoteUnmounted: () => {},
+    onFilePullRequested: () => {},
+  },
+);
+vfs.handleMessage({
+  type: 'VFS_MANIFEST',
+  files: [
+    { id: '1', name: '../hello.txt', relativePath: '../../dir/hello.txt', size: 12, mimeType: 'text/plain', lastModified: 1 },
+    { id: 'bad', name: 'neg.txt', size: -10 },
+  ],
+});
+const utf8Str = 'Café 🚀 日本語';
+const utf8B64 = Buffer.from(utf8Str, 'utf-8').toString('base64');
+const slicePromise = vfs.requestSlice('1', 0, 64);
+const reqId = (vfsSent[0] as { requestId: string }).requestId;
+vfs.handleMessage({
+  type: 'VFS_SLICE_RES',
+  requestId: reqId,
+  fileId: '1',
+  offset: 0,
+  length: Buffer.byteLength(utf8Str),
+  totalSize: Buffer.byteLength(utf8Str),
+  mimeType: 'text/plain',
+  dataBase64: utf8B64,
+});
+void slicePromise.then((res) => {
+  assert(res.text === utf8Str, `Expected UTF-8 text "${utf8Str}", got "${res.text}"`);
+  vfs.cleanup();
+  console.log('✓ VirtualDrive UTF-8 decoding & manifest sanitization passed');
+  console.log('\nALL PRIVACY & CLIPBOARD TESTS PASSED!');
+});

@@ -8,7 +8,7 @@
  */
 
 import http from 'node:http';
-import crypto from 'node:crypto';
+import { hashClientIp } from './clientIp';
 
 export const ALLOWED_TOPICS = [
   'Bug Report',
@@ -22,6 +22,7 @@ export type ContactTopic = (typeof ALLOWED_TOPICS)[number];
 const MAX_MESSAGES_PER_WEEK = 3;
 const WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (604,800,000 ms)
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_CONTACT_RATE_ENTRIES = 10_000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /** Maps SHA-256(ip) -> timestamps (ms) of accepted submissions within WINDOW_MS. */
@@ -39,32 +40,6 @@ const sweepTimer = setInterval(() => {
   }
 }, 60 * 60 * 1000);
 sweepTimer.unref();
-
-function getClientIp(req: http.IncomingMessage): string {
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (typeof cfIp === 'string' && cfIp.trim()) {
-    return cfIp.trim();
-  }
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) {
-    return realIp.trim();
-  }
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[parts.length - 1];
-  }
-  if (Array.isArray(xff) && xff[0]) {
-    const parts = xff[0].split(',').map((s) => s.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[parts.length - 1];
-  }
-  return req.socket.remoteAddress || 'unknown';
-}
-
-function getIpHash(req: http.IncomingMessage): string {
-  const ip = getClientIp(req);
-  return crypto.createHash('sha256').update(ip).digest('hex');
-}
 
 function pruneAndGetTimestamps(ipHash: string, now = Date.now()): number[] {
   const list = submissionHistoryByIpHash.get(ipHash) || [];
@@ -94,6 +69,10 @@ function getRateLimitStatus(ipHash: string, now = Date.now()): {
 
 function recordSubmission(ipHash: string, now = Date.now()): void {
   const valid = pruneAndGetTimestamps(ipHash, now);
+  if (!submissionHistoryByIpHash.has(ipHash) && submissionHistoryByIpHash.size >= MAX_CONTACT_RATE_ENTRIES) {
+    const oldestKey = submissionHistoryByIpHash.keys().next().value;
+    if (oldestKey !== undefined) submissionHistoryByIpHash.delete(oldestKey);
+  }
   valid.push(now);
   submissionHistoryByIpHash.set(ipHash, valid);
 }
@@ -144,6 +123,7 @@ async function dispatchToDiscordWebhook(params: {
 }): Promise<void> {
   const embedPayload = {
     username: 'PinnPointt Alerts',
+    allowed_mentions: { parse: [] },
     embeds: [
       {
         title: `New Feedback: [${params.topic}]`,
@@ -171,6 +151,7 @@ async function dispatchToDiscordWebhook(params: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(embedPayload),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {
@@ -187,17 +168,17 @@ export async function handleContactRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
 ): Promise<boolean> {
-  const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
   const pathname = parsedUrl.pathname;
 
   if (pathname === '/api/contact/status' && req.method === 'GET') {
-    const ipHash = getIpHash(req);
+    const ipHash = hashClientIp(req);
     sendJson(res, 200, getRateLimitStatus(ipHash));
     return true;
   }
 
   if (pathname === '/api/contact' && req.method === 'POST') {
-    const ipHash = getIpHash(req);
+    const ipHash = hashClientIp(req);
     const currentStatus = getRateLimitStatus(ipHash);
 
     let body: Record<string, unknown>;

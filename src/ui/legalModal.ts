@@ -335,7 +335,20 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Release notes from v1.0.1 back through our public beta builds.</p>
+        <p>Release notes from v1.0.2 back through our public beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.0.2</span>
+            <span class="changelog-date">Security Audit Hardening, Server Stability &amp; Streaming Fixes</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Signaling Server &amp; Rate-Limit Hardening:</strong> Fixed a signaling startup compile error, added server TypeScript checking to CI, gated TURN credentials behind active 2-peer rooms, enforced server-side relay bandwidth quotas, and switched IP rate limiting to trusted-proxy + HMAC-SHA256 hashing.</li>
+            <li><strong>WebRTC &amp; Relay Cryptography:</strong> Bound built-in E2E WebSocket relay keys with ECDH + HKDF-SHA256 per room, encrypted serverless Nostr signaling payloads with room passphrases, and added graceful WS relay fallback when custom TURN relays fail.</li>
+            <li><strong>Zero-Stall Streaming &amp; OPFS Cleanup:</strong> Added metadata acknowledgment and deeper out-of-order frame buffering across unordered DataChannels, plus automatic startup cleanup of orphaned OPFS temporary files.</li>
+            <li><strong>Strict CSP, Input Bounds &amp; Modal Accessibility:</strong> Removed inline script allowances from Content Security Policy, added receiver-side 3 MB public relay enforcement, sanitized incoming chat/display names, improved JPEG EXIF marker stripping, and added keyboard focus traps across modals.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
@@ -592,6 +605,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
         void fetch(`${API_BASE_URL}/api/contact/status`, { cache: 'no-store' })
           .then((res) => (res.ok ? (res.json() as Promise<ContactStatusResponse>) : null))
           .then((status) => {
+            if (!formWrap.isConnected) return;
             if (status && typeof status.remaining === 'number') {
               applyRemainingState(status.remaining, status.limit || 3);
               if (status.remaining <= 0) {

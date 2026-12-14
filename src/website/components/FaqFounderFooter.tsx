@@ -213,7 +213,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 PinnPointt connects your browsers directly. Your data travels straight from device to device at full local speed, completely skipping the cloud. There are no tracking scripts, no ads, and no hidden catches.
               </p>
               <p className="m-0">
-                PinnPointt v1.0.1 is free forever and released as MIT open-source software so anyone can inspect the code, self-host with one command, or add their own relay. Thank you for trying it out and sharing it with others.
+                PinnPointt v1.0.2 is free forever and released as MIT open-source software so anyone can inspect the code, self-host with one command, or add their own relay. Thank you for trying it out and sharing it with others.
               </p>
               <div className="wc-founder-signoff mt-4 pt-5 border-t border-white/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[14.5px] font-bold text-white">
                 <span>Ankit Patra, Founder of PinnPointt</span>

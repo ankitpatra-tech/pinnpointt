@@ -231,7 +231,9 @@ function extractCandidateType(candidateStr?: string): string | null {
 
 const CONTROL_CHANNEL_LABEL = 'control';
 const FILE_CHANNEL_LABEL = 'file';
-const WS_RELAY_FALLBACK_MS = 9000;
+const WS_RELAY_FALLBACK_MS = 12000;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const MAX_RELAY_CIPHERTEXT_CHARS = 250_000;
 
 function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x2000;
@@ -730,6 +732,12 @@ export class PeerManager {
           clearTimeout(this.relayPeerLeftTimer);
           this.relayPeerLeftTimer = null;
         }
+        if (Array.isArray(msg.iceServers) && msg.iceServers.length > 0) {
+          this.runtimeTurnServers = msg.iceServers;
+          this.hasTurnConfigured = true;
+        } else if (typeof msg.hasTurn === 'boolean') {
+          this.hasTurnConfigured = Boolean(msg.hasTurn || this.hasBuildTimeTurn());
+        }
         // Avoid tearing down an active relay or WebRTC session if WS signaling reconnected mid-session.
         if (this.isRelayFallbackActive || this.hasNotifiedChannels) {
           return;
@@ -1042,7 +1050,7 @@ export class PeerManager {
       const keyPair = await subtle.generateKey(
         { name: 'ECDH', namedCurve: 'P-256' },
         false,
-        ['deriveKey'],
+        ['deriveKey', 'deriveBits'],
       );
       if (!this.isActiveGeneration(gen)) return;
       this.relayKeyPair = keyPair;
@@ -1073,18 +1081,44 @@ export class PeerManager {
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) return;
 
+    const rpk = this.pendingRemoteRelayKey;
+    if (
+      rpk.kty !== 'EC' ||
+      rpk.crv !== 'P-256' ||
+      typeof rpk.x !== 'string' ||
+      typeof rpk.y !== 'string' ||
+      !BASE64URL_PATTERN.test(rpk.x) ||
+      !BASE64URL_PATTERN.test(rpk.y)
+    ) {
+      return;
+    }
+
     const remotePublic = await subtle.importKey(
       'jwk',
-      this.pendingRemoteRelayKey,
+      { kty: 'EC', crv: 'P-256', x: rpk.x, y: rpk.y },
       { name: 'ECDH', namedCurve: 'P-256' },
       false,
       [],
     );
     if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
 
-    const derivedKey = await subtle.deriveKey(
+    const sharedBits = await subtle.deriveBits(
       { name: 'ECDH', public: remotePublic },
       this.relayKeyPair.privateKey,
+      256,
+    );
+    if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
+
+    const hkdfKey = await subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+    const encoder = new TextEncoder();
+    const derivedKey = await subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: encoder.encode(this.roomCode || 'pinnpointt-room'),
+        info: encoder.encode('pinnpointt-relay-v1'),
+      },
+      hkdfKey,
       { name: 'AES-GCM', length: 256 },
       false,
       ['encrypt', 'decrypt'],
@@ -1111,11 +1145,16 @@ export class PeerManager {
       const plainCopy = new Uint8Array(payload.byteLength);
       plainCopy.set(payload);
       const cipherBuf = await subtle.encrypt({ name: 'AES-GCM', iv }, this.relayAesKey, plainCopy);
+      const dataB64 = bytesToBase64(new Uint8Array(cipherBuf));
+      if (dataB64.length > MAX_RELAY_CIPHERTEXT_CHARS) {
+        onFlushed();
+        throw new Error('Encrypted relay frame exceeds maximum packet size');
+      }
       this.send({
         type: 'relay-packet',
         lane,
         iv: bytesToBase64(iv),
-        data: bytesToBase64(new Uint8Array(cipherBuf)),
+        data: dataB64,
       });
       onFlushed();
     };
@@ -1237,7 +1276,10 @@ export class PeerManager {
       if (now - this.lastRestartRequestedAt < 1000) {
         return;
       }
-      if (!this.hasTurnConfigured && this.adapter?.mode === 'websocket' && this.iceRestartAttempts >= 1) {
+      if (
+        this.adapter?.mode === 'websocket' &&
+        ((!this.hasTurnConfigured && this.iceRestartAttempts >= 1) || this.iceRestartAttempts >= 2)
+      ) {
         void this.activateWsRelayFallback(gen, this.relayOnReady || undefined);
         return;
       }
