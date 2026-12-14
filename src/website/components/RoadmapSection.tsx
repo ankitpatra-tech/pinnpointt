@@ -79,10 +79,10 @@ export const RoadmapSection: React.FC<RoadmapSectionProps> = ({ tier }) => {
             tier={tier}
             className="section-title text-[2.2rem] sm:text-[3.4rem] font-black text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
           >
-            What ships in PinnPointt v1.0.0.
+            What ships in PinnPointt v1.0.1.
           </EditorialHeading>
           <p className="text-[16px] sm:text-[17px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] m-0 max-w-2xl">
-            PinnPointt v1.0.0 is free and open source under the MIT License.
+            PinnPointt v1.0.1 is free and open source under the MIT License.
           </p>
         </div>
 

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { copyTextToClipboard } from '../../lib/clipboardSync';
+import { extractFilesFromDataTransfer } from '../../lib/dropFiles';
 import type { ActiveConnectionType } from '../../lib/webrtc/PeerConnection';
 import type { ChatFeedEntry, TransferItemState } from '../types';
 
@@ -45,7 +46,7 @@ interface ActiveRoomWorkspaceProps {
   onClearUnreadChat: () => void;
   onSendMessage: (text: string) => void;
   onFilesSelected: (files: FileList | File[]) => void;
-  onSendClipboard: () => void;
+  onSendClipboard: () => Promise<boolean>;
   onPauseTransfer: (id: string) => void;
   onResumeTransfer: (id: string) => void;
   onCancelTransfer: (id: string) => void;
@@ -181,10 +182,12 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 };
   const iconTransition = { type: 'spring' as const, duration: 0.18, bounce: 0 };
 
-  const handleClipboardSyncClick = () => {
-    onSendClipboard();
-    setSyncedClipboard(true);
-    setTimeout(() => setSyncedClipboard(false), 1500);
+  const handleClipboardSyncClick = async () => {
+    const ok = await onSendClipboard();
+    if (ok) {
+      setSyncedClipboard(true);
+      setTimeout(() => setSyncedClipboard(false), 1500);
+    }
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -221,7 +224,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
     [transfers],
   );
   const downloadableCount = useMemo(
-    () => visibleTransfers.filter((t) => t.status === 'completed' && t.hasDownload && !t.isBlockedHash && t.riskLevel !== 'warning').length,
+    () => visibleTransfers.filter((t) => t.status === 'completed' && t.hasDownload && !t.isBlockedHash && t.riskLevel === 'safe').length,
     [visibleTransfers],
   );
   const hasConversationalEntries = useMemo(
@@ -318,10 +321,21 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   }, [chatEntries]);
 
   useEffect(() => {
-    if (mobileTab === 'chat' && unreadChatCount > 0) {
+    if (unreadChatCount === 0) return;
+    if (mobileTab === 'chat' || window.innerWidth >= 1024) {
       onClearUnreadChat();
     }
   }, [mobileTab, onClearUnreadChat, unreadChatCount]);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth >= 1024 && unreadChatCount > 0) {
+        onClearUnreadChat();
+      }
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, [onClearUnreadChat, unreadChatCount]);
 
   const handleChatScroll = () => {
     const feed = chatFeedRef.current;
@@ -384,7 +398,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
       animate={{ opacity: 1, scale: 1 }}
       exit={tier === 'full' && !reduceMotion ? { opacity: 0, scale: 0.99 } : undefined}
       transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-      className="w-full h-[calc(100dvh-3.5rem)] flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 lg:p-4 overflow-hidden bg-[#F1F2F4] dark:bg-[#0B0C10]"
+      className="w-full flex-1 min-h-0 h-full flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 lg:p-4 overflow-hidden bg-[#F1F2F4] dark:bg-[#0B0C10]"
     >
       {/* Hidden File & Folder Inputs */}
       <input
@@ -497,9 +511,12 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         }}
         onDrop={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           paneDragCounterRef.current = 0;
           setPaneDragOver(false);
-          if (e.dataTransfer?.files?.length) onFilesSelected(e.dataTransfer.files);
+          void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
+            if (dropped.length > 0) onFilesSelected(dropped);
+          });
         }}
         className={`lg:col-span-7 flex-1 min-h-0 flex-col overflow-hidden bg-[#F8F9FA] dark:bg-[#12141A] border-0 lg:border border-neutral-200 dark:border-white/[0.07] rounded-none lg:rounded-2xl shadow-xs dark:shadow-none ${
           mobileTab === 'transfers' ? 'flex' : 'hidden lg:flex'
@@ -705,7 +722,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                 {visibleTransfers.map((item) => {
                   const pct =
                     item.bytesTotal > 0 ? Math.min(100, Math.round((item.bytesSent / item.bytesTotal) * 100)) : 0;
-                  const showWarning = !item.isMine && item.status === 'completed' && (item.riskLevel === 'warning' || item.isBlockedHash);
+                  const showWarning = !item.isMine && item.status === 'completed' && (item.riskLevel === 'warning' || item.riskLevel === 'danger' || item.isBlockedHash);
 
                   return (
                     <motion.div
@@ -743,9 +760,15 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                   ? item.isMine
                                     ? 'Sent'
                                     : 'Received'
-                                  : item.isMine
-                                    ? 'Sending'
-                                    : 'Receiving'}
+                                  : item.status === 'paused'
+                                    ? 'Paused'
+                                    : item.status === 'cancelled'
+                                      ? 'Cancelled'
+                                      : item.status === 'error'
+                                        ? 'Failed'
+                                        : item.isMine
+                                          ? 'Sending'
+                                          : 'Receiving'}
                               </span>
                             </div>
 
@@ -823,18 +846,40 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                             </>
                           )}
 
+                          {(item.status === 'cancelled' || item.status === 'error') && (
+                            <button
+                              type="button"
+                              onClick={() => onDismissTransfer(item.id)}
+                              aria-label={`Dismiss ${item.fileName}`}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/15 px-3 py-1.5 min-h-[36px] text-[12px] font-semibold text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                            >
+                              <X size={12} aria-hidden="true" />
+                              <span>Dismiss</span>
+                            </button>
+                          )}
+
                           {item.status === 'completed' && !showWarning && (
                             <div className="feed-file-done flex items-center gap-2.5">
                               <span
                                 className="feed-file-verified inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#52555C] dark:text-[#A1A3AA]"
-                                title="SHA-256 verified identical"
+                                title={
+                                  item.fileSize > 32 * 1024 * 1024
+                                    ? 'Byte size integrity verified'
+                                    : 'SHA-256 verified identical'
+                                }
                               >
                                 <span
                                   style={{ backgroundColor: 'var(--ds-success)' }}
                                   className="w-1.5 h-1.5 rounded-full shrink-0"
                                   aria-hidden="true"
                                 />
-                                <span>Verified safe</span>
+                                <span>
+                                  {item.isMine
+                                    ? 'Delivered'
+                                    : item.fileSize > 32 * 1024 * 1024
+                                      ? 'Verified intact'
+                                      : 'Verified safe'}
+                                </span>
                               </span>
 
                               {item.isDirectDiskSave ? (
@@ -1043,7 +1088,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className="clipboard-type-badge inline-flex items-center gap-1 font-mono-data text-[10.5px] font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
                           <Clipboard size={11} aria-hidden="true" />
-                          <span>Clipboard · {item.type.toUpperCase()}</span>
+                          <span>Clipboard · {(item.type || 'text').toUpperCase()}</span>
                         </span>
                         <span className="font-mono-data text-[10.5px] text-neutral-500 dark:text-neutral-400">
                           {formatClock(item.timestamp)}
@@ -1135,7 +1180,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                   : 'bg-neutral-50 dark:bg-[#12141A] border-neutral-200 dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100'
                               }`}
                             >
-                              <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                 <span
                                   className={`font-mono-data text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0 ${
                                     isMine
@@ -1145,7 +1190,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                 >
                                   Link
                                 </span>
-                                <span className="font-mono-data truncate text-[11.5px] font-semibold max-w-[140px]">
+                                <span className="font-mono-data truncate text-[11.5px] font-semibold min-w-0 flex-1">
                                   {url.replace(/^https?:\/\//, '')}
                                 </span>
                               </div>
@@ -1311,6 +1356,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
             <textarea
               ref={textareaRef}
               rows={1}
+              maxLength={50000}
               value={composerValue}
               onChange={handleTextareaChange}
               onKeyDown={handleTextareaKeyDown}

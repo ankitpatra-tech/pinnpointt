@@ -39,6 +39,8 @@ interface PairingLobbyProps {
   ) => Promise<void>;
   onStopScanner: () => void;
   extractRoomCode: (input: string) => string | null;
+  queuedFiles?: File[];
+  onRemoveQueuedFile?: (index: number) => void;
 }
 
 export const PairingLobby: React.FC<PairingLobbyProps> = ({
@@ -62,6 +64,8 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
   onStartScanner,
   onStopScanner,
   extractRoomCode,
+  queuedFiles = [],
+  onRemoveQueuedFile,
 }) => {
   const reduceMotion = useReducedMotion();
   const [lobbyMode, setLobbyMode] = useState<'host' | 'join'>(initialTab);
@@ -180,12 +184,12 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
     // Handle multi-character typing or paste directly inside a single slot
     if (cleaned.length > 1) {
       const extracted = extractRoomCode(raw) || cleaned.slice(0, 6);
-      const next = [...slots];
-      for (let i = 0; i < 6; i++) {
-        next[i] = extracted[i] || next[i] || '';
+      const next = ['', '', '', '', '', ''];
+      for (let i = 0; i < Math.min(6, extracted.length); i++) {
+        next[i] = extracted[i];
       }
       setSlots(next);
-      const targetIdx = Math.min(5, extracted.length);
+      const targetIdx = Math.min(5, Math.max(0, extracted.length - 1));
       slotRefs.current[targetIdx]?.focus();
       return;
     }
@@ -241,21 +245,29 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
     setJoinError(null);
     setScannerOpen(true);
     setScannerHint('Requesting camera access...');
-    setTimeout(() => {
-      if (!scannerVideoRef.current) return;
-      void onStartScanner(
-        scannerVideoRef.current,
-        (code) => {
-          setScannerOpen(false);
-          onJoinRoom(code);
-        },
-        (msg) => {
-          setScannerOpen(false);
-          setJoinError(msg);
-        },
-      );
-      setScannerHint('Point camera at the QR code on the other device.');
-    }, 60);
+    let attempts = 0;
+    const attachWhenMounted = () => {
+      if (scannerVideoRef.current) {
+        void onStartScanner(
+          scannerVideoRef.current,
+          (code) => {
+            setScannerOpen(false);
+            onJoinRoom(code);
+          },
+          (msg) => {
+            setScannerOpen(false);
+            setJoinError(msg);
+          },
+        );
+        setScannerHint('Point camera at the QR code on the other device.');
+        return;
+      }
+      if (attempts < 15) {
+        attempts += 1;
+        requestAnimationFrame(attachWhenMounted);
+      }
+    };
+    requestAnimationFrame(attachWhenMounted);
   };
 
   // Removed duplicate closeScanner helper (now memoized above for Escape handler)
@@ -528,12 +540,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                 <div className="qr-canvas-wrap bg-white rounded-xl p-3 flex items-center justify-center shadow-xs min-w-[196px] min-h-[196px]">
                   {roomCode ? (
                     <canvas
-                      ref={(node) => {
-                        qrCanvasRef.current = node;
-                        if (node && roomCode) {
-                          onRenderQr(node, roomCode);
-                        }
-                      }}
+                      ref={qrCanvasRef}
                       width={180}
                       height={180}
                       aria-label="Room QR code"
@@ -624,6 +631,34 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                 <PinnPointtLogo size={20} isConnecting />
                 <span>Waiting for your other device to scan or enter the code.</span>
               </div>
+
+              {queuedFiles.length > 0 && (
+                <div className="w-full mt-4 pt-3 border-t border-[#E8E6DF] dark:border-white/10 text-left">
+                  <div className="font-mono-data text-[11px] font-semibold uppercase tracking-wider text-[#52555C] dark:text-[#A1A3AA] mb-2">
+                    Ready to send on connect ({queuedFiles.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {queuedFiles.map((file, idx) => (
+                      <span
+                        key={`${file.name}-${idx}`}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/12 px-2.5 py-1 text-[12px] font-medium text-[#111214] dark:text-[#F5F4F0] max-w-full"
+                      >
+                        <span className="truncate max-w-[180px]">{file.name}</span>
+                        {onRemoveQueuedFile && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveQueuedFile(idx)}
+                            aria-label={`Remove ${file.name}`}
+                            className="text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-white bg-transparent border-0 p-0 cursor-pointer text-[12px] leading-none"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </motion.div>
           ) : (
             <motion.form

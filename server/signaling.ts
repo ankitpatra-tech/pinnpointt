@@ -37,6 +37,14 @@ interface IncomingMessage {
 }
 
 const MAX_RELAY_PACKET_CHARS = 262_144; // 256 KB ceiling per encrypted relay frame
+const MAX_WS_PAYLOAD_BYTES = 384 * 1024; // 384 KB WebSocket frame cap to prevent OOM
+const MAX_SDP_CHARS = 65_536;
+const MAX_ACTIVE_ROOMS = 5000;
+const RATE_WINDOW_MS = 60_000;
+const MAX_ROOM_CREATES_PER_MINUTE = 30;
+const MAX_ROOM_JOINS_PER_MINUTE = 40;
+const MAX_WS_CONNS_PER_IP = 25;
+const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,12}$/;
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -45,7 +53,7 @@ const MAX_RELAY_PACKET_CHARS = 262_144; // 256 KB ceiling per encrypted relay fr
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.0.0';
+const SERVER_VERSION = 'v1.0.1';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -156,7 +164,8 @@ async function handleTurnRequest(req: http.IncomingMessage, res: http.ServerResp
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
     });
-    res.end(JSON.stringify({ iceServers: payload.iceServers, hasTurn: payload.hasTurn }));
+    // Never expose raw TURN credentials over unauthenticated HTTP GET; only report availability.
+    res.end(JSON.stringify({ hasTurn: payload.hasTurn }));
     return true;
   }
   return false;
@@ -170,6 +179,59 @@ const rooms = new Map<string, Room>();
 
 /** Maps each WebSocket to the room code it belongs to. */
 const peerRooms = new Map<WebSocket, string>();
+/** Maps each WebSocket to its client IP hash for abuse throttling. */
+const peerIpHashes = new Map<WebSocket, string>();
+/** Active WebSocket connection count per hashed IP. */
+const activeConnsByIp = new Map<string, number>();
+/** Sliding-window timestamps of room creations and joins per hashed IP. */
+const roomCreateRateMap = new Map<string, number[]>();
+const roomJoinRateMap = new Map<string, number[]>();
+
+function extractClientIp(req: http.IncomingMessage): string {
+  const xRealIp = req.headers['x-real-ip'];
+  if (typeof xRealIp === 'string' && xRealIp.trim()) return xRealIp.trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function isRateLimited(
+  map: Map<string, number[]>,
+  ipHash: string,
+  limit: number,
+  windowMs = RATE_WINDOW_MS,
+  now = Date.now(),
+): boolean {
+  const recent = (map.get(ipHash) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= limit) {
+    map.set(ipHash, recent);
+    return true;
+  }
+  recent.push(now);
+  map.set(ipHash, recent);
+  return false;
+}
+
+function sweepRateMap(map: Map<string, number[]>, windowMs = RATE_WINDOW_MS, now = Date.now()): void {
+  for (const [key, timestamps] of map) {
+    const valid = timestamps.filter((ts) => now - ts < windowMs);
+    if (valid.length === 0) {
+      map.delete(key);
+    } else {
+      map.set(key, valid);
+    }
+  }
+}
+
+const rateSweepTimer = setInterval(() => {
+  const now = Date.now();
+  sweepRateMap(roomCreateRateMap, RATE_WINDOW_MS, now);
+  sweepRateMap(roomJoinRateMap, RATE_WINDOW_MS, now);
+}, 10 * 60_000);
+rateSweepTimer.unref();
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -288,8 +350,19 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
 
     case 'create': {
       const code = normalizeRoomCode(msg.room);
-      if (!code) {
-        sendJSON(ws, { type: 'error', message: 'Missing room code' });
+      if (!code || !ROOM_CODE_PATTERN.test(code)) {
+        sendJSON(ws, { type: 'error', message: 'Invalid room code' });
+        return;
+      }
+      const ipHash = peerIpHashes.get(ws) || 'unknown';
+      if (isRateLimited(roomJoinRateMap, ipHash, MAX_ROOM_JOINS_PER_MINUTE)) {
+        sendJSON(ws, { type: 'error', message: 'Too many join attempts. Please wait a moment and try again.' });
+        return;
+      }
+
+      const ipHash = peerIpHashes.get(ws) || 'unknown';
+      if (isRateLimited(roomCreateRateMap, ipHash, MAX_ROOM_CREATES_PER_MINUTE)) {
+        sendJSON(ws, { type: 'error', message: 'Too many room requests. Please wait a moment and try again.' });
         return;
       }
 
@@ -300,22 +373,15 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
           // Re-claiming an empty or own room (e.g. after mobile background/network reconnect)
           clearTimeout(existing.expiryTimer);
           rooms.delete(code);
-        } else if (existing.peers.length < MAX_PEERS_PER_ROOM) {
-          // Edge case: peer arrived just ahead of host re-registration
-          existing.peers.unshift(ws);
-          peerRooms.set(ws, code);
-          resetRoomExpiry(code);
-          log(`Room ${code} re-linked with waiting peer (total peers: ${existing.peers.length})`);
-          const turn = await resolveServerTurnServers();
-          sendJSON(ws, { type: 'room-created', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
-          for (const peer of existing.peers) {
-            sendJSON(peer, { type: 'peer-joined', room: code });
-          }
-          return;
         } else {
           sendJSON(ws, { type: 'error', message: 'Room already exists' });
           return;
         }
+      }
+
+      if (rooms.size >= MAX_ACTIVE_ROOMS) {
+        sendJSON(ws, { type: 'error', message: 'Server room capacity reached. Please try again shortly.' });
+        return;
       }
 
       const expiryTimer = setTimeout(() => {
@@ -334,8 +400,13 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
 
     case 'join': {
       const code = normalizeRoomCode(msg.room);
-      if (!code) {
-        sendJSON(ws, { type: 'error', message: 'Missing room code' });
+      if (!code || !ROOM_CODE_PATTERN.test(code)) {
+        sendJSON(ws, { type: 'error', message: 'Invalid room code' });
+        return;
+      }
+      const ipHash = peerIpHashes.get(ws) || 'unknown';
+      if (isRateLimited(roomJoinRateMap, ipHash, MAX_ROOM_JOINS_PER_MINUTE)) {
+        sendJSON(ws, { type: 'error', message: 'Too many join attempts. Please wait a moment and try again.' });
         return;
       }
       const room = rooms.get(code);
@@ -386,6 +457,10 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
     // --- Signaling relay --------------------------------------------------
 
     case 'offer': {
+      if (typeof msg.sdp !== 'string' || msg.sdp.length === 0 || msg.sdp.length > MAX_SDP_CHARS) {
+        sendJSON(ws, { type: 'error', message: 'Invalid SDP offer' });
+        return;
+      }
       const code = peerRooms.get(ws);
       if (!code) {
         sendJSON(ws, { type: 'error', message: 'Not in a room' });
@@ -403,6 +478,10 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
     }
 
     case 'answer': {
+      if (typeof msg.sdp !== 'string' || msg.sdp.length === 0 || msg.sdp.length > MAX_SDP_CHARS) {
+        sendJSON(ws, { type: 'error', message: 'Invalid SDP answer' });
+        return;
+      }
       const code = peerRooms.get(ws);
       if (!code) {
         sendJSON(ws, { type: 'error', message: 'Not in a room' });
@@ -420,6 +499,10 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
     }
 
     case 'ice-candidate': {
+      if (!msg.candidate || typeof msg.candidate !== 'object' || Array.isArray(msg.candidate)) {
+        sendJSON(ws, { type: 'error', message: 'Invalid ICE candidate' });
+        return;
+      }
       const code = peerRooms.get(ws);
       if (!code) {
         sendJSON(ws, { type: 'error', message: 'Not in a room' });
@@ -454,6 +537,18 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
     }
 
     case 'relay-kex': {
+      const pk = msg.publicKey;
+      if (
+        !pk ||
+        typeof pk !== 'object' ||
+        pk.kty !== 'EC' ||
+        pk.crv !== 'P-256' ||
+        typeof pk.x !== 'string' ||
+        typeof pk.y !== 'string'
+      ) {
+        sendJSON(ws, { type: 'error', message: 'Invalid relay key exchange payload' });
+        return;
+      }
       const code = peerRooms.get(ws);
       if (!code) {
         sendJSON(ws, { type: 'error', message: 'Not in a room' });
@@ -464,8 +559,8 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       resetRoomExpiry(code);
 
       const other = getOtherPeer(room, ws);
-      if (other && msg.publicKey) {
-        sendJSON(other, { type: 'relay-kex', publicKey: msg.publicKey });
+      if (other) {
+        sendJSON(other, { type: 'relay-kex', publicKey: pk });
       }
       break;
     }
@@ -525,13 +620,44 @@ const MIME_TYPES: Record<string, string> = {
 
 const distDir = path.resolve(process.cwd(), 'dist');
 
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "connect-src 'self' ws: wss: https:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function applySecurityHeaders(res: http.ServerResponse): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  res.setHeader('Content-Security-Policy', CSP_POLICY);
+}
+
 function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): boolean {
   if (!fs.existsSync(distDir)) {
     return false;
   }
 
-  const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  let pathname = decodeURIComponent(parsedUrl.pathname);
+  let parsedUrl: URL;
+  let pathname: string;
+  try {
+    parsedUrl = new URL(req.url ?? '/', 'http://localhost');
+    pathname = decodeURIComponent(parsedUrl.pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return true;
+  }
 
   // If someone opens deep-link /?room=123456, redirect to /app?room=123456
   if (pathname === '/' && parsedUrl.searchParams.has('room')) {
@@ -549,10 +675,11 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
     pathname = '/index.html';
   }
 
-  const filePath = path.join(distDir, pathname);
+  const relativePath = pathname.replace(/^\/+/, '');
+  const filePath = path.resolve(distDir, relativePath);
 
-  // Security: prevent directory traversal
-  if (!filePath.startsWith(distDir)) {
+  // Security: prevent directory traversal including sibling prefix bypasses
+  if (filePath !== distDir && !filePath.startsWith(distDir + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return true;
@@ -589,9 +716,27 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
 }
 
 const server = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  applySecurityHeaders(res);
+
+  const reqPathname = (req.url ?? '/').split('?')[0];
+  if (reqPathname.startsWith('/api/')) {
+    const allowedOrigins = (process.env['ALLOWED_ORIGINS'] || '*')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const reqOrigin = req.headers.origin;
+    const corsOrigin = allowedOrigins.includes('*')
+      ? '*'
+      : reqOrigin && allowedOrigins.includes(reqOrigin)
+        ? reqOrigin
+        : allowedOrigins[0] || '';
+    if (corsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -606,31 +751,31 @@ const server = http.createServer(async (req, res) => {
     if (await handleContactRequest(req, res)) {
       return;
     }
+
+    if (reqPathname === '/health' || reqPathname === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          status: 'healthy',
+          service: 'pinnpointt',
+          version: SERVER_VERSION,
+          appVersion: '1.0.1',
+          activeRooms: rooms.size,
+          uptimeSeconds: Math.floor(process.uptime()),
+        })
+      );
+      return;
+    }
+
+    if (serveStaticFile(req, res)) {
+      return;
+    }
   } catch (err) {
-    console.error('[Contact API] Unexpected handler error:', err);
+    console.error('[Server] Unexpected request error:', err);
     if (!res.headersSent) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Internal server error' }));
     }
-    return;
-  }
-
-  if (req.url === '/health' || req.url === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(
-      JSON.stringify({
-        status: 'healthy',
-        service: 'pinnpointt',
-        version: SERVER_VERSION,
-        appVersion: '0.8.0-beta',
-        activeRooms: rooms.size,
-        uptimeSeconds: Math.floor(process.uptime()),
-      })
-    );
-    return;
-  }
-
-  if (serveStaticFile(req, res)) {
     return;
   }
 
@@ -641,7 +786,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.0.0',
+        version: '1.0.1',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -657,10 +802,32 @@ interface AliveWebSocket extends WebSocket {
   isAlive?: boolean;
 }
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
-wss.on('connection', (ws: AliveWebSocket) => {
+wss.on('connection', (ws: AliveWebSocket, req: http.IncomingMessage) => {
+  const ipHash = crypto.createHash('sha256').update(extractClientIp(req)).digest('hex');
+
+  const allowedWsOrigins = (process.env['ALLOWED_WS_ORIGINS'] || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (allowedWsOrigins.length > 0) {
+    const reqOrigin = req.headers.origin || '';
+    if (!allowedWsOrigins.includes(reqOrigin)) {
+      ws.close(1008, 'Origin not allowed');
+      return;
+    }
+  }
+
+  const currentConns = activeConnsByIp.get(ipHash) || 0;
+  if (currentConns >= MAX_WS_CONNS_PER_IP) {
+    ws.close(1008, 'Too many concurrent connections');
+    return;
+  }
+  activeConnsByIp.set(ipHash, currentConns + 1);
+
   ws.isAlive = true;
+  peerIpHashes.set(ws, ipHash);
   void resolveServerTurnServers();
 
   ws.on('pong', () => {
@@ -672,13 +839,22 @@ wss.on('connection', (ws: AliveWebSocket) => {
     void handleMessage(ws, data.toString('utf-8'));
   });
 
-  ws.on('close', () => {
+  let cleanedUpConn = false;
+  const releaseConn = () => {
+    if (cleanedUpConn) return;
+    cleanedUpConn = true;
+    peerIpHashes.delete(ws);
+    const count = activeConnsByIp.get(ipHash) || 0;
+    if (count <= 1) {
+      activeConnsByIp.delete(ipHash);
+    } else {
+      activeConnsByIp.set(ipHash, count - 1);
+    }
     removePeer(ws);
-  });
+  };
 
-  ws.on('error', () => {
-    removePeer(ws);
-  });
+  ws.on('close', releaseConn);
+  ws.on('error', releaseConn);
 });
 
 // Periodic ping-pong heartbeat to keep connections active through cloud proxies (Render, Cloudflare, AWS)
@@ -711,13 +887,14 @@ server.listen(PORT, '0.0.0.0', () => {
   // -------------------------------------------------------------------------
   // Render Free-Tier Auto Keep-Alive (Prevents 15-Minute Inactivity Sleep)
   // -------------------------------------------------------------------------
+  let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
   const externalUrl = process.env['RENDER_EXTERNAL_URL'] || process.env['KEEP_ALIVE_URL'];
   if (externalUrl) {
     const pingIntervalMs = 12 * 60 * 1000; // 12 minutes (safely inside Render's 15-min idle window)
     const cleanUrl = externalUrl.replace(/\/+$/, '');
     log(`[Keep-Alive] Armed automatic keep-alive for ${cleanUrl}/health every 12 minutes`);
 
-    setInterval(async () => {
+    keepAliveTimer = setInterval(async () => {
       try {
         const res = await fetch(`${cleanUrl}/health`);
         log(`[Keep-Alive] Heartbeat ping dispatched to ${cleanUrl}/health — Status: ${res.status}`);
@@ -726,4 +903,25 @@ server.listen(PORT, '0.0.0.0', () => {
       }
     }, pingIntervalMs);
   }
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log(`Received ${signal}; shutting down signaling server cleanly...`);
+    clearInterval(heartbeatTimer);
+    if (keepAliveTimer) clearInterval(keepAliveTimer);
+    for (const code of Array.from(rooms.keys())) {
+      destroyRoom(code);
+    }
+    wss.close(() => {
+      server.close(() => {
+        process.exit(0);
+      });
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 });

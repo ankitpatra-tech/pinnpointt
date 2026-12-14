@@ -41,7 +41,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
 
   const [logoHovered, setLogoHovered] = useState(false);
   const [copiedHeaderCode, setCopiedHeaderCode] = useState(false);
-  const [confirmLeaveHref, setConfirmLeaveHref] = useState<string | null>(null);
+  const [confirmLeaveTarget, setConfirmLeaveTarget] = useState<'home' | 'leave' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
   const stayInRoomBtnRef = useRef<HTMLButtonElement>(null);
@@ -58,16 +58,16 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
   }, [engine.state]);
 
   useEffect(() => {
-    if (!confirmLeaveHref) return;
+    if (!confirmLeaveTarget) return;
     stayInRoomBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setConfirmLeaveHref(null);
+        setConfirmLeaveTarget(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmLeaveHref]);
+  }, [confirmLeaveTarget]);
 
   const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 };
   const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 };
@@ -93,14 +93,24 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
   const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (hasActiveTransfer) {
       e.preventDefault();
-      setConfirmLeaveHref('/');
+      setConfirmLeaveTarget('home');
     }
+  };
+
+  const handleLeaveRoomClick = () => {
+    if (hasActiveTransfer) {
+      setConfirmLeaveTarget('leave');
+      return;
+    }
+    engine.leaveRoom();
   };
 
   return (
     <div
       data-performance-tier={tier}
-      className="min-h-screen flex flex-col bg-[#FAF9F5] dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]"
+      className={`${
+        engine.state === 'connected' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+      } flex flex-col bg-[#FAF9F5] dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]`}
     >
       {/* Full-Width Top Workspace Bar (h-14, mathematically centered 3-column grid when connected) */}
       <header className="sticky top-0 z-50 h-14 w-full backdrop-blur-md bg-white/90 dark:bg-[#0E0F12]/90 border-b border-[#E8E6DF] dark:border-white/10">
@@ -284,7 +294,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             {engine.state === 'connected' && (
               <motion.button
                 type="button"
-                onClick={engine.leaveRoom}
+                onClick={handleLeaveRoomClick}
                 whileTap={{ scale: 0.97 }}
                 transition={{ duration: 0.15, ease: 'easeOut' }}
                 title="Leave room"
@@ -348,7 +358,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
       )}
 
       {/* Main Content: Pairing Lobby <-> Connected Workspace */}
-      <main className="flex-1 flex flex-col">
+      <main className="flex-1 min-h-0 flex flex-col">
         <Suspense
           fallback={
             <div className="flex-1 flex items-center justify-center p-8" aria-busy="true">
@@ -407,6 +417,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                   onStartScanner={engine.startScanner}
                   onStopScanner={engine.stopScanner}
                   extractRoomCode={engine.extractRoomCode}
+                  queuedFiles={engine.queuedFiles}
+                  onRemoveQueuedFile={engine.removeQueuedFile}
                 />
 
               {/* Compact Editorial App Footer */}
@@ -415,7 +427,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                   <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
                     <span className="footer-credit">Developed by Ankit Patra for the community</span>
                     <span aria-hidden="true">·</span>
-                    <span className="footer-version font-mono-data">v1.0.0</span>
+                    <span className="footer-version font-mono-data">v1.0.1</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4">
@@ -487,7 +499,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
 
       {/* Active Transfer Leave Confirmation Dialog */}
       <AnimatePresence>
-        {confirmLeaveHref && (
+        {confirmLeaveTarget && (
           <motion.div
             role="dialog"
             aria-modal="true"
@@ -496,7 +508,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
-            onClick={() => setConfirmLeaveHref(null)}
+            onClick={() => setConfirmLeaveTarget(null)}
             className="fixed inset-0 z-[9995] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
           >
             <motion.div
@@ -511,24 +523,37 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                 Leave during active transfer?
               </h2>
               <p className="text-[14px] text-[#52555C] dark:text-[#A1A3AA] m-0 mb-5 leading-relaxed">
-                A file is still streaming to {engine.peerUsername}. Leaving this page stops the direct browser transfer immediately.
+                A file is still streaming to {engine.peerUsername}. Leaving this room stops the direct browser transfer immediately.
               </p>
               <div className="flex items-center justify-end gap-3">
                 <motion.button
                   ref={stayInRoomBtnRef}
                   type="button"
                   whileTap={{ scale: 0.97 }}
-                  onClick={() => setConfirmLeaveHref(null)}
+                  onClick={() => setConfirmLeaveTarget(null)}
                   className="rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/15 px-4 py-2 text-[13px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                 >
                   Stay in room
                 </motion.button>
-                <a
-                  href={confirmLeaveHref}
-                  className="rounded-full bg-[#FF4F00] hover:bg-[#FF5E1A] text-[#111214] px-4 py-2 text-[13px] font-bold no-underline transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] focus-visible:ring-offset-2"
-                >
-                  Leave anyway
-                </a>
+                {confirmLeaveTarget === 'home' ? (
+                  <a
+                    href="/"
+                    className="rounded-full bg-[#FF4F00] hover:bg-[#FF5E1A] text-[#111214] px-4 py-2 text-[13px] font-bold no-underline transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] focus-visible:ring-offset-2"
+                  >
+                    Leave anyway
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmLeaveTarget(null);
+                      engine.leaveRoom();
+                    }}
+                    className="rounded-full bg-[#FF4F00] hover:bg-[#FF5E1A] text-[#111214] px-4 py-2 text-[13px] font-bold border-0 cursor-pointer transition-[background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] focus-visible:ring-offset-2"
+                  >
+                    Leave anyway
+                  </button>
+                )}
               </div>
             </motion.div>
           </motion.div>

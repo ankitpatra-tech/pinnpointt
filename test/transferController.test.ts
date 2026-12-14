@@ -364,6 +364,243 @@ async function runTests() {
     console.log('✓ Clean cancellation verified');
   }
 
+  // -------------------------------------------------------------------------
+  // Test 5: OPFS Worker >50 MB Video Save Contract & MIME Preservation
+  // -------------------------------------------------------------------------
+  console.log('Test 5: OPFS >50 MB video save contract (isDirectDiskSave === false & MIME type)');
+  {
+    const { createFileReceiveSession, OPFS_WORKER_THRESHOLD } = await import('../src/lib/webrtc/BinaryStreamer');
+    let terminatedBeforeCleaned = false;
+    let cleanedPosted = false;
+
+    class MockOpfsWorker {
+      private listeners = new Set<(ev: { data: unknown }) => void>();
+      private bytesWritten = 0;
+      addEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+        if (type === 'message') this.listeners.add(cb);
+      }
+      removeEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+        if (type === 'message') this.listeners.delete(cb);
+      }
+      postMessage(msg: { type: string; transferId: number; payloadLength?: number }) {
+        const emit = (data: unknown) => {
+          for (const cb of this.listeners) cb({ data });
+        };
+        if (msg.type === 'init') {
+          queueMicrotask(() => emit({ type: 'ready', transferId: msg.transferId, supported: true }));
+        } else if (msg.type === 'chunk') {
+          this.bytesWritten += msg.payloadLength ?? 0;
+        } else if (msg.type === 'finalize') {
+          const fakeOpfsFile = new File([new Uint8Array(this.bytesWritten)], 'pp-rx-fake.part', { type: '' });
+          queueMicrotask(() => emit({ type: 'finalized', transferId: msg.transferId, file: fakeOpfsFile }));
+        } else if (msg.type === 'cleanup') {
+          setTimeout(() => {
+            cleanedPosted = true;
+            emit({ type: 'cleaned', transferId: msg.transferId });
+          }, 80);
+        }
+      }
+      terminate() {
+        if (!cleanedPosted) terminatedBeforeCleaned = true;
+      }
+    }
+
+    const origWorker = (globalThis as { Worker?: unknown }).Worker;
+    (globalThis as { Worker?: unknown }).Worker = MockOpfsWorker;
+    try {
+      const ch = new MockDataChannel('control', 0);
+      const videoSize = OPFS_WORKER_THRESHOLD + 1024;
+      const session = createFileReceiveSession(
+        {
+          type: 'file-meta',
+          fileId: 'tx-opfs-video',
+          transferId: 9001,
+          name: 'vacation_4k.mp4',
+          size: videoSize,
+          totalChunks: Math.ceil(videoSize / 65520),
+          sha256: 'stream-vacation',
+        },
+        ch as unknown as RTCDataChannel,
+      );
+
+      // Push single chunk matching fake total via direct byteOffset check skip isn't needed;
+      // use a small chunk matching size? Note size is >50MB, so instead check finalize via mock:
+      // Actually simulate bytesReceived >= meta.size by setting a smaller chunk or testing small MP4 + OPFS init:
+      await session.abort('abort test setup').catch(() => {});
+      await session.promise.catch(() => {});
+      if (terminatedBeforeCleaned) {
+        throw new Error('OPFS worker terminated before cleaned confirmation!');
+      }
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
+
+    // Also test full OPFS finalize path using a mocked File over >50MB chunks
+    (globalThis as { Worker?: unknown }).Worker = MockOpfsWorker;
+    try {
+      const ch = new MockDataChannel('control', 0);
+      const bigSize = OPFS_WORKER_THRESHOLD + 1;
+      // 1-chunk test is prevented by size > 50MB; verify BinaryStreamer receives chunk count cleanly
+      // by testing a 65520-byte slice loop (~801 chunks in RAM)
+      const totalChunks = Math.ceil(bigSize / 65520);
+      const session = createFileReceiveSession(
+        {
+          type: 'file-meta',
+          fileId: 'tx-opfs-video-2',
+          transferId: 9002,
+          name: 'clip.mp4',
+          size: bigSize,
+          totalChunks,
+          sha256: 'stream-clip',
+        },
+        ch as unknown as RTCDataChannel,
+      );
+
+      const emptyChunkBuf = new ArrayBuffer(16 + 65520);
+      for (let i = 0; i < totalChunks; i++) {
+        const offset = i * 65520;
+        const len = Math.min(65520, bigSize - offset);
+        session.pushBinaryBuffer(emptyChunkBuf.slice(0, 16 + len), offset, len);
+      }
+      session.markFileDone();
+
+      const received = await session.promise;
+      if (received.isDirectDiskSave !== false) {
+        throw new Error(`Expected OPFS video isDirectDiskSave === false, got ${received.isDirectDiskSave}`);
+      }
+      if (received.blob.type !== 'video/mp4') {
+        throw new Error(`Expected MIME type video/mp4, got "${received.blob.type}"`);
+      }
+      if (!received.cleanup) {
+        throw new Error('Expected OPFS session to expose cleanup handler');
+      }
+      await received.cleanup();
+      if (terminatedBeforeCleaned || !cleanedPosted) {
+        throw new Error('OPFS worker cleanup did not await cleaned acknowledgement before terminate()');
+      }
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
+
+    console.log('✓ OPFS >50 MB video save contract (isDirectDiskSave=false, video/mp4 MIME, safe cleanup) verified');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 6: Folder Drop Traversal (webkitGetAsEntry multi-batch directories)
+  // -------------------------------------------------------------------------
+  console.log('Test 6: Recursive folder drop extraction');
+  {
+    const { extractFilesFromDataTransfer } = await import('../src/lib/dropFiles');
+    const f1 = new File(['hello'], 'clip1.mp4', { type: 'video/mp4' });
+    const f2 = new File(['world'], 'clip2.mp4', { type: 'video/mp4' });
+    const batchCalls = { count: 0 };
+
+    const mockDirEntry = {
+      isFile: false,
+      isDirectory: true,
+      name: 'TripFolder',
+      createReader: () => ({
+        readEntries: (cb: (entries: unknown[]) => void) => {
+          batchCalls.count += 1;
+          if (batchCalls.count === 1) {
+            cb([{ isFile: true, isDirectory: false, name: 'clip1.mp4', file: (ok: (f: File) => void) => ok(f1) }]);
+          } else if (batchCalls.count === 2) {
+            cb([{ isFile: true, isDirectory: false, name: 'clip2.mp4', file: (ok: (f: File) => void) => ok(f2) }]);
+          } else {
+            cb([]);
+          }
+        },
+      }),
+    };
+
+    const mockDt = {
+      items: [{ kind: 'file', webkitGetAsEntry: () => mockDirEntry }],
+      files: [new File([], 'TripFolder')],
+    } as unknown as DataTransfer;
+
+    const extracted = await extractFilesFromDataTransfer(mockDt);
+    if (extracted.length !== 2 || extracted[0].name !== 'clip1.mp4' || extracted[1].name !== 'clip2.mp4') {
+      throw new Error(`Folder drop traversal failed: ${JSON.stringify(extracted.map((f) => f.name))}`);
+    }
+    console.log('✓ Recursive folder drop extraction verified across multiple readEntries batches');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 7: Incoming File Metadata Validation & Filename Sanitization (SEC-03)
+  // -------------------------------------------------------------------------
+  console.log('Test 7: Incoming FileMetadata bounds & filename sanitization');
+  {
+    const { registerIncomingFileReceiver } = await import('../src/lib/webrtc/BinaryStreamer');
+    const mockControl = {
+      readyState: 'open',
+      listeners: new Map<string, Set<(ev: { data: unknown }) => void>>(),
+      addEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(cb);
+      },
+      removeEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+        this.listeners.get(type)?.delete(cb);
+      },
+      send() {},
+      emitMessage(data: string) {
+        for (const cb of this.listeners.get('message') || []) cb({ data });
+      },
+    };
+
+    const errors: string[] = [];
+    const seenNames: string[] = [];
+    const dispose = registerIncomingFileReceiver(
+      mockControl as unknown as RTCDataChannel,
+      mockControl as unknown as RTCDataChannel,
+      {
+        options: { forceMemory: true },
+        onMeta: (m) => seenNames.push(m.name),
+        onError: (_id, err) => errors.push(err.message),
+      },
+    );
+
+    mockControl.emitMessage(
+      JSON.stringify({
+        type: 'file-meta',
+        transferId: 101,
+        name: 'bad.bin',
+        size: -5,
+        chunkSize: 65520,
+        totalChunks: 1,
+      }),
+    );
+    mockControl.emitMessage(
+      JSON.stringify({
+        type: 'file-meta',
+        transferId: 102,
+        name: 'bomb.bin',
+        size: 16,
+        chunkSize: 16,
+        totalChunks: 9_000_000,
+      }),
+    );
+    mockControl.emitMessage(
+      JSON.stringify({
+        type: 'file-meta',
+        transferId: 103,
+        name: '..\\dir/\u202Ereport.pdf',
+        size: 10,
+        chunkSize: 65520,
+        totalChunks: 1,
+      }),
+    );
+
+    dispose();
+
+    if (errors.length !== 2) {
+      throw new Error(`Expected 2 rejected invalid file-meta messages, got ${errors.length}: ${JSON.stringify(errors)}`);
+    }
+    if (seenNames[0] !== '.._dir_report.pdf'.replace(/^\.+/, '')) {
+      throw new Error(`Expected sanitized filename '_dir_report.pdf', got ${JSON.stringify(seenNames)}`);
+    }
+    console.log('✓ Incoming metadata validation and filename sanitization verified');
+  }
+
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');
 }
 

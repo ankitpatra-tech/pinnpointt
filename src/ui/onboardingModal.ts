@@ -18,6 +18,7 @@ export function openOnboardingModal(onStart?: () => void): void {
   const modal = document.createElement('div');
   modal.className = 'onboarding-modal-card';
   modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
   modal.setAttribute('aria-labelledby', 'onboarding-title');
 
   modal.innerHTML = `
@@ -94,6 +95,7 @@ export function openOnboardingModal(onStart?: () => void): void {
 
   const ctaBtn = modal.querySelector('.onboarding-cta-btn') as HTMLButtonElement;
   ctaBtn?.addEventListener('click', close);
+  ctaBtn?.focus();
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();

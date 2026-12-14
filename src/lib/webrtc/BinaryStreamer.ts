@@ -26,6 +26,7 @@
  */
 
 import { computeSHA256 } from '../crypto';
+import { sanitizeFileName } from '../safety';
 import { wakeLock } from '../wakeLock';
 import {
   FAST_CHUNK_SIZE,
@@ -36,6 +37,7 @@ import {
   RollingSpeedEstimator,
 } from './fastChunker';
 import { TransferController } from './transferController';
+import { inferMimeType } from './virtualDrive';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -57,6 +59,48 @@ export const BUFFERED_AMOUNT_THRESHOLD = HIGH_WATER_MARK;
 
 /** Safety race timeout so a missed bufferedamountlow event never deadlocks. */
 const BACKPRESSURE_SAFETY_MS = 30;
+
+/** Maximum allowed chunk payload (1 MB) and bitset chunk count (~130 GB at 64 KB chunks). */
+const MAX_CHUNK_SIZE = 1_048_576;
+const MAX_TOTAL_CHUNKS = 2_000_000;
+const MAX_CONCURRENT_RECEIVE_SESSIONS = 16;
+const MAX_PRE_INIT_FRAMES = 2048;
+const MAX_PRE_INIT_BYTES = 128 * 1024 * 1024;
+const MAX_PENDING_FRAME_TRANSFERS = 16;
+const MAX_PENDING_FRAMES_PER_TRANSFER = 64;
+
+function normalizeIncomingFileMetadata(raw: FileMetadata): FileMetadata {
+  if (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size < 0) {
+    throw new Error('Invalid incoming file size metadata');
+  }
+  const chunkSize = raw.chunkSize || CHUNK_SIZE;
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || chunkSize > MAX_CHUNK_SIZE) {
+    throw new Error('Invalid incoming file chunk size');
+  }
+  const expectedChunks = raw.size === 0 ? 1 : Math.ceil(raw.size / chunkSize);
+  const totalChunks = raw.totalChunks || expectedChunks || 1;
+  if (
+    !Number.isSafeInteger(totalChunks) ||
+    totalChunks < 1 ||
+    totalChunks > MAX_TOTAL_CHUNKS ||
+    totalChunks > expectedChunks + 16
+  ) {
+    throw new Error('Invalid incoming file chunk count');
+  }
+  const safeName = sanitizeFileName(typeof raw.name === 'string' ? raw.name : 'file');
+  const transferId = raw.transferId ?? raw.fileIdHash ?? 0;
+  const safeFileId =
+    typeof raw.fileId === 'string' && raw.fileId.length > 0 && raw.fileId.length <= 160
+      ? raw.fileId
+      : `tx-${transferId}-${safeName}`;
+  return {
+    ...raw,
+    name: safeName,
+    fileId: safeFileId,
+    chunkSize,
+    totalChunks,
+  };
+}
 
 /** Files <= 50 MB assemble directly in a pre-allocated Uint8Array; > 50 MB stream to OPFS worker. */
 export const OPFS_WORKER_THRESHOLD = 50 * 1024 * 1024; // 50 MB
@@ -276,7 +320,11 @@ export async function sendFile(
   peerConnection?: RTCPeerConnection | null,
 ): Promise<TransferResult> {
   const dataChannel =
-    fileChannelArg && typeof fileChannelArg.send === 'function' ? fileChannelArg : controlChannel;
+    fileChannelArg &&
+    fileChannelArg.readyState === 'open' &&
+    typeof fileChannelArg.send === 'function'
+      ? fileChannelArg
+      : controlChannel;
 
   // 1. Optional integrity hash for <= 32 MB files
   let sha256 = '';
@@ -356,7 +404,7 @@ export async function sendFile(
         }
         const resumeChunkIdx = controller.getNextResumeChunkIndex();
         const resumeOffset = resumeChunkIdx * CHUNK_SIZE;
-        if (resumeOffset > offset && resumeOffset < file.size) {
+        if (resumeOffset >= 0 && resumeOffset < file.size && resumeOffset !== offset) {
           chunkIndex = resumeChunkIdx;
           offset = resumeOffset;
           bytesSent = offset;
@@ -444,7 +492,7 @@ export interface FileReceiveSession {
  * Supports multiple concurrent transfers via unique `transferId` routing.
  */
 export function createFileReceiveSession(
-  meta: FileMetadata,
+  rawMeta: FileMetadata,
   controlChannel: RTCDataChannel,
   callbacks?: {
     onProgress?: (progress: TransferProgress) => void;
@@ -453,6 +501,7 @@ export function createFileReceiveSession(
   },
   peerConnection?: RTCPeerConnection | null,
 ): FileReceiveSession {
+  const meta = normalizeIncomingFileMetadata(rawMeta);
   const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
   const chunkSize = meta.chunkSize || CHUNK_SIZE;
   const totalChunks = meta.totalChunks || Math.ceil(meta.size / chunkSize) || 1;
@@ -487,6 +536,7 @@ export function createFileReceiveSession(
   let worker: Worker | null = null;
   let opfsState: 'pending' | 'ready' | 'fallback' = useWorkerOpfs ? 'pending' : 'fallback';
   const preInitFrames: Array<{ byteOffset: number; payloadLength: number; buffer: ArrayBuffer }> = [];
+  let preInitBytes = 0;
 
   let resolvePromise!: (file: ReceivedFile) => void;
   let rejectPromise!: (err: Error) => void;
@@ -504,7 +554,17 @@ export function createFileReceiveSession(
   };
 
   if (!useWorkerOpfs) {
-    allocateMemoryBuffer();
+    try {
+      allocateMemoryBuffer();
+    } catch (err) {
+      const reason =
+        err instanceof RangeError
+          ? 'Incoming file is too large for browser memory'
+          : err instanceof Error
+            ? err.message
+            : 'Memory allocation failed';
+      throw new Error(reason);
+    }
   } else {
     try {
       worker = new Worker(new URL('./opfsReceiver.worker.ts', import.meta.url), {
@@ -522,14 +582,32 @@ export function createFileReceiveSession(
     if (!worker) return;
     const w = worker;
     worker = null;
-    try {
-      w.postMessage({ type: 'cleanup', transferId });
-    } catch {}
-    setTimeout(() => {
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(safetyTimer);
+        w.removeEventListener('message', onCleaned);
+        try {
+          w.terminate();
+        } catch {}
+        resolve();
+      };
+      const onCleaned = (ev: MessageEvent) => {
+        const msg = ev.data as { type?: string; transferId?: number };
+        if (msg?.type === 'cleaned' && msg.transferId === transferId) {
+          finish();
+        }
+      };
+      const safetyTimer = setTimeout(finish, 2000);
+      w.addEventListener('message', onCleaned);
       try {
-        w.terminate();
-      } catch {}
-    }, 50);
+        w.postMessage({ type: 'cleanup', transferId });
+      } catch {
+        finish();
+      }
+    });
   };
 
   const failSession = async (err: Error) => {
@@ -553,27 +631,57 @@ export function createFileReceiveSession(
 
       if (opfsState === 'ready' && worker) {
         const w = worker;
-        resultBlob = await new Promise<File>((res, rej) => {
+        const opfsFile = await new Promise<File>((res, rej) => {
+          let settledFinalize = false;
+          const cleanupFinalizeListeners = () => {
+            clearTimeout(finalizeTimer);
+            w.removeEventListener('message', onWorkerFinalized);
+            w.removeEventListener('error', onWorkerFinalizeError);
+          };
           const onWorkerFinalized = (ev: MessageEvent) => {
             const msg = ev.data as { type?: string; transferId?: number; file?: File; error?: string };
             if (!msg || msg.transferId !== transferId) return;
             if (msg.type === 'finalized' && msg.file) {
-              w.removeEventListener('message', onWorkerFinalized);
+              settledFinalize = true;
+              cleanupFinalizeListeners();
               res(msg.file);
             } else if (msg.type === 'error') {
-              w.removeEventListener('message', onWorkerFinalized);
+              settledFinalize = true;
+              cleanupFinalizeListeners();
               rej(new Error(msg.error || 'OPFS finalize error'));
             }
           };
+          const onWorkerFinalizeError = (ev: Event) => {
+            if (settledFinalize) return;
+            settledFinalize = true;
+            cleanupFinalizeListeners();
+            const errEv = ev as ErrorEvent;
+            rej(new Error(errEv.message || 'OPFS worker crashed during finalize'));
+          };
+          const finalizeTimer = setTimeout(() => {
+            if (settledFinalize) return;
+            settledFinalize = true;
+            cleanupFinalizeListeners();
+            rej(new Error('OPFS finalize timed out'));
+          }, 15_000);
           w.addEventListener('message', onWorkerFinalized);
+          w.addEventListener('error', onWorkerFinalizeError);
           w.postMessage({ type: 'finalize', transferId });
         });
-        isDirectDiskSave = !meta.isZeroTrace;
+        const mimeType = inferMimeType(meta.name);
+        // Zero-copy slice preserves OPFS file backing while attaching the real MIME type for OS/mobile Save.
+        resultBlob = mimeType ? opfsFile.slice(0, opfsFile.size, mimeType) : opfsFile;
+        // OPFS is origin-private sandbox storage, not a user-visible disk path; user still needs Save/Download.
+        isDirectDiskSave = false;
         cleanupFn = cleanupWorker;
       } else {
         const buf = allocateMemoryBuffer();
         const copyable = buf.buffer as ArrayBuffer;
-        resultBlob = new Blob([buf.byteLength === copyable.byteLength ? copyable : buf.slice()]);
+        const mimeType = inferMimeType(meta.name);
+        resultBlob = new Blob(
+          [buf.byteLength === copyable.byteLength ? copyable : buf.slice()],
+          mimeType ? { type: mimeType } : undefined,
+        );
         isDirectDiskSave = false;
       }
 
@@ -653,13 +761,33 @@ export function createFileReceiveSession(
             );
           }
           preInitFrames.length = 0;
+          preInitBytes = 0;
           void tryFinalize();
         } else {
           opfsState = 'fallback';
-          for (const f of preInitFrames) {
-            writePayloadToMemory(f.buffer, f.byteOffset, f.payloadLength);
+          try {
+            allocateMemoryBuffer();
+            for (const f of preInitFrames) {
+              writePayloadToMemory(f.buffer, f.byteOffset, f.payloadLength);
+            }
+          } catch (err) {
+            preInitFrames.length = 0;
+            preInitBytes = 0;
+            try {
+              w.terminate();
+            } catch {}
+            worker = null;
+            const reason =
+              err instanceof RangeError
+                ? 'File is too large for browser memory when OPFS disk streaming is unavailable (try HTTPS or a non-private window).'
+                : err instanceof Error
+                  ? err.message
+                  : 'Memory fallback allocation failed';
+            void failSession(new Error(reason));
+            return;
           }
           preInitFrames.length = 0;
+          preInitBytes = 0;
           try {
             w.terminate();
           } catch {}
@@ -671,7 +799,14 @@ export function createFileReceiveSession(
       }
     };
 
+    const onWorkerError = (ev: Event) => {
+      if (settled) return;
+      const errEv = ev as ErrorEvent;
+      void failSession(new Error(errEv.message || 'OPFS worker error'));
+    };
+
     w.addEventListener('message', onWorkerMsg);
+    w.addEventListener('error', onWorkerError);
     w.postMessage({
       type: 'init',
       transferId,
@@ -704,6 +839,11 @@ export function createFileReceiveSession(
     }
 
     if (opfsState === 'pending') {
+      if (preInitFrames.length >= MAX_PRE_INIT_FRAMES || preInitBytes + payloadLength > MAX_PRE_INIT_BYTES) {
+        void failSession(new Error('OPFS worker initialization queue overflow'));
+        return;
+      }
+      preInitBytes += payloadLength;
       preInitFrames.push({ byteOffset, payloadLength, buffer });
     } else if (opfsState === 'ready' && worker) {
       // Zero-copy ArrayBuffer transfer to OPFS Dedicated Worker
@@ -789,6 +929,16 @@ export function registerIncomingFileReceiver(
     number,
     Array<{ buffer: ArrayBuffer; byteOffset: number; payloadLength: number }>
   >();
+  const endedTransferIds = new Set<number>();
+
+  const markTransferEnded = (transferId: number) => {
+    endedTransferIds.add(transferId);
+    if (endedTransferIds.size > 256) {
+      const oldest = endedTransferIds.values().next().value;
+      if (oldest !== undefined) endedTransferIds.delete(oldest);
+    }
+    pendingFramesByTransferId.delete(transferId);
+  };
 
   let disposed = false;
 
@@ -802,18 +952,45 @@ export function registerIncomingFileReceiver(
     }
 
     if (parsed.type === 'file-meta') {
-      const meta = parsed as unknown as FileMetadata;
-      const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
+      if (sessionsByTransferId.size >= MAX_CONCURRENT_RECEIVE_SESSIONS) {
+        callbacks.onError?.('limit', new Error('Too many concurrent incoming transfers'));
+        return;
+      }
 
-      const session = createFileReceiveSession(
-        meta,
-        controlChannel,
-        {
-          options: callbacks.options,
-          onProgress: (p) => callbacks.onProgress?.(session.fileId, p),
-        },
-        peerConnection,
-      );
+      let meta: FileMetadata;
+      try {
+        meta = normalizeIncomingFileMetadata(parsed as unknown as FileMetadata);
+      } catch (err) {
+        callbacks.onError?.(
+          typeof parsed.fileId === 'string' ? parsed.fileId : 'invalid-meta',
+          err instanceof Error ? err : new Error('Invalid incoming file metadata'),
+        );
+        return;
+      }
+
+      const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
+      if (sessionsByTransferId.has(transferId)) {
+        return;
+      }
+
+      let session: FileReceiveSession;
+      try {
+        session = createFileReceiveSession(
+          meta,
+          controlChannel,
+          {
+            options: callbacks.options,
+            onProgress: (p) => callbacks.onProgress?.(session.fileId, p),
+          },
+          peerConnection,
+        );
+      } catch (err) {
+        callbacks.onError?.(
+          meta.fileId || `tx-${transferId}`,
+          err instanceof Error ? err : new Error('Failed to start incoming transfer'),
+        );
+        return;
+      }
 
       sessionsByTransferId.set(transferId, session);
       sessionsByFileId.set(session.fileId, session);
@@ -832,11 +1009,13 @@ export function registerIncomingFileReceiver(
         .then((received) => {
           sessionsByTransferId.delete(transferId);
           sessionsByFileId.delete(session.fileId);
+          markTransferEnded(transferId);
           callbacks.onComplete?.(session.fileId, received);
         })
         .catch((err) => {
           sessionsByTransferId.delete(transferId);
           sessionsByFileId.delete(session.fileId);
+          markTransferEnded(transferId);
           callbacks.onError?.(session.fileId, err instanceof Error ? err : new Error(String(err)));
         });
 
@@ -877,12 +1056,14 @@ export function registerIncomingFileReceiver(
     const session = sessionsByTransferId.get(header.transferId);
     if (session) {
       session.pushBinaryBuffer(buffer, header.byteOffset, header.payloadLength);
-    } else {
+    } else if (!endedTransferIds.has(header.transferId)) {
       let queued = pendingFramesByTransferId.get(header.transferId);
       if (!queued) {
+        if (pendingFramesByTransferId.size >= MAX_PENDING_FRAME_TRANSFERS) return;
         queued = [];
         pendingFramesByTransferId.set(header.transferId, queued);
       }
+      if (queued.length >= MAX_PENDING_FRAMES_PER_TRANSFER) return;
       queued.push({
         buffer,
         byteOffset: header.byteOffset,
@@ -994,7 +1175,13 @@ export function downloadFile(blob: Blob | File, filename: string): void {
   anchor.click();
 
   setTimeout(() => {
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
+    if (anchor.parentNode) {
+      document.body.removeChild(anchor);
+    }
   }, 250);
+
+  // Keep ObjectURL alive for 30s so large OPFS-backed video downloads are never truncated mid-copy.
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 30_000);
 }

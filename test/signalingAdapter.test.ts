@@ -429,10 +429,12 @@ async function run() {
     assert(relayConnected2, 'Relay should connect cleanly after replacing stale WebRTC channels');
     assert(disconnectCount === 0, `Stale WebRTC DataChannel close must not fire onDisconnected (got ${disconnectCount})`);
     assert(errorCount2 === 0, `Stale WebRTC DataChannel error must not fire onError (got ${errorCount2})`);
+    assert(peerA.isWsRelayActive() === true, 'Built-in WS relay active flag must be true');
+    assert(peerA.isUsingCustomRelay() === false, 'Built-in WS relay must disable customRelay bypass for 3 MB guard');
 
     peerA.close();
     peerB.close();
-    console.log('✓ Stale WebRTC DataChannel close/error isolation during relay switchover verified');
+    console.log('✓ Stale WebRTC DataChannel close/error isolation & WS relay 3 MB guard verified');
   }
 
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');

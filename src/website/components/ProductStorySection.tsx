@@ -63,7 +63,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
   };
 
   const handleCopyStory = () => {
-    navigator.clipboard?.writeText('https://pinnpointt.app/room/89X402').catch(() => {});
+    navigator.clipboard?.writeText('https://pinnpointt.app/app?room=89X402').catch(() => {});
     setCopiedStoryLink(true);
     window.setTimeout(() => setCopiedStoryLink(false), 1400);
   };
@@ -309,7 +309,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                         </div>
                         <div className="self-end bg-[#FFE66D] rounded-2xl rounded-br-sm px-4 py-2 flex items-center gap-2.5 text-[13px]">
                           <span className="font-mono-data font-medium text-[#111214] truncate max-w-[230px]">
-                            pinnpointt.app/room/89X402
+                            pinnpointt.app/app?room=89X402
                           </span>
                           <button
                             type="button"

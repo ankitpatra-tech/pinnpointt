@@ -55,7 +55,7 @@ const HIGH_RISK_EXTENSIONS = new Set([
 
 // Double extension obfuscation pattern (e.g. "invoice.pdf.exe", "report.docx.scr")
 const DOUBLE_EXTENSION_PATTERN =
-  /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|mp4|mp3|zip|txt)\.(exe|scr|bat|cmd|vbs|ps1|apk|msi|pif|reg)$/i;
+  /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|mp4|mp3|zip|txt)\.(exe|scr|bat|cmd|vbs|vbe|js|jse|wsf|wsh|ps1|apk|msi|pif|reg|hta|lnk|jar|sh|dmg|html?|svg)$/i;
 
 // Compact client-side threat signature blocklist (SHA-256 lowercase hex)
 // Known generic malware test vectors (e.g. EICAR standard test payload)
@@ -64,12 +64,26 @@ const KNOWN_THREAT_HASHES = new Set([
   '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f',
   // EICAR with trailing newline variant
   '131f95c51cc819465fa1797f6ccacf9d494aaaff46fa3eac73ae63ffbdfd8267',
-  '44d88612fea8a8f36de82e1278abb02f', // MD5/partial variant
 ]);
 
 /**
  * Evaluates the safety profile of a file by name, size, and optional SHA-256 hash.
  */
+const BIDI_OVERRIDE_PATTERN = /[\u202A-\u202E\u2066-\u2069]/;
+
+/**
+ * Strips path traversal separators, ASCII control chars, BiDi overrides,
+ * and leading dots/whitespace from an untrusted peer-supplied filename.
+ */
+export function sanitizeFileName(name: string): string {
+  const cleaned = name
+    .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/[/\\]/g, '_')
+    .trim()
+    .replace(/^\.+/, '');
+  return cleaned.length > 0 ? cleaned.slice(0, 255) : 'downloaded-file';
+}
+
 export function inspectFileSafety(
   fileName: string,
   _fileSize: number,
@@ -93,7 +107,20 @@ export function inspectFileSafety(
     };
   }
 
-  // 2. Check for deceptive double-extension traps (e.g., photo.jpg.exe)
+  // 2. Check for Right-to-Left / BiDi override characters used to spoof extensions
+  if (BIDI_OVERRIDE_PATTERN.test(fileName)) {
+    return {
+      riskLevel: 'danger',
+      badgeLabel: 'Deceptive Filename',
+      reason: 'Hidden Unicode direction override characters detected in filename. These can disguise executables as safe documents.',
+      isExecutable: true,
+      isDoubleExtension: true,
+      isBlockedHash: false,
+      fileExt: ext,
+    };
+  }
+
+  // 3. Check for deceptive double-extension traps (e.g., photo.jpg.exe)
   if (DOUBLE_EXTENSION_PATTERN.test(normalizedName)) {
     return {
       riskLevel: 'danger',

@@ -237,14 +237,18 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
               type="button"
               data-testid="mobile-lens-toggle"
               onClick={() => setMobileEncrypted((v) => !v)}
-              className="lg:hidden inline-flex items-center gap-1.5 bg-white/8 border border-white/15 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-white cursor-pointer"
+              className={`${
+                tier === 'full' ? 'lg:hidden' : ''
+              } inline-flex items-center gap-1.5 bg-white/8 border border-white/15 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-white cursor-pointer`}
             >
               <SlidersHorizontal size={12} aria-hidden="true" />
               <span>{mobileEncrypted ? 'Show readable stream' : 'Toggle Encrypted View'}</span>
             </button>
-            <span className="hidden lg:inline text-[#A1A3AA]">
-              Hover or drag lens left and right
-            </span>
+            {tier === 'full' && (
+              <span className="hidden lg:inline text-[#A1A3AA]">
+                Hover or drag lens left and right
+              </span>
+            )}
             <span>Their device</span>
           </div>
 

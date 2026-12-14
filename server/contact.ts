@@ -27,13 +27,36 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 /** Maps SHA-256(ip) -> timestamps (ms) of accepted submissions within WINDOW_MS. */
 const submissionHistoryByIpHash = new Map<string, number[]>();
 
+const sweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ipHash, list] of submissionHistoryByIpHash) {
+    const valid = list.filter((ts) => now - ts < WINDOW_MS);
+    if (valid.length > 0) {
+      submissionHistoryByIpHash.set(ipHash, valid);
+    } else {
+      submissionHistoryByIpHash.delete(ipHash);
+    }
+  }
+}, 60 * 60 * 1000);
+sweepTimer.unref();
+
 function getClientIp(req: http.IncomingMessage): string {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) {
+    return cfIp.trim();
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim();
+  }
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
+    const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
   if (Array.isArray(xff) && xff[0]) {
-    return xff[0].split(',')[0].trim();
+    const parts = xff[0].split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
   return req.socket.remoteAddress || 'unknown';
 }

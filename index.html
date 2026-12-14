@@ -13,7 +13,7 @@
   <meta name="twitter:title" content="PinnPointt — Zero-Login Encrypted Device Bridge" />
   <meta name="twitter:description" content="Clipboard sync, live chat, in-memory previews, and direct P2P transfers in your browser." />
   <meta name="twitter:image" content="/og-image.png" />
-  <title>PinnPointt Direct. Device to Device Sharing</title>
+  <title>PinnPointt. Direct Device-to-Device Sharing</title>
   <script>
     (function () {
       try {
@@ -22,6 +22,8 @@
         var mode = (saved === 'light' || saved === 'dark') ? saved : (prefersDark ? 'dark' : 'light');
         document.documentElement.classList.toggle('dark', mode === 'dark');
         document.documentElement.setAttribute('data-theme', mode);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', mode === 'dark' ? '#0E0F12' : '#FFFFFF');
       } catch (e) {}
     })();
   </script>

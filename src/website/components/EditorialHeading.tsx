@@ -55,7 +55,7 @@ export const EditorialHeading: React.FC<EditorialHeadingProps> = ({
 
   if (as === 'h1') {
     return (
-      <div ref={containerRef} className="overflow-hidden">
+      <div ref={containerRef} className="overflow-hidden pb-1">
         <motion.h1
           initial={tier === 'full' ? { y: 28, opacity: 0 } : { opacity: 1 }}
           animate={{ y: 0, opacity: 1 }}
@@ -69,7 +69,7 @@ export const EditorialHeading: React.FC<EditorialHeadingProps> = ({
   }
 
   return (
-    <div ref={containerRef} className="overflow-hidden">
+    <div ref={containerRef} className="overflow-hidden pb-1">
       <motion.h2
         initial={tier === 'full' ? { y: 28, opacity: 0 } : { opacity: 1 }}
         animate={revealed ? { y: 0, opacity: 1 } : undefined}

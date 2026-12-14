@@ -83,12 +83,16 @@ export function readCustomIceSettings(): CustomIceSettings | null {
   }
 }
 
+function isSafeIceUrl(url: string): boolean {
+  return /^(turns?|stun):[^\s]+$/i.test(url);
+}
+
 function buildDirectTurnServers(settings: CustomIceSettings | null): RTCIceServer[] {
   if (!settings?.turnUrl?.trim()) return [];
   const urls = settings.turnUrl
     .split(',')
     .map((u) => u.trim())
-    .filter(Boolean);
+    .filter((u) => Boolean(u) && isSafeIceUrl(u));
   if (urls.length === 0) return [];
   const server: RTCIceServer = { urls };
   if (settings.turnUsername?.trim()) server.username = settings.turnUsername.trim();
@@ -126,7 +130,7 @@ export async function resolveAndCacheCustomIceServers(
     Date.now() - (settings.cachedAt || 0) < 5 * 60_000 &&
     meteredServers.length > 0;
 
-  if (appName && apiKey && (!isCacheFresh || settingsOverride !== undefined)) {
+  if (appName && /^[a-z0-9-]+$/i.test(appName) && apiKey && (!isCacheFresh || settingsOverride !== undefined)) {
     try {
       const resp = await fetch(
         `https://${encodeURIComponent(appName)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(apiKey)}`,
@@ -464,6 +468,10 @@ export class PeerManager {
 
   isUsingCustomRelay(): boolean {
     return this.usingCustomRelay;
+  }
+
+  isWsRelayActive(): boolean {
+    return this.isRelayFallbackActive;
   }
 
   /** Register a handler for when the control channel is established (legacy compat). */
@@ -1129,7 +1137,9 @@ export class PeerManager {
     }
 
     this.connectionType = 'relayed';
-    this.events.onConnectionTypeChange?.('relayed', this.usingCustomRelay);
+    // Built-in WebSocket relay always enforces the public 3 MB cap even if custom TURN settings exist locally.
+    this.usingCustomRelay = false;
+    this.events.onConnectionTypeChange?.('relayed', false);
 
     ctrl._open();
     file._open();

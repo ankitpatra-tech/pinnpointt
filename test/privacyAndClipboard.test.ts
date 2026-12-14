@@ -1,5 +1,6 @@
 import { stripJpegExifLossless, isMetadataStrippable } from '../src/lib/privacyShield';
 import { detectClipboardContentType, formatClipboardSnippet, isClipboardSyncMessage } from '../src/lib/clipboardSync';
+import { inspectFileSafety, sanitizeFileName } from '../src/lib/safety';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -75,6 +76,34 @@ assert(
   'Valid clipboard message',
 );
 assert(!isClipboardSyncMessage({ type: 'other' }), 'Invalid clipboard message');
+assert(
+  !isClipboardSyncMessage({
+    type: 'clipboard-sync',
+    item: { id: '2', type: 'script', content: 'alert(1)', timestamp: 123, sender: 'mallory' },
+  }),
+  'Invalid clipboard item.type must be rejected',
+);
+assert(
+  !isClipboardSyncMessage({
+    type: 'clipboard-sync',
+    item: { id: '3', type: 'text', content: 'x'.repeat(131_073), timestamp: 123, sender: 'mallory' },
+  }),
+  'Oversized clipboard content must be rejected',
+);
 console.log('✓ isClipboardSyncMessage tests passed');
+
+// 6. inspectFileSafety double-extension, BiDi & executable triage + sanitizeFileName
+assert(inspectFileSafety('invoice.pdf.exe', 1024).riskLevel === 'danger', 'Double extension .pdf.exe must be danger');
+assert(inspectFileSafety('photo.jpg.svg', 1024).riskLevel === 'danger', 'Double extension .jpg.svg must be danger');
+assert(
+  inspectFileSafety('gpj.\u202Eexe', 1024).riskLevel === 'danger',
+  'BiDi RLO filename spoofing must be flagged as danger',
+);
+assert(inspectFileSafety('script.ps1', 1024).riskLevel === 'warning', 'Executable .ps1 must be warning');
+assert(inspectFileSafety('clip.mp4', 1024).riskLevel === 'safe', 'Clean video .mp4 must be safe');
+assert(sanitizeFileName('../../etc/passwd') === '.._.._etc_passwd'.replace(/^\.+/, '') || !sanitizeFileName('../../etc/passwd').includes('/'), 'sanitizeFileName strips slashes');
+assert(sanitizeFileName('..\\.\\secret\u202E.txt\x00') === '_._secret.txt', `Unexpected sanitized name: ${sanitizeFileName('..\\.\\secret\u202E.txt\x00')}`);
+assert(sanitizeFileName('...   ') === 'downloaded-file', 'Empty/dot-only name falls back safely');
+console.log('✓ inspectFileSafety & sanitizeFileName triage tests passed');
 
 console.log('\nALL PRIVACY & CLIPBOARD TESTS PASSED!');

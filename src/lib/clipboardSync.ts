@@ -22,17 +22,22 @@ export interface ClipboardSyncMessage {
   item: ClipboardItemData;
 }
 
+const ALLOWED_CLIPBOARD_TYPES = new Set(['text', 'url', 'code', 'image']);
+const MAX_CLIPBOARD_CONTENT_LENGTH = 131_072;
+
 /**
  * Type guard for incoming clipboard sync DataChannel messages.
  */
 export function isClipboardSyncMessage(msg: unknown): msg is ClipboardSyncMessage {
   if (!msg || typeof msg !== 'object') return false;
   const m = msg as Record<string, unknown>;
+  if (m.type !== 'clipboard-sync' || !m.item || typeof m.item !== 'object') return false;
+  const item = m.item as Record<string, unknown>;
   return (
-    m.type === 'clipboard-sync' &&
-    !!m.item &&
-    typeof m.item === 'object' &&
-    typeof (m.item as Record<string, unknown>).content === 'string'
+    typeof item.content === 'string' &&
+    item.content.length <= MAX_CLIPBOARD_CONTENT_LENGTH &&
+    typeof item.type === 'string' &&
+    ALLOWED_CLIPBOARD_TYPES.has(item.type)
   );
 }
 

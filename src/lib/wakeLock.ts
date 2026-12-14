@@ -97,11 +97,10 @@ class WakeLockManager {
     try {
       this.sentinel = await navigator.wakeLock.request('screen');
       this.sentinel.addEventListener('release', () => {
-        // If the OS drops the lock (e.g., power saver or tab backgrounded)
-        if (this.activeTags.size === 0) {
-          this.sentinel = null;
-          this.notify(false);
-        }
+        // Clear released sentinel reference so active state & listeners stay accurate;
+        // activeTags remains intact so visibilitychange can re-acquire when foregrounded.
+        this.sentinel = null;
+        this.notify(false);
       });
       this.notify(true);
       return true;

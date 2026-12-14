@@ -336,3 +336,121 @@ html.dark .vfs-preview-modal {
     scroll-behavior: auto !important;
   }
 }
+
+body.modal-open {
+  overflow: hidden;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mono {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+}
+
+.text-xs {
+  font-size: 12px;
+}
+
+.muted {
+  color: var(--m-sec, #52555C);
+}
+
+.mt-xs {
+  margin-top: 4px;
+}
+
+.mt-sm {
+  margin-top: 8px;
+}
+
+.fade-in {
+  animation: ppModalFadeIn 180ms ease;
+}
+
+@keyframes ppModalFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9999px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.btn-sm {
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
+.btn-primary {
+  background: var(--m-accent, #111214);
+  color: var(--m-accent-ink, #FFFFFF);
+}
+
+.btn-primary:hover {
+  opacity: 0.9;
+}
+
+.btn-secondary {
+  background: var(--m-subtle, #F3EFE6);
+  color: var(--m-text, #111214);
+  border-color: var(--m-border, #E8E6DF);
+}
+
+.btn-secondary:hover {
+  opacity: 0.88;
+}
+
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vfs-preview-loading,
+.zero-trace-loading,
+.vfs-preview-error,
+.vfs-preview-bin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 12px;
+  gap: 10px;
+}
+
+.vfs-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 2px solid var(--m-border, #E8E6DF);
+  border-top-color: #2563EB;
+  animation: ppOrbitSpin 0.8s linear infinite;
+}
+
+.vfs-preview-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  background: rgba(37, 70, 255, 0.06);
+  border-top: 1px solid var(--m-border, #E8E6DF);
+  color: var(--m-sec, #52555C);
+}

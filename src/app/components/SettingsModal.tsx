@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, ExternalLink, Eye, EyeOff, RotateCcw, Server, X } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink, Eye, EyeOff, RotateCcw, Server, X } from 'lucide-react';
 import {
   CUSTOM_ICE_STORAGE_KEY,
   readCustomIceSettings,
@@ -33,6 +33,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'info'; text: string } | null>(null);
 
   const firstInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -46,7 +47,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setStatusMessage(null);
     const t = window.setTimeout(() => firstInputRef.current?.focus(), 40);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -74,6 +95,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         text: 'Enter both Metered App Name and API Key, or leave both empty.',
       });
       return;
+    }
+
+    if (cleanApp && !/^[a-z0-9-]+$/i.test(cleanApp)) {
+      setStatusMessage({
+        kind: 'info',
+        text: 'Metered App Name may only contain letters, numbers, and hyphens.',
+      });
+      return;
+    }
+
+    if (cleanUrl) {
+      const urls = cleanUrl
+        .split(',')
+        .map((u) => u.trim())
+        .filter(Boolean);
+      const allValid = urls.length > 0 && urls.every((u) => /^(turns?|stun):[^\s]+$/i.test(u));
+      if (!allValid) {
+        setStatusMessage({
+          kind: 'info',
+          text: 'TURN URL must start with turn:, turns:, or stun:.',
+        });
+        return;
+      }
     }
 
     setSaving(true);
@@ -145,6 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           className="fixed inset-0 z-[9995] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
         >
           <motion.div
+            ref={dialogRef}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.99, y: 4 }}
@@ -157,7 +202,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               borderRadius: 'var(--radius-lg)',
               fontFamily: 'var(--font-ui-sans)',
             }}
-            className="w-full max-w-md border p-5 sm:p-6 shadow-xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto border p-5 sm:p-6 shadow-xl"
           >
             {/* Modal Header */}
             <div
@@ -363,7 +408,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="px-3 py-2 text-[12.5px] font-medium border flex items-start gap-2"
                 >
-                  <Check size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  {statusMessage.kind === 'ok' ? (
+                    <Check size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  )}
                   <span>{statusMessage.text}</span>
                 </div>
               )}

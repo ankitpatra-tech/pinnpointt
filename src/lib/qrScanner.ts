@@ -51,7 +51,8 @@ export interface QRScannerSession {
 export async function startCameraQRScanner(
   videoEl: HTMLVideoElement,
   onDetected: (code: string) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  isAborted?: () => boolean,
 ): Promise<QRScannerSession> {
   let stream: MediaStream | null = null;
   let isRunning = true;
@@ -69,6 +70,10 @@ export async function startCameraQRScanner(
     };
 
     stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (!isRunning || isAborted?.()) {
+      stop();
+      return { stop };
+    }
     videoEl.srcObject = stream;
     videoEl.setAttribute('playsinline', 'true');
     await videoEl.play();

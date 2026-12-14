@@ -109,8 +109,16 @@ export function openVfsPreviewModal(options: {
   };
   window.addEventListener('keydown', handleKeydown);
 
+  const activeBlobUrls: string[] = [];
+
   const close = () => {
     window.removeEventListener('keydown', handleKeydown);
+    for (const url of activeBlobUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    }
+    activeBlobUrls.length = 0;
     document.body.classList.remove('modal-open');
     backdrop.remove();
     options.onClose?.();
@@ -131,7 +139,7 @@ export function openVfsPreviewModal(options: {
   options.slicePromise
     .then((slice) => {
       loadingEl.remove();
-      renderSliceContent(body, options.entry, slice);
+      renderSliceContent(body, options.entry, slice, activeBlobUrls);
     })
     .catch((err) => {
       loadingEl.remove();
@@ -142,10 +150,34 @@ export function openVfsPreviewModal(options: {
     });
 }
 
+const SAFE_PREVIEW_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
+
+function createSafePreviewBlobUrl(mime: string, base64: string, activeBlobUrls: string[]): string | null {
+  const cleanMime = mime.split(';')[0].trim().toLowerCase();
+  const isSafeAudio = cleanMime.startsWith('audio/') && !cleanMime.includes('svg') && !cleanMime.includes('xml');
+  const isSafeVideo = cleanMime.startsWith('video/') && !cleanMime.includes('svg') && !cleanMime.includes('xml');
+  if (!SAFE_PREVIEW_IMAGE_MIMES.has(cleanMime) && !isSafeAudio && !isSafeVideo) {
+    return null;
+  }
+  try {
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const url = URL.createObjectURL(new Blob([bytes], { type: cleanMime }));
+    activeBlobUrls.push(url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 function renderSliceContent(
   container: HTMLElement,
   entry: VfsFileEntry,
   slice: VfsSliceResult,
+  activeBlobUrls: string[],
 ): void {
   const mime = slice.mimeType || entry.mimeType;
 
@@ -168,51 +200,72 @@ function renderSliceContent(
 
   // 2. Image
   if (mime.startsWith('image/')) {
-    const imgWrap = document.createElement('div');
-    imgWrap.className = 'vfs-preview-img-wrap';
-    const img = document.createElement('img');
-    img.className = 'vfs-preview-img';
-    img.src = `data:${mime};base64,${slice.dataBase64}`;
-    img.alt = entry.name;
-    imgWrap.append(img);
-    container.append(imgWrap);
-    return;
+    const blobUrl = createSafePreviewBlobUrl(mime, slice.dataBase64, activeBlobUrls);
+    if (blobUrl) {
+      const imgWrap = document.createElement('div');
+      imgWrap.className = 'vfs-preview-img-wrap';
+      const img = document.createElement('img');
+      img.className = 'vfs-preview-img';
+      img.src = blobUrl;
+      img.alt = entry.name;
+      imgWrap.append(img);
+      container.append(imgWrap);
+      return;
+    }
   }
 
   // 3. Audio
   if (mime.startsWith('audio/')) {
-    const audioWrap = document.createElement('div');
-    audioWrap.className = 'vfs-preview-media-wrap';
-    const audio = document.createElement('audio');
-    audio.controls = true;
-    audio.autoplay = false;
-    audio.src = `data:${mime};base64,${slice.dataBase64}`;
-    audioWrap.append(audio);
-    container.append(audioWrap);
-    return;
+    const blobUrl = createSafePreviewBlobUrl(mime, slice.dataBase64, activeBlobUrls);
+    if (blobUrl) {
+      const audioWrap = document.createElement('div');
+      audioWrap.className = 'vfs-preview-media-wrap';
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.autoplay = false;
+      audio.src = blobUrl;
+      audioWrap.append(audio);
+      container.append(audioWrap);
+      return;
+    }
   }
 
   // 4. Video
   if (mime.startsWith('video/')) {
-    const videoWrap = document.createElement('div');
-    videoWrap.className = 'vfs-preview-media-wrap';
-    const video = document.createElement('video');
-    video.controls = true;
-    video.autoplay = false;
-    video.src = `data:${mime};base64,${slice.dataBase64}`;
-    videoWrap.append(video);
-    container.append(videoWrap);
-    return;
+    const blobUrl = createSafePreviewBlobUrl(mime, slice.dataBase64, activeBlobUrls);
+    if (blobUrl) {
+      const videoWrap = document.createElement('div');
+      videoWrap.className = 'vfs-preview-media-wrap';
+      const video = document.createElement('video');
+      video.controls = true;
+      video.autoplay = false;
+      video.src = blobUrl;
+      videoWrap.append(video);
+      container.append(videoWrap);
+      return;
+    }
   }
 
   // 5. Binary / Fallback
   const binWrap = document.createElement('div');
   binWrap.className = 'vfs-preview-bin mono text-xs';
-  binWrap.innerHTML = `
-    <div style="margin-bottom: 8px;">${iconFolder({ size: 28 })}</div>
-    <div style="font-weight: 600;">${entry.name}</div>
-    <div class="muted mt-xs">Binary file (${mime}) • ${formatBytes(entry.size)}</div>
-    <div class="muted mt-sm">Binary slice loaded (${slice.length} bytes). Click "Pull Full File" to save locally.</div>
-  `;
+
+  const iconEl = document.createElement('div');
+  iconEl.style.marginBottom = '8px';
+  iconEl.innerHTML = iconFolder({ size: 28 });
+
+  const nameEl = document.createElement('div');
+  nameEl.style.fontWeight = '600';
+  nameEl.textContent = entry.name;
+
+  const metaEl = document.createElement('div');
+  metaEl.className = 'muted mt-xs';
+  metaEl.textContent = `Binary file (${mime}) • ${formatBytes(entry.size)}`;
+
+  const hintEl = document.createElement('div');
+  hintEl.className = 'muted mt-sm';
+  hintEl.textContent = `Binary slice loaded (${slice.length} bytes). Click "Pull Full File" to save locally.`;
+
+  binWrap.append(iconEl, nameEl, metaEl, hintEl);
   container.append(binWrap);
 }

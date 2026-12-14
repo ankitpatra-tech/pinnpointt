@@ -35,6 +35,7 @@ import { inspectFileSafety } from '../lib/safety';
 import { playConnectSound, playCompleteSound, isSoundMuted, toggleSoundMuted } from '../lib/audioHaptics';
 import { openOnboardingModal, shouldShowOnboardingOnStartup } from '../ui/onboardingModal';
 import { startCameraQRScanner, extractRoomCode, type QRScannerSession } from '../lib/qrScanner';
+import { extractFilesFromDataTransfer } from '../lib/dropFiles';
 import type { AppConnectionState, ChatFeedEntry, TransferItemState } from './types';
 
 const getSignalUrl = (): string => {
@@ -55,6 +56,7 @@ const getSignalUrl = (): string => {
 
 const SIGNAL_URL = getSignalUrl();
 const RELAY_FILE_LIMIT_BYTES = 3 * 1024 * 1024; // 3 MB public relay cap unless direct or BYO-Relay
+const MAX_CONTROL_TEXT_BYTES = 48 * 1024; // 48 KB safe JSON ceiling across WebRTC SCTP & WS relay
 
 export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const [state, setState] = useState<AppConnectionState>('creating');
@@ -92,15 +94,18 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const myUsernameRef = useRef<string>(myUsername);
   const roomCodeRef = useRef<string>('');
   const isSendingRef = useRef<boolean>(false);
+  const pendingSendQueueRef = useRef<File[]>([]);
   const queuedFilesRef = useRef<File[]>([]);
   const virtualDriveRef = useRef<VirtualDriveManager | null>(null);
   const transferManagerRef = useRef<TransferManager>(new TransferManager());
   const controllersByIdRef = useRef<Map<string, TransferController>>(new Map());
   const downloadsByIdRef = useRef<Map<string, () => void>>(new Map());
+  const cleanupsByIdRef = useRef<Map<string, () => Promise<void>>>(new Map());
   const cleanupsRef = useRef<Array<() => Promise<void>>>([]);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragCounterRef = useRef<number>(0);
   const qrScannerRef = useRef<QRScannerSession | null>(null);
+  const scannerSessionGenRef = useRef<number>(0);
   const sessionGenRef = useRef<number>(0);
 
   const updateAppState = useCallback((next: AppConnectionState) => {
@@ -128,10 +133,15 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     ]);
   }, []);
 
-  const sendJSON = useCallback((data: object) => {
+  const sendJSON = useCallback((data: object): boolean => {
     const ch = dataChannelRef.current;
-    if (ch && ch.readyState === 'open') {
+    if (!ch || ch.readyState !== 'open') return false;
+    try {
       ch.send(JSON.stringify(data));
+      return true;
+    } catch (err) {
+      console.warn('[DataChannel] sendJSON failed:', err);
+      return false;
     }
   }, []);
 
@@ -160,6 +170,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       peerRef.current.close();
       peerRef.current = null;
     }
+    scannerSessionGenRef.current += 1;
     if (qrScannerRef.current) {
       qrScannerRef.current.stop();
       qrScannerRef.current = null;
@@ -169,6 +180,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     roomCodeRef.current = '';
     setRoomCode('');
     isSendingRef.current = false;
+    pendingSendQueueRef.current = [];
     if (virtualDriveRef.current) {
       virtualDriveRef.current.cleanup();
       virtualDriveRef.current = null;
@@ -176,6 +188,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     transferManagerRef.current.clear();
     controllersByIdRef.current.clear();
     downloadsByIdRef.current.clear();
+    cleanupsByIdRef.current.clear();
     connectionTypeRef.current = 'unknown';
     setConnectionType('unknown');
     setRelayLimitNotice(null);
@@ -248,15 +261,23 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     const allowedFiles = filterFilesForRelayLimit(files);
     if (allowedFiles.length === 0) return;
     if (isSendingRef.current) {
-      showToast('Another file transfer is already running.');
+      pendingSendQueueRef.current.push(...allowedFiles);
+      showToast(
+        allowedFiles.length === 1
+          ? `Queued "${allowedFiles[0].name}" to send next`
+          : `Queued ${allowedFiles.length} files to send next`,
+      );
       return;
     }
 
     isSendingRef.current = true;
+    pendingSendQueueRef.current.push(...allowedFiles);
     void wakeLock.acquire('transfer');
 
     try {
-      for (const rawFile of allowedFiles) {
+      while (pendingSendQueueRef.current.length > 0) {
+        if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') break;
+        const rawFile = pendingSendQueueRef.current.shift()!;
         let fileToSend = rawFile;
         let isMetadataStripped = false;
         if (isMetadataStrippable(rawFile)) {
@@ -451,6 +472,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
 
           if (received.cleanup) {
             cleanupsRef.current.push(received.cleanup);
+            cleanupsByIdRef.current.set(fileId, received.cleanup);
           }
 
           const finalSafety = inspectFileSafety(received.name, received.size, received.sha256);
@@ -461,17 +483,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
                 blob: received.blob,
                 fileName: received.name,
                 onClose: () => {
+                  cleanupsByIdRef.current.delete(fileId);
                   if (received.cleanup) void received.cleanup();
                 },
               });
               return;
             }
             downloadFile(received.blob, received.name);
-            if (received.cleanup) {
-              setTimeout(() => {
-                void received.cleanup?.();
-              }, 2500);
-            }
           };
 
           if (!received.isDirectDiskSave) {
@@ -589,12 +607,24 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         if (transferManagerRef.current.handleControlMessage(msg)) return;
 
         if (isClipboardSyncMessage(msg)) {
+          const safeId =
+            typeof msg.item.id === 'string' && msg.item.id.length > 0 && msg.item.id.length <= 128
+              ? msg.item.id
+              : `clip-${Date.now()}`;
+          const safeTimestamp =
+            typeof msg.item.timestamp === 'number' && Number.isFinite(msg.item.timestamp)
+              ? msg.item.timestamp
+              : Date.now();
           setChatEntries((prev) => [
             ...prev,
             {
               kind: 'clipboard',
-              id: msg.item.id || `clip-${Date.now()}`,
-              item: msg.item,
+              id: safeId,
+              item: {
+                ...msg.item,
+                id: safeId,
+                timestamp: safeTimestamp,
+              },
               isMine: false,
             },
           ]);
@@ -842,6 +872,11 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   }, [createRoom, joinRoom]);
 
   const refreshCustomRelayStatus = useCallback(() => {
+    if (peerRef.current?.isWsRelayActive()) {
+      usingCustomRelayRef.current = false;
+      setUsingCustomRelay(false);
+      return;
+    }
     const { usingCustomRelay: active } = getCustomIceServersFromStorage();
     usingCustomRelayRef.current = active;
     setUsingCustomRelay(active);
@@ -863,15 +898,25 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     const clean = text.trim();
     if (!clean) return;
     if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
+    if (new TextEncoder().encode(clean).byteLength > MAX_CONTROL_TEXT_BYTES) {
+      const file = new File([clean], `message-${Date.now()}.txt`, { type: 'text/plain' });
+      appendSystemNotice('Large message converted to text file transfer');
+      void sendFilesInternal([file]);
+      return;
+    }
     const timestamp = Date.now();
     const id = `msg-${timestamp}-${Math.random().toString(36).slice(2, 7)}`;
-    sendJSON({
+    const sent = sendJSON({
       type: 'chat-msg',
       id,
       sender: myUsernameRef.current,
       text: clean,
       timestamp,
     });
+    if (!sent) {
+      showToast('Message could not be sent — connection not ready');
+      return;
+    }
     setChatEntries((prev) => [
       ...prev,
       {
@@ -883,9 +928,16 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         isMine: true,
       },
     ]);
-  }, [sendJSON]);
+  }, [appendSystemNotice, sendFilesInternal, sendJSON, showToast]);
 
   const dispatchClipboardSync = useCallback((text: string, overrideType?: 'text' | 'url' | 'code' | 'image') => {
+    if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
+    if (new TextEncoder().encode(text).byteLength > MAX_CONTROL_TEXT_BYTES) {
+      const file = new File([text], `clipboard-${Date.now()}.txt`, { type: 'text/plain' });
+      appendSystemNotice('Large clipboard text sent as file');
+      void sendFilesInternal([file]);
+      return;
+    }
     const type = overrideType || detectClipboardContentType(text);
     const item: ClipboardItemData = {
       id: Math.random().toString(36).slice(2),
@@ -894,32 +946,37 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       timestamp: Date.now(),
       sender: myUsernameRef.current,
     };
-    if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
-    sendJSON({ type: 'clipboard-sync', item });
+    if (!sendJSON({ type: 'clipboard-sync', item })) {
+      showToast('Clipboard sync failed — connection not ready');
+      return;
+    }
     setChatEntries((prev) => [
       ...prev,
       { kind: 'clipboard', id: item.id, item, isMine: true },
     ]);
     showToast('Sent to connected device');
-  }, [sendJSON, showToast]);
+  }, [appendSystemNotice, sendFilesInternal, sendJSON, showToast]);
 
-  const sendClipboard = useCallback(async () => {
+  const sendClipboard = useCallback(async (): Promise<boolean> => {
     try {
       const data = await readSystemClipboard();
       if (!data) {
         showToast('Clipboard is empty or access was denied');
-        return;
+        return false;
       }
       if (data.file) {
         appendSystemNotice(`Sending clipboard image (${data.file.name})`);
         void sendFilesInternal([data.file]);
-        return;
+        return true;
       }
       if (data.content) {
         dispatchClipboardSync(data.content, data.type);
+        return true;
       }
+      return false;
     } catch {
       showToast('Could not access device clipboard');
+      return false;
     }
   }, [appendSystemNotice, dispatchClipboardSync, sendFilesInternal, showToast]);
 
@@ -1008,13 +1065,16 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
 
   const downloadAllReady = useCallback(() => {
     const fns = Array.from(downloadsByIdRef.current.values());
-    fns.forEach((fn, idx) => {
-      setTimeout(() => fn(), idx * 140);
-    });
+    fns.forEach((fn) => fn());
   }, []);
 
   const dismissTransfer = useCallback((fileId: string) => {
     downloadsByIdRef.current.delete(fileId);
+    const cleanupFn = cleanupsByIdRef.current.get(fileId);
+    if (cleanupFn) {
+      cleanupsByIdRef.current.delete(fileId);
+      void cleanupFn().catch(() => {});
+    }
     setTransfers((prev) => prev.map((t) => (t.id === fileId ? { ...t, dismissed: true } : t)));
   }, []);
 
@@ -1030,11 +1090,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       onDetected: (code: string) => void,
       onScannerError: (msg: string) => void,
     ) => {
+      scannerSessionGenRef.current += 1;
+      const myScannerGen = scannerSessionGenRef.current;
       if (qrScannerRef.current) {
         qrScannerRef.current.stop();
         qrScannerRef.current = null;
       }
-      qrScannerRef.current = await startCameraQRScanner(
+      const session = await startCameraQRScanner(
         videoEl,
         (code) => {
           showToast(`QR detected. Connecting to room ${code}.`);
@@ -1043,16 +1105,24 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           onDetected(code);
         },
         () => {
+          if (myScannerGen !== scannerSessionGenRef.current) return;
           onScannerError('Camera access denied or unavailable. Enter the 6-character code instead.');
           qrScannerRef.current?.stop();
           qrScannerRef.current = null;
         },
+        () => myScannerGen !== scannerSessionGenRef.current,
       );
+      if (myScannerGen !== scannerSessionGenRef.current) {
+        session.stop();
+        return;
+      }
+      qrScannerRef.current = session;
     },
     [showToast],
   );
 
   const stopScanner = useCallback(() => {
+    scannerSessionGenRef.current += 1;
     if (qrScannerRef.current) {
       qrScannerRef.current.stop();
       qrScannerRef.current = null;
@@ -1073,6 +1143,18 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     }
     return undefined;
   }, [createRoom, initialRoomFromUrl, joinRoom]);
+
+  // Warn before closing or refreshing tab while a file transfer is actively streaming
+  useEffect(() => {
+    const hasActive = transfers.some((t) => t.status === 'transferring');
+    if (!hasActive) return undefined;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [transfers]);
 
   // Cleanup WebRTC & WakeLock on unmount
   useEffect(() => {
@@ -1106,9 +1188,11 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       e.preventDefault();
       dragCounterRef.current = 0;
       setIsDraggingGlobal(false);
-      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-        handleQueueOrSendFiles(e.dataTransfer.files);
-      }
+      void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
+        if (dropped.length > 0) {
+          handleQueueOrSendFiles(dropped);
+        }
+      });
     };
 
     window.addEventListener('dragenter', onDragEnter);

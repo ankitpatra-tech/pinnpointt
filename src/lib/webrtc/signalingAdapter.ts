@@ -7,7 +7,7 @@
  *    (derived deterministically from room code, e.g. `pinnpointt-v1-${roomCode}`).
  *
  * Automatically falls back to serverless mode if the WebSocket signaling server
- * does not respond within 2,500ms (preventing backend cold-start blockages).
+ * does not respond within 6,000ms (leaving sufficient headroom inside the room join watchdog).
  */
 
 import { joinRoom } from 'trystero/nostr';
@@ -45,7 +45,7 @@ export interface SignalingAdapter {
 }
 
 const APP_NAMESPACE = 'pinnpointt-v1';
-const FALLBACK_TIMEOUT_MS = 12_000;
+const FALLBACK_TIMEOUT_MS = 6_000;
 
 // ---------------------------------------------------------------------------
 // 1. WebSocket Signaling Adapter
@@ -316,7 +316,7 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Hybrid Signaling Adapter (WebSocket Primary with 2500ms Serverless Fallback)
+// 3. Hybrid Signaling Adapter (WebSocket Primary with Serverless Fallback)
 // ---------------------------------------------------------------------------
 
 export class HybridSignalingAdapter implements SignalingAdapter {
@@ -388,7 +388,7 @@ export class HybridSignalingAdapter implements SignalingAdapter {
           });
       };
 
-      // Set fallback timer (2,500ms)
+      // Set fallback timer
       this.fallbackTimer = setTimeout(() => {
         triggerFallback(`Primary WebSocket server unresponsive after ${this.fallbackTimeoutMs}ms`);
       }, this.fallbackTimeoutMs);

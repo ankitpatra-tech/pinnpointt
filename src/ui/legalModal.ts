@@ -24,7 +24,31 @@ import {
 
 export type DocTab = 'privacy' | 'fair-usage' | 'disclaimer' | 'changelog' | 'contact';
 
+function getApiBaseUrl(): string {
+  const env = (
+    import.meta as unknown as {
+      env?: { VITE_API_URL?: string; VITE_SIGNAL_URL?: string; VITE_SIGNALING_URL?: string };
+    }
+  )?.env;
+  const explicitApi = env?.VITE_API_URL?.trim();
+  if (explicitApi) return explicitApi.replace(/\/+$/, '');
+
+  const signalUrl = (env?.VITE_SIGNAL_URL || env?.VITE_SIGNALING_URL || '').trim();
+  if (signalUrl && /^wss?:\/\//i.test(signalUrl)) {
+    try {
+      const parsed = new URL(signalUrl.replace(/^ws:/i, 'http:').replace(/^wss:/i, 'https:'));
+      return parsed.origin;
+    } catch {
+      // Fallback to same-origin
+    }
+  }
+  return '';
+}
+
+const API_BASE_URL = getApiBaseUrl();
+
 let activeOverlay: HTMLElement | null = null;
+let activeKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
 
 interface ContactStatusResponse {
   remaining: number;
@@ -51,6 +75,7 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
 
   const tabsWrap = document.createElement('div');
   tabsWrap.className = 'modal-tabs';
+  tabsWrap.setAttribute('role', 'tablist');
 
   const tabsConfig: { id: DocTab; label: string }[] = [
     { id: 'privacy', label: 'Privacy Policy' },
@@ -64,6 +89,8 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
     const tabBtn = document.createElement('button');
     tabBtn.className = `modal-tab ${id === initialTab ? 'active' : ''}`;
     tabBtn.type = 'button';
+    tabBtn.setAttribute('role', 'tab');
+    tabBtn.setAttribute('aria-selected', id === initialTab ? 'true' : 'false');
     tabBtn.textContent = label;
     tabBtn.setAttribute('data-tab-target', id);
     tabBtn.addEventListener('click', () => switchTab(overlay, id));
@@ -93,10 +120,10 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
 
   const handleKeydown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      window.removeEventListener('keydown', handleKeydown);
       closeModal();
     }
   };
+  activeKeydownHandler = handleKeydown;
   window.addEventListener('keydown', handleKeydown);
 
   document.body.append(overlay);
@@ -105,6 +132,10 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
 }
 
 export function closeModal(): void {
+  if (activeKeydownHandler) {
+    window.removeEventListener('keydown', activeKeydownHandler);
+    activeKeydownHandler = null;
+  }
   if (activeOverlay) {
     activeOverlay.remove();
     activeOverlay = null;
@@ -116,7 +147,9 @@ function switchTab(overlay: HTMLElement, tab: DocTab): void {
   const tabs = overlay.querySelectorAll('.modal-tab');
   tabs.forEach((t) => {
     const target = t.getAttribute('data-tab-target');
-    t.classList.toggle('active', target === tab);
+    const isActive = target === tab;
+    t.classList.toggle('active', isActive);
+    t.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
 
   const body = overlay.querySelector('.modal-body');
@@ -277,7 +310,20 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Release notes from v1.0.0 back through our public beta builds.</p>
+        <p>Release notes from v1.0.1 back through our public beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.0.1</span>
+            <span class="changelog-date">Video Save Fix, Transfer Reliability &amp; Security Hardening</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Large Video &amp; Media Save Fix:</strong> Fixed a bug where large videos over 50 MB appeared as saved before download completed. Finished transfers now keep a Save button and proper media file types on desktop and mobile.</li>
+            <li><strong>Folder Drops, Queuing &amp; Relay Polish:</strong> Added recursive folder drop support, automatic queuing for mid-transfer file drops, cleaner pause/resume recovery, and accurate custom relay vs. direct connection badges.</li>
+            <li><strong>Mobile Layout, Accessibility &amp; PWA Fixes:</strong> Fixed mobile room scrolling, keyboard modal focus and tab navigation, QR camera cleanup, offline service worker caching, and browser navigation guards during active transfers.</li>
+            <li><strong>Security &amp; Safety Hardening:</strong> Added spoofed filename detection and sanitization, strict incoming transfer size bounds, safe in-memory preview URLs, server rate limiting, and tightened browser security headers.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
@@ -518,7 +564,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
           if (span) span.textContent = text;
         };
 
-        void fetch('/api/contact/status', { cache: 'no-store' })
+        void fetch(`${API_BASE_URL}/api/contact/status`, { cache: 'no-store' })
           .then((res) => (res.ok ? (res.json() as Promise<ContactStatusResponse>) : null))
           .then((status) => {
             if (status && typeof status.remaining === 'number') {
@@ -555,7 +601,7 @@ function renderTabContent(tab: DocTab): HTMLElement {
           submitBtn.textContent = 'Sending...';
 
           try {
-            const res = await fetch('/api/contact', {
+            const res = await fetch(`${API_BASE_URL}/api/contact`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
