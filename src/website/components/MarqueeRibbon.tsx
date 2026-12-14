@@ -48,7 +48,7 @@ export const MarqueeRibbon: React.FC<MarqueeRibbonProps> = ({ tier }) => {
       aria-hidden="true"
     >
       <div
-        className={`pp-marquee-ribbon w-[104vw] -ml-[2vw] bg-[#2D3B68]/95 dark:bg-[#222B4A]/92 border-y border-white/20 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_28px_-16px_rgba(32,45,88,0.35)] ${
+        className={`pp-marquee-ribbon w-[104vw] ms-[-2vw] bg-[#2D3B68]/95 dark:bg-[#222B4A]/92 border-y border-white/20 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_28px_-16px_rgba(32,45,88,0.35)] ${
           tier === 'full' ? 'md:-rotate-1' : ''
         }`}
       >

@@ -49,6 +49,7 @@ const API_BASE_URL = getApiBaseUrl();
 
 let activeOverlay: HTMLElement | null = null;
 let activeKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
+let previousFocusedEl: HTMLElement | null = null;
 
 interface ContactStatusResponse {
   remaining: number;
@@ -61,6 +62,8 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
     switchTab(activeOverlay, initialTab);
     return;
   }
+
+  previousFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -121,6 +124,22 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
   const handleKeydown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   };
   activeKeydownHandler = handleKeydown;
@@ -129,6 +148,8 @@ export function openDocModal(initialTab: DocTab = 'privacy'): void {
   document.body.append(overlay);
   document.body.classList.add('modal-open');
   activeOverlay = overlay;
+  const activeTabBtn = tabsWrap.querySelector<HTMLElement>('.modal-tab.active');
+  (activeTabBtn || closeBtn).focus();
 }
 
 export function closeModal(): void {
@@ -141,6 +162,10 @@ export function closeModal(): void {
     activeOverlay = null;
     document.body.classList.remove('modal-open');
   }
+  if (previousFocusedEl && previousFocusedEl.isConnected) {
+    previousFocusedEl.focus();
+  }
+  previousFocusedEl = null;
 }
 
 function switchTab(overlay: HTMLElement, tab: DocTab): void {

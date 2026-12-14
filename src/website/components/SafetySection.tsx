@@ -131,10 +131,10 @@ const FileInspectionCard: React.FC<FileInspectionCardProps> = ({
           ? { rotateX: tilt.rx, rotateY: tilt.ry }
           : undefined
       }
-      whileTap={{ scale: 0.98 }}
-      transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+      whileTap={{ scale: 0.96 }}
+      transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
       style={tier === 'full' ? { transformPerspective: 800 } : undefined}
-      className={`sandbox-btn relative overflow-hidden text-left rounded-2xl p-4 sm:p-5 border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-5 ${
+      className={`sandbox-btn relative overflow-hidden text-start rounded-2xl p-4 sm:p-5 border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-5 ${
         isActive
           ? 'active bg-[#1D1F25] border-white/45 text-white'
           : 'bg-white/[0.03] border-white/10 text-[#A1A3AA] hover:border-white/30 hover:text-white'
@@ -432,7 +432,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
             </motion.div>
 
             <div className="min-w-0">
-              <h3 className="text-[1.45rem] sm:text-[1.75rem] leading-tight font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.015em] sm:whitespace-nowrap">
+              <h3 className="text-[1.45rem] sm:text-[1.75rem] leading-tight font-bold text-[#F5F4F0] m-0 mb-2 tracking-[-0.015em]">
                 Checking files before you save.
               </h3>
               <p className="text-[14.5px] text-[#A1A3AA] m-0">
@@ -475,9 +475,9 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
             <AnimatePresence mode="wait">
               <motion.div
                 key={`${activeSample.id}-${isScanning ? 'scan' : 'ready'}`}
-                initial={{ opacity: 0, y: 4 }}
+                initial={tier === 'full' ? { opacity: 0, y: 4 } : { opacity: 0 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
+                exit={tier === 'full' ? { opacity: 0, y: -4 } : { opacity: 0 }}
                 transition={{ duration: 0.16 }}
                 className="flex flex-col lg:flex-row lg:items-center justify-between gap-5"
               >

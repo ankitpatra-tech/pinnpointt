@@ -26,7 +26,7 @@ export const PinnPointtLogo: React.FC<PinnPointtLogoProps> = ({
       aria-hidden="true"
       className={`shrink-0 ${className}`}
       whileHover={prefersReduced || isConnecting ? undefined : { scale: 1.04 }}
-      transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+      transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
     >
       <rect
         width="32"
@@ -60,7 +60,7 @@ export const PinnPointtLogo: React.FC<PinnPointtLogoProps> = ({
           isConnecting && !prefersReduced
             ? { duration: 2.4, repeat: Infinity, ease: 'linear' }
             : hovered && !prefersReduced
-              ? { type: 'spring', stiffness: 260, damping: 20 }
+              ? { type: 'spring', duration: 0.3, bounce: 0 }
               : { duration: 0.6, ease: [0.22, 1, 0.36, 1] }
         }
       >

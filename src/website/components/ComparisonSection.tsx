@@ -256,7 +256,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                       initial={tier === 'full' ? { opacity: 0, y: 12, scale: 0.96 } : { opacity: 1 }}
                       whileInView={{ opacity: 1, y: 0, scale: 1 }}
                       viewport={{ once: true, amount: 'some' }}
-                      transition={{ type: 'spring', stiffness: 320, damping: 24, delay: 0.05 }}
+                      transition={{ type: 'spring', duration: 0.3, bounce: 0, delay: 0.05 }}
                       className="self-end max-w-[85%] bg-[#EBD98A]/75 border border-[#C9AF47]/30 backdrop-blur-sm rounded-2xl rounded-br-sm px-4 py-2.5 text-[14px] font-semibold text-[#111214]"
                     >
                       Opened PinnPointt, scan this code real quick 👀
@@ -276,7 +276,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                       initial={tier === 'full' ? { opacity: 0, y: 12, scale: 0.96 } : { opacity: 1 }}
                       whileInView={{ opacity: 1, y: 0, scale: 1 }}
                       viewport={{ once: true, amount: 'some' }}
-                      transition={{ type: 'spring', stiffness: 320, damping: 24, delay: 0.24 }}
+                      transition={{ type: 'spring', duration: 0.3, bounce: 0, delay: 0.24 }}
                       className="self-start max-w-[85%] bg-[#F3F2EE] dark:bg-[#1E2028] rounded-2xl rounded-bl-sm px-4 py-2.5 text-[14px] font-medium text-[#111214] dark:text-[#F5F4F0]"
                     >
                       Wait it actually sent in full 4K with zero login?? 🔥
@@ -286,7 +286,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                       initial={tier === 'full' ? { opacity: 0, y: 12, scale: 0.96 } : { opacity: 1 }}
                       whileInView={{ opacity: 1, y: 0, scale: 1 }}
                       viewport={{ once: true, amount: 'some' }}
-                      transition={{ type: 'spring', stiffness: 320, damping: 24, delay: 0.34 }}
+                      transition={{ type: 'spring', duration: 0.3, bounce: 0, delay: 0.34 }}
                       className="self-end flex flex-col items-end gap-2 max-w-[90%]"
                     >
                       <div className="bg-[#EBD98A]/75 border border-[#C9AF47]/30 backdrop-blur-sm rounded-2xl rounded-br-sm px-4 py-2.5 text-[14px] font-semibold text-[#111214]">

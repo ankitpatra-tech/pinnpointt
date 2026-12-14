@@ -50,12 +50,12 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
   const [copiedStoryLink, setCopiedStoryLink] = useState(false);
 
   useEffect(() => {
-    if (pausedAuto) return;
+    if (pausedAuto || tier !== 'full') return;
     const id = window.setInterval(() => {
       setActiveBeat((prev) => (prev === '01' ? '02' : prev === '02' ? '03' : '01'));
     }, 5000);
     return () => window.clearInterval(id);
-  }, [pausedAuto]);
+  }, [pausedAuto, tier]);
 
   const handleSelectBeat = (beat: StoryBeat) => {
     setPausedAuto(true);
@@ -115,9 +115,9 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
           className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center"
         >
           {/* Left Column */}
-          <div className="lg:col-span-5 relative flex flex-col divide-y divide-[#E1DACB] dark:divide-white/10 border-t border-b border-[#E1DACB] dark:border-white/10 pl-4">
+          <div className="lg:col-span-5 relative flex flex-col divide-y divide-[#E1DACB] dark:divide-white/10 border-t border-b border-[#E1DACB] dark:border-white/10 ps-4">
             <div
-              className="absolute left-0 top-0 bottom-0 w-[2px] bg-[#E1DACB] dark:bg-white/10 overflow-hidden"
+              className="absolute start-0 top-0 bottom-0 w-[2px] bg-[#E1DACB] dark:bg-white/10 overflow-hidden"
               aria-hidden="true"
             >
               <motion.div
@@ -145,7 +145,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                   type="button"
                   data-story-beat={beat.id}
                   onClick={() => handleSelectBeat(beat)}
-                  className="story-beat-btn group text-left bg-transparent border-0 py-5 sm:py-6 px-0 cursor-pointer flex items-start gap-4 transition-opacity"
+                  className="story-beat-btn group text-start bg-transparent border-0 py-5 sm:py-6 px-0 cursor-pointer flex items-start gap-4 transition-opacity"
                 >
                   <span
                     className={`font-mono-data text-[13px] font-semibold pt-1.5 shrink-0 transition-colors ${
@@ -202,16 +202,16 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                       exit={tier === 'full' ? { opacity: 0, rotateY: 8, scale: 0.96 } : { opacity: 0 }}
                       transition={
                         tier === 'full'
-                          ? { type: 'spring', stiffness: 220, damping: 26 }
+                          ? { type: 'spring', duration: 0.3, bounce: 0 }
                           : { duration: 0.16 }
                       }
                       className="w-full flex flex-col sm:flex-row items-center justify-center gap-7 sm:gap-10"
                     >
                       <motion.div
-                        initial={tier === 'full' ? { scale: 0.92, rotate: -3 } : undefined}
+                        initial={tier === 'full' ? { scale: 0.96, rotate: -2 } : undefined}
                         animate={{ scale: 1, rotate: 0 }}
-                        transition={{ type: 'spring', stiffness: 320, damping: 20 }}
-                        className="relative w-40 h-40 rounded-3xl bg-[#4E6BBE]/85 dark:bg-[#4E6BBE]/60 backdrop-blur-xl border border-white/25 p-4 flex items-center justify-center shadow-[0_20px_40px_-16px_rgba(78,107,190,0.32)] overflow-hidden"
+                        transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
+                        className="relative w-40 h-40 rounded-[32px] bg-[#4E6BBE]/85 dark:bg-[#4E6BBE]/60 backdrop-blur-xl border border-white/25 p-4 flex items-center justify-center shadow-[0_20px_40px_-16px_rgba(78,107,190,0.32)] overflow-hidden"
                       >
                         <div className="relative z-10 w-full h-full bg-white rounded-2xl flex items-center justify-center overflow-hidden">
                           <QrCode size={78} strokeWidth={1.7} className="text-[#111214]" aria-hidden="true" />
@@ -256,7 +256,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                       exit={tier === 'full' ? { opacity: 0, rotateY: 8, scale: 0.96 } : { opacity: 0 }}
                       transition={
                         tier === 'full'
-                          ? { type: 'spring', stiffness: 220, damping: 26 }
+                          ? { type: 'spring', duration: 0.3, bounce: 0 }
                           : { duration: 0.16 }
                       }
                       className="w-full max-w-lg flex flex-col gap-4"
@@ -343,7 +343,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                       exit={tier === 'full' ? { opacity: 0, rotateY: 8, scale: 0.96 } : { opacity: 0 }}
                       transition={
                         tier === 'full'
-                          ? { type: 'spring', stiffness: 220, damping: 26 }
+                          ? { type: 'spring', duration: 0.3, bounce: 0 }
                           : { duration: 0.16 }
                       }
                       className="w-full max-w-lg flex flex-col gap-5"
@@ -436,7 +436,7 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                       type="button"
                       onClick={() => handleSelectBeat(beat)}
                       aria-label={`Show step ${beat.id}`}
-                      className={`h-1.5 rounded-full border-0 cursor-pointer transition-all duration-200 ${
+                      className={`h-1.5 rounded-full border-0 cursor-pointer transition-[width,background-color] duration-200 ${
                         activeBeat === beat.id ? `w-10 ${dotActiveColor}` : 'w-4 bg-[#E8E6DF] dark:bg-white/15 hover:bg-[#C6C3BA]'
                       }`}
                     />

@@ -84,7 +84,7 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
         onMouseMove={tier === 'full' ? handleMouseMove : undefined}
         onMouseLeave={tier === 'full' ? handleMouseLeave : undefined}
         whileHover={tier === 'full' ? { y: -1 } : undefined}
-        whileTap={{ scale: 0.97 }}
+        whileTap={{ scale: 0.96 }}
         style={tier === 'full' ? { x: springX, y: springY } : undefined}
         className={classes}
         data-testid={dataTestId}
@@ -102,7 +102,7 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
       onMouseMove={tier === 'full' ? handleMouseMove : undefined}
       onMouseLeave={tier === 'full' ? handleMouseLeave : undefined}
       whileHover={tier === 'full' ? { y: -1 } : undefined}
-      whileTap={{ scale: 0.97 }}
+      whileTap={{ scale: 0.96 }}
       style={tier === 'full' ? { x: springX, y: springY } : undefined}
       className={classes}
       data-testid={dataTestId}

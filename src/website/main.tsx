@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { AnimatePresence, motion, useScroll } from 'framer-motion';
+import { AnimatePresence, MotionConfig, motion, useScroll } from 'framer-motion';
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { ThemeProvider, useTheme } from '../context/ThemeProvider';
 import { usePerformanceTier } from '../hooks/usePerformanceTier';
@@ -71,6 +71,7 @@ const WebsiteShell: React.FC = () => {
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div
       data-performance-tier={tier}
       className="min-h-screen bg-white dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]"
@@ -88,15 +89,15 @@ const WebsiteShell: React.FC = () => {
             aria-hidden="true"
           >
             <motion.div
-              initial={{ scale: 0.9, opacity: 0, y: 8 }}
+              initial={tier === 'full' ? { scale: 0.96, opacity: 0, y: 8 } : { opacity: 0 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 24, bounce: 0 }}
+              transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
               className="w-20 h-20 rounded-[22px] bg-white dark:bg-[#191A22] border border-black/10 dark:border-white/15 shadow-xl flex items-center justify-center"
             >
               <PinnPointtLogo size={46} isConnecting />
             </motion.div>
             <motion.span
-              initial={{ opacity: 0, y: 6 }}
+              initial={tier === 'full' ? { opacity: 0, y: 6 } : { opacity: 0 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.08, duration: 0.22 }}
               className="font-mono-data text-[12px] font-semibold tracking-wide text-[#52555C] dark:text-[#A1A3AA]"
@@ -109,7 +110,7 @@ const WebsiteShell: React.FC = () => {
 
       <motion.div
         initial={tier === 'full' ? { opacity: 0, y: 8 } : false}
-        animate={wipingToApp ? { scale: 0.985, opacity: 0 } : { scale: 1, opacity: 1, y: 0 }}
+        animate={wipingToApp ? { scale: tier === 'full' ? 0.985 : 1, opacity: 0 } : { scale: 1, opacity: 1, y: 0 }}
         transition={{ duration: tier === 'full' ? 0.28 : 0.14, ease: [0.22, 1, 0.36, 1] }}
       >
 
@@ -120,7 +121,7 @@ const WebsiteShell: React.FC = () => {
             aria-hidden="true"
             data-testid="scroll-progress-hairline"
             style={{ scaleX: scrollYProgress }}
-            className="h-[2px] w-full origin-left bg-[#FF4F00] dark:bg-[#FF5A1F]"
+            className="h-[2px] w-full ltr:origin-left rtl:origin-right bg-[#FF4F00] dark:bg-[#FF5A1F]"
           />
         )}
         <div data-testid="website-nav-inner" className="w-[94vw] max-w-[1520px] mx-auto h-16 flex items-center justify-between gap-2.5 sm:gap-6">
@@ -128,7 +129,7 @@ const WebsiteShell: React.FC = () => {
             href="/"
             onMouseEnter={() => setLogoHovered(true)}
             onMouseLeave={() => setLogoHovered(false)}
-            whileTap={{ scale: 0.98 }}
+            whileTap={{ scale: 0.96 }}
             className="group inline-flex items-center gap-2.5 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0"
           >
             <PinnPointtLogo size={28} hovered={logoHovered} />
@@ -155,7 +156,7 @@ const WebsiteShell: React.FC = () => {
                   {isHovered && tier === 'full' && (
                     <motion.span
                       layoutId="nav-hover-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
                       className="absolute inset-0 rounded-full bg-[#F3EFE6] dark:bg-[#1E2028] -z-10"
                       aria-hidden="true"
                     />
@@ -171,7 +172,7 @@ const WebsiteShell: React.FC = () => {
             <motion.button
               type="button"
               onClick={(e) => toggleTheme(e)}
-              whileTap={{ scale: 0.92 }}
+              whileTap={{ scale: 0.96 }}
               data-testid="website-theme-toggle"
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               className="w-9 h-9 rounded-full bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-colors"
@@ -180,10 +181,10 @@ const WebsiteShell: React.FC = () => {
                 {theme === 'dark' ? (
                   <motion.span
                     key="icon-sun"
-                    initial={{ rotate: -60, scale: 0.7, opacity: 0 }}
+                    initial={tier === 'full' ? { rotate: -60, scale: 0.7, opacity: 0 } : { opacity: 0 }}
                     animate={{ rotate: 0, scale: 1, opacity: 1 }}
-                    exit={{ rotate: 60, scale: 0.7, opacity: 0 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+                    exit={tier === 'full' ? { rotate: 60, scale: 0.7, opacity: 0 } : { opacity: 0 }}
+                    transition={tier === 'full' ? { type: 'spring', duration: 0.3, bounce: 0 } : { duration: 0.12 }}
                     className="inline-flex"
                   >
                     <Sun size={15} strokeWidth={2.2} aria-hidden="true" />
@@ -191,10 +192,10 @@ const WebsiteShell: React.FC = () => {
                 ) : (
                   <motion.span
                     key="icon-moon"
-                    initial={{ rotate: 60, scale: 0.7, opacity: 0 }}
+                    initial={tier === 'full' ? { rotate: 60, scale: 0.7, opacity: 0 } : { opacity: 0 }}
                     animate={{ rotate: 0, scale: 1, opacity: 1 }}
-                    exit={{ rotate: -60, scale: 0.7, opacity: 0 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+                    exit={tier === 'full' ? { rotate: -60, scale: 0.7, opacity: 0 } : { opacity: 0 }}
+                    transition={tier === 'full' ? { type: 'spring', duration: 0.3, bounce: 0 } : { duration: 0.12 }}
                     className="inline-flex"
                   >
                     <Moon size={15} strokeWidth={2.2} aria-hidden="true" />
@@ -232,9 +233,9 @@ const WebsiteShell: React.FC = () => {
           {drawerOpen && (
             <motion.nav
               id="site-nav-links"
-              initial={{ opacity: 0, y: -6 }}
+              initial={tier === 'full' ? { opacity: 0, y: -6 } : { opacity: 0 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
+              exit={tier === 'full' ? { opacity: 0, y: -6 } : { opacity: 0 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               className="mobile-open md:hidden bg-white dark:bg-[#0E0F12] border-t border-[#E8E6DF] dark:border-white/10 px-6 py-2 flex flex-col"
               aria-label="Mobile Navigation"
@@ -248,11 +249,22 @@ const WebsiteShell: React.FC = () => {
                   key={href}
                   href={href}
                   onClick={() => setDrawerOpen(false)}
-                  className="py-3 text-[14.5px] font-medium text-[#111214] dark:text-[#F5F4F0] no-underline border-b border-[#E8E6DF] dark:border-white/10 last:border-b-0"
+                  className="py-3 text-[14.5px] font-medium text-[#111214] dark:text-[#F5F4F0] no-underline border-b border-[#E8E6DF] dark:border-white/10"
                 >
                   {label}
                 </a>
               ))}
+              <a
+                href="/app"
+                onClick={(e) => {
+                  setDrawerOpen(false);
+                  navigateToApp(e);
+                }}
+                data-testid="mobile-nav-start-sharing"
+                className="sm:hidden mt-2 mb-1 inline-flex items-center justify-center rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-4 py-2.5 text-[14px] font-semibold no-underline"
+              >
+                Open a room
+              </a>
             </motion.nav>
           )}
         </AnimatePresence>
@@ -261,16 +273,25 @@ const WebsiteShell: React.FC = () => {
       <main className="overflow-x-hidden">
         <HeroStage tier={tier} onStartSharing={navigateToApp} />
         <MarqueeRibbon tier={tier} />
-        <Suspense fallback={null}>
+        <Suspense fallback={<div id="comparison" className="min-h-[420px]" aria-hidden="true" />}>
           <ComparisonSection tier={tier} />
+        </Suspense>
+        <Suspense fallback={<div id="how-it-works" className="min-h-[420px]" aria-hidden="true" />}>
           <ProductStorySection tier={tier} />
+        </Suspense>
+        <Suspense fallback={<div id="safety" className="min-h-[420px]" aria-hidden="true" />}>
           <SafetySection tier={tier} />
+        </Suspense>
+        <Suspense fallback={<div id="roadmap" className="min-h-[420px]" aria-hidden="true" />}>
           <RoadmapSection tier={tier} />
+        </Suspense>
+        <Suspense fallback={<div id="faq" className="min-h-[420px]" aria-hidden="true" />}>
           <FaqFounderFooter tier={tier} onStartSharing={navigateToApp} onOpenModal={handleOpenModal} />
         </Suspense>
       </main>
       </motion.div>
     </div>
+    </MotionConfig>
   );
 };
 

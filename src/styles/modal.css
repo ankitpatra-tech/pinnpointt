@@ -47,6 +47,7 @@
   padding: 0;
   border: none;
   overflow-x: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
   max-width: calc(100% - 44px);
   box-sizing: border-box;
@@ -69,11 +70,16 @@
   cursor: pointer;
   white-space: nowrap;
   transition: color 140ms ease, border-color 140ms ease;
-  outline: none;
   user-select: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.modal-tab:focus-visible {
+  outline: 2px solid #FF4F00;
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 @media (max-width: 500px) {
@@ -87,8 +93,10 @@
   }
 }
 
-.modal-tab:hover {
-  color: #111214;
+@media (hover: hover) {
+  .modal-tab:hover {
+    color: #111214;
+  }
 }
 
 .modal-tab.active {
@@ -114,15 +122,18 @@
   padding: 0;
 }
 
-.modal-close-btn:hover {
-  color: #111214;
-  border-color: #D2CEC4;
-  background: #EFECE4;
+@media (hover: hover) {
+  .modal-close-btn:hover {
+    color: #111214;
+    border-color: #D2CEC4;
+    background: #EFECE4;
+  }
 }
 
 .modal-body {
   padding: 24px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   font-size: 14px;
   line-height: 1.6;
   background: #FFFFFF;
@@ -248,7 +259,7 @@
   border-radius: 12px;
   padding: 16px 18px;
   margin-bottom: 12px;
-  text-align: left;
+  text-align: start;
 }
 
 .changelog-badge-row {
@@ -279,7 +290,7 @@
 
 .changelog-list {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -297,7 +308,7 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  text-align: left;
+  text-align: start;
 }
 
 .contact-header {
@@ -361,7 +372,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  text-align: left;
+  text-align: start;
 }
 
 .form-label {
@@ -491,9 +502,11 @@
   transition: background-color 140ms ease, transform 120ms ease, opacity 140ms ease;
 }
 
-.btn-contact-submit:hover:not(:disabled) {
-  background: #27292E;
-  border-color: #27292E;
+@media (hover: hover) {
+  .btn-contact-submit:hover:not(:disabled) {
+    background: #27292E;
+    border-color: #27292E;
+  }
 }
 
 .btn-contact-submit:active:not(:disabled) {
@@ -528,8 +541,13 @@ html.dark .modal-tab,
   color: #A1A3AA;
 }
 
-html.dark .modal-tab:hover,
-[data-theme="dark"] .modal-tab:hover,
+@media (hover: hover) {
+  html.dark .modal-tab:hover,
+  [data-theme="dark"] .modal-tab:hover {
+    color: #F5F4F0;
+  }
+}
+
 html.dark .modal-tab.active,
 [data-theme="dark"] .modal-tab.active {
   color: #F5F4F0;
@@ -547,10 +565,12 @@ html.dark .modal-close-btn,
   color: #A1A3AA;
 }
 
-html.dark .modal-close-btn:hover,
-[data-theme="dark"] .modal-close-btn:hover {
-  color: #F5F4F0;
-  background: #262932;
+@media (hover: hover) {
+  html.dark .modal-close-btn:hover,
+  [data-theme="dark"] .modal-close-btn:hover {
+    color: #F5F4F0;
+    background: #262932;
+  }
 }
 
 html.dark .modal-section h3,

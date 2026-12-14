@@ -143,7 +143,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
   };
 
   const handleCopyUrl = () => {
-    navigator.clipboard?.writeText('https://stay.example.com/checkin').catch(() => {});
+    navigator.clipboard?.writeText('https://stay.example.com').catch(() => {});
     setCopiedLink(true);
     window.setTimeout(() => setCopiedLink(false), 1400);
   };
@@ -178,9 +178,9 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
           </EditorialHeading>
 
           <motion.p
-            initial={tier === 'full' ? { opacity: 0, y: 12 } : { opacity: 1 }}
+            initial={tier === 'full' ? { opacity: 0, y: 12 } : false}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.08 }}
+            transition={{ duration: tier === 'full' ? 0.45 : 0.15, delay: tier === 'full' ? 0.08 : 0 }}
             className="text-[16px] sm:text-[18.5px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] max-w-2xl mx-auto m-0 mb-8"
           >
             No accounts to create, no cloud drives to log into, and no random 2 GB paywalls. Just open PinnPointt on your phone and computer, connect in a second, and chat live while moving photos, links, and huge videos straight between them. When you close the tab, everything is gone.
@@ -339,10 +339,10 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 {packetInFlight === 'message' && (
                   <motion.div
                     key={`fly-msg-${messageCount}`}
-                    initial={{ x: -85, y: 12, scale: 0.78, opacity: 0 }}
-                    animate={{ x: 85, y: 4, scale: 1, opacity: 1 }}
-                    exit={{ opacity: 0, scale: 0.75 }}
-                    transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+                    initial={tier === 'full' ? { x: -85, y: 12, scale: 0.78, opacity: 0 } : { opacity: 0 }}
+                    animate={{ x: tier === 'full' ? 85 : 0, y: 4, scale: 1, opacity: 1 }}
+                    exit={tier === 'full' ? { opacity: 0, scale: 0.75 } : { opacity: 0 }}
+                    transition={tier === 'full' ? { type: 'spring', duration: 0.3, bounce: 0 } : { duration: 0.14 }}
                     className="absolute top-[38%] z-20 inline-flex items-center gap-1.5 bg-[#FFE66D] text-[#111214] border border-[#F5D645] rounded-full px-3 py-1 text-[11.5px] font-semibold shadow-md whitespace-nowrap"
                     aria-hidden="true"
                   >
@@ -353,10 +353,10 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 {packetInFlight === 'video' && (
                   <motion.div
                     key={`fly-vid-${videoRunCount}`}
-                    initial={{ x: -85, y: 12, scale: 0.78, opacity: 0 }}
-                    animate={{ x: 85, y: 4, scale: 1, opacity: 1 }}
-                    exit={{ opacity: 0, scale: 0.75 }}
-                    transition={{ type: 'spring', stiffness: 240, damping: 19 }}
+                    initial={tier === 'full' ? { x: -85, y: 12, scale: 0.78, opacity: 0 } : { opacity: 0 }}
+                    animate={{ x: tier === 'full' ? 85 : 0, y: 4, scale: 1, opacity: 1 }}
+                    exit={tier === 'full' ? { opacity: 0, scale: 0.75 } : { opacity: 0 }}
+                    transition={tier === 'full' ? { type: 'spring', duration: 0.3, bounce: 0 } : { duration: 0.14 }}
                     className="absolute top-[38%] z-20 inline-flex items-center gap-1.5 bg-[#FF3B6B] dark:bg-[#FF4F7B] text-white rounded-full px-3 py-1 text-[11.5px] font-semibold shadow-md whitespace-nowrap"
                     aria-hidden="true"
                   >
@@ -373,7 +373,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   whileHover={tier === 'full' ? { scale: 1.03, y: -1 } : undefined}
                   whileTap={{ scale: 0.96 }}
                   data-testid="demo-send-message"
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#E8D57A]/70 dark:bg-[#D4B74E]/22 backdrop-blur-xl border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 px-4 py-2 text-[12.5px] font-bold text-[#111214] dark:text-[#F5E9B8] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_8px_18px_-8px_rgba(17,18,20,0.12)] transition whitespace-nowrap"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#E8D57A]/70 dark:bg-[#D4B74E]/22 backdrop-blur-xl border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 px-4 py-2 text-[12.5px] font-bold text-[#111214] dark:text-[#F5E9B8] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_8px_18px_-8px_rgba(17,18,20,0.12)] transition-[transform,background-color,border-color,opacity] duration-150 whitespace-nowrap"
                 >
                   <MessageSquare size={14} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
                   <span>Send a chat</span>
@@ -385,7 +385,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   whileHover={tier === 'full' ? { scale: 1.03, y: -1 } : undefined}
                   whileTap={{ scale: 0.96 }}
                   data-testid="demo-send-video"
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#C95A7D]/20 dark:bg-[#DC6D90]/25 backdrop-blur-xl border border-[#C95A7D]/35 dark:border-[#EB8CA9]/35 px-4 py-2 text-[12.5px] font-bold text-[#8E2B4A] dark:text-[#F8C2D2] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_18px_-8px_rgba(201,90,125,0.16)] transition whitespace-nowrap"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#C95A7D]/20 dark:bg-[#DC6D90]/25 backdrop-blur-xl border border-[#C95A7D]/35 dark:border-[#EB8CA9]/35 px-4 py-2 text-[12.5px] font-bold text-[#8E2B4A] dark:text-[#F8C2D2] cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_18px_-8px_rgba(201,90,125,0.16)] transition-[transform,background-color,border-color,opacity] duration-150 whitespace-nowrap"
                 >
                   <Film size={14} aria-hidden="true" />
                   <span>Drop a 4K video</span>
@@ -397,7 +397,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                   whileHover={tier === 'full' ? { scale: 1.03, y: -1 } : undefined}
                   whileTap={{ scale: 0.96 }}
                   data-testid="demo-react-burst"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22 border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-4 py-1.5 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer shadow-2xs transition whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22 border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-4 py-1.5 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer shadow-2xs transition-[transform,background-color,border-color,opacity] duration-150 whitespace-nowrap"
                 >
                   <Smile size={14} aria-hidden="true" />
                   <span>React</span>
@@ -428,7 +428,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 <div className="aspect-[16/10] w-full bg-[#111214] dark:bg-[#191B20] rounded-t-[24px] rounded-b-[10px] p-[11px] shadow-[0_38px_90px_-22px_rgba(17,18,20,0.26)] dark:shadow-[0_38px_90px_-22px_rgba(0,0,0,0.7)] border border-[#2B2E36] flex flex-col">
                   <div className="mx-auto w-1.5 h-1.5 rounded-full bg-[#3A3D46] mb-2 shrink-0" aria-hidden="true" />
 
-                  <div className="flex-1 bg-white dark:bg-[#141519] rounded-[14px] p-5 flex flex-col justify-between overflow-hidden">
+                  <div className="flex-1 bg-white dark:bg-[#141519] rounded-[12px] p-5 flex flex-col justify-between overflow-hidden">
                     <div className="flex items-center justify-between pb-3 border-b border-[#E8E6DF] dark:border-white/10">
                       <div className="flex items-center gap-2">
                         <Wifi size={14} className="text-[#22A06B] dark:text-[#34D399]" aria-hidden="true" />
@@ -535,9 +535,9 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                           <AnimatePresence mode="popLayout">
                             <motion.div
                               key={`laptop-msg-${messageCount}`}
-                              initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                              initial={tier === 'full' ? { opacity: 0, y: 8, scale: 0.96 } : { opacity: 0 }}
                               animate={{ opacity: 1, y: 0, scale: 1 }}
-                              transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+                              transition={tier === 'full' ? { type: 'spring', duration: 0.3, bounce: 0 } : { duration: 0.14 }}
                               className="bg-[#FFE66D] rounded-2xl rounded-br-sm px-3.5 py-2 text-[12.5px] font-semibold text-[#111214]"
                               data-testid="hero-live-bubble"
                             >
@@ -594,19 +594,46 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 </div>
                 <div className="h-1.5 rounded-full bg-white dark:bg-[#111214] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-[#FF3B6B] dark:bg-[#FF4F7B] transition-all duration-300"
-                    style={{ width: `${videoProgress}%` }}
+                    className="h-full w-full rounded-full bg-[#FF3B6B] dark:bg-[#FF4F7B] transition-transform duration-300 origin-left"
+                    style={{ transform: `scaleX(${videoProgress / 100})` }}
                   />
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 text-[12.5px]">
+            <div className="relative flex flex-col gap-2 text-[12.5px]">
               <div className="self-start bg-[#F3F2EE] dark:bg-[#23262F] rounded-2xl rounded-bl-sm px-3 py-2 text-[#111214] dark:text-[#F5F4F0]">
                 Sending the raw clips!
               </div>
-              <div className="self-end bg-[#FFE66D] rounded-2xl rounded-br-sm px-3 py-2 font-semibold text-[#111214]">
-                {activeChatQuip}
+              <div className="relative self-end flex items-center gap-2">
+                <AnimatePresence>
+                  {showReactionBurst && (
+                    <motion.div
+                      key={`mobile-react-${reactionRunId}`}
+                      data-testid="mobile-hero-reaction-burst"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="inline-flex items-center gap-1 bg-white dark:bg-[#1C1E26] border border-[#E8E6DF] dark:border-white/15 rounded-full px-2.5 py-0.5 shadow-sm text-[12px]"
+                    >
+                      <span>🔥</span>
+                      <span>⚡</span>
+                      <span>🙌</span>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                {typingInFlight ? (
+                  <div className="bg-[#FFE66D] rounded-2xl rounded-br-sm px-3 py-2 inline-flex items-center gap-1" aria-label="Typing">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#111214]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#111214] opacity-70" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#111214] opacity-45" />
+                  </div>
+                ) : (
+                  <div className="bg-[#FFE66D] rounded-2xl rounded-br-sm px-3 py-2 font-semibold text-[#111214]">
+                    {activeChatQuip}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -614,7 +641,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               <button
                 type="button"
                 onClick={triggerMessageDemo}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#E8D57A]/70 dark:bg-[#D4B74E]/22 backdrop-blur-md border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 px-3.5 py-2 text-[12.5px] font-bold text-[#111214] dark:text-[#F5E9B8] cursor-pointer active:scale-[0.97]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#E8D57A]/70 dark:bg-[#D4B74E]/22 backdrop-blur-md border border-[#C9AF47]/35 dark:border-[#DFBE58]/30 px-3.5 py-2 text-[12.5px] font-bold text-[#111214] dark:text-[#F5E9B8] cursor-pointer enabled:active:scale-[0.96] transition-transform duration-150"
               >
                 <MessageSquare size={14} className="text-[#8B6F19] dark:text-[#E8CC75]" aria-hidden="true" />
                 <span>Send a chat</span>
@@ -623,7 +650,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
                 type="button"
                 onClick={triggerVideoDemo}
                 data-testid="mobile-demo-send-video"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#C95A7D]/20 dark:bg-[#DC6D90]/25 backdrop-blur-md border border-[#C95A7D]/35 dark:border-[#EB8CA9]/35 px-3.5 py-2 text-[12.5px] font-bold text-[#8E2B4A] dark:text-[#F8C2D2] cursor-pointer active:scale-[0.97]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#C95A7D]/20 dark:bg-[#DC6D90]/25 backdrop-blur-md border border-[#C95A7D]/35 dark:border-[#EB8CA9]/35 px-3.5 py-2 text-[12.5px] font-bold text-[#8E2B4A] dark:text-[#F8C2D2] cursor-pointer enabled:active:scale-[0.96] transition-transform duration-150"
               >
                 <Film size={14} aria-hidden="true" />
                 <span>Drop a 4K video</span>
@@ -631,7 +658,8 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               <button
                 type="button"
                 onClick={triggerReactionDemo}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22 border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-3 py-2 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer active:scale-[0.97]"
+                data-testid="mobile-demo-react-burst"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#4E6BBE]/18 dark:bg-[#5E7CE2]/22 border border-[#4E6BBE]/35 dark:border-[#7B95EE]/35 px-3 py-2 text-[12.5px] font-bold text-[#2F4791] dark:text-[#C5D4FF] cursor-pointer enabled:active:scale-[0.96] transition-transform duration-150"
               >
                 <Smile size={14} aria-hidden="true" />
                 <span>React</span>

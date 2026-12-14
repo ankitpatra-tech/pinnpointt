@@ -118,14 +118,14 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                     transition={{ duration: 0.16 }}
                     onClick={() => setOpenIndex(isOpen ? null : idx)}
                     aria-expanded={isOpen}
-                    className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-left bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214] dark:text-[#F5F4F0]"
+                    className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-start bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214] dark:text-[#F5F4F0]"
                   >
                     <span>{item.q}</span>
                     <motion.span
                       animate={{ rotate: isOpen ? 45 : 0 }}
                       transition={
                         tier === 'full'
-                          ? { type: 'spring', stiffness: 360, damping: 24 }
+                          ? { type: 'spring', duration: 0.3, bounce: 0 }
                           : { duration: 0.16 }
                       }
                       className="text-[#52555C] dark:text-[#A1A3AA] shrink-0"
@@ -137,9 +137,9 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                   <AnimatePresence initial={false}>
                     {isOpen && (
                       <motion.div
-                        initial={{ opacity: 0, y: -4 }}
+                        initial={tier === 'full' ? { opacity: 0, y: -4 } : { opacity: 0 }}
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
+                        exit={tier === 'full' ? { opacity: 0, y: -4 } : { opacity: 0 }}
                         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       >
                         <p className="m-0 pb-6 text-[15px] leading-[1.6] text-[#52555C] dark:text-[#A1A3AA] max-w-[70ch]">

@@ -12,6 +12,7 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    scroll-padding-block-start: 4.5rem;
     background-color: #FFFFFF;
     color: #111214;
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -97,8 +98,10 @@ html.dark .bg-dot-grid {
   animation: ppMarqueeScroll 28s linear infinite;
 }
 
-.pp-marquee-ribbon:hover .pp-marquee-track {
-  animation-play-state: paused;
+@media (hover: hover) {
+  .pp-marquee-ribbon:hover .pp-marquee-track {
+    animation-play-state: paused;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
