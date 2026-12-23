@@ -10,7 +10,7 @@
  * does not respond within 6,000ms (leaving sufficient headroom inside the room join watchdog).
  */
 
-import { joinRoom } from 'trystero/nostr';
+import type { joinRoom as JoinRoomFn } from 'trystero/nostr';
 import { getCustomIceServersFromStorage, getRtcConfiguration } from './PeerConnection';
 
 export type SignalingMode = 'websocket' | 'serverless';
@@ -44,6 +44,20 @@ export interface SignalingAdapter {
   connect(roomCode: string, isCreate: boolean, roomSecret?: string): Promise<void>;
   send(msg: SignalingMessage): void;
   close(): void;
+}
+
+let serverlessPreloadPromise: Promise<unknown> | null = null;
+
+/**
+ * Warms the lazy Nostr serverless signaling chunk on idle so it is cached
+ * in the Service Worker before a primary WebSocket outage occurs.
+ */
+export function preloadServerlessSignaling(): void {
+  if (!serverlessPreloadPromise) {
+    serverlessPreloadPromise = import('trystero/nostr').catch(() => {
+      serverlessPreloadPromise = null;
+    });
+  }
 }
 
 const APP_NAMESPACE = 'pinnpointt-v1';
@@ -228,7 +242,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
 
 export class ServerlessSignalingAdapter implements SignalingAdapter {
   readonly mode: SignalingMode = 'serverless';
-  private room: ReturnType<typeof joinRoom> | null = null;
+  private room: ReturnType<typeof JoinRoomFn> | null = null;
   private action: any = null;
   private isClosedManually = false;
   private roomCode = '';
@@ -250,6 +264,8 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
     const deterministicRoomId = `${APP_NAMESPACE}-${this.roomCode}`;
 
     try {
+      const { joinRoom } = await import('trystero/nostr');
+      if (this.isClosedManually) return;
       const { servers: customIceServers } = getCustomIceServersFromStorage();
       const room = joinRoom(
         {

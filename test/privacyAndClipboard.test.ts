@@ -145,6 +145,15 @@ assert(inspectFileSafety('installer.dmg', 1024).riskLevel === 'warning', '.dmg m
 assert(inspectFileSafety('macro.docm', 1024).riskLevel === 'warning', '.docm must be warning');
 assert(inspectFileSafety('vector.svg', 1024).riskLevel === 'warning', '.svg must be warning');
 assert(inspectFileSafety('archive.rar.bat', 1024).riskLevel === 'danger', 'Double extension .rar.bat must be danger');
+assert(inspectFileSafety('invoice.pdf.iso', 1024).riskLevel === 'danger', 'Double extension .pdf.iso must be danger');
+assert(inspectFileSafety('photo.jpg.dll', 1024).riskLevel === 'danger', 'Double extension .jpg.dll must be danger');
+assert(inspectFileSafety('setup.msix', 1024).riskLevel === 'warning', '.msix must be warning');
+assert(inspectFileSafety('notes.one', 1024).riskLevel === 'warning', '.one must be warning');
+assert(inspectFileSafety('help.chm', 1024).riskLevel === 'warning', '.chm must be warning');
+assert(inspectFileSafety('disk.vhdx', 1024).riskLevel === 'warning', '.vhdx must be warning');
+assert(sanitizeFileName('safe.txt:$DATA') === 'safe.txt_$DATA', 'NTFS ADS colon must be stripped');
+assert(sanitizeFileName('COM0.txt') === '_COM0.txt', 'COM0 must be guarded');
+assert(sanitizeFileName('CONIN$') === '_CONIN$', 'CONIN$ must be guarded');
 assert(inspectFileSafety('clip.mp4', 1024).badgeLabel === 'Size Verified', 'Unhashed file badge must say Size Verified');
 assert(
   inspectFileSafety('clip.mp4', 1024, 'a'.repeat(64)).badgeLabel === 'Integrity Verified',

@@ -27,7 +27,17 @@
 
 import { computeSHA256 } from '../crypto';
 import { Sha256Stream, computeBlobSHA256Streaming } from '../sha256Stream';
-import { sanitizeFileName } from '../safety';
+import {
+  HASH_ALGO_TREE_1M,
+  TREE_BLOCK_SIZE,
+  computeTreeRootFromBlob,
+  computeTreeRootFromBytes,
+  computeTreeRootFromDigests,
+  digestBlockSha256,
+  isWebCryptoDigestAvailable,
+  type HashAlgo,
+} from '../hashTree';
+import { sanitizeFileName, type IntegrityMode } from '../safety';
 import { wakeLock } from '../wakeLock';
 import {
   FAST_CHUNK_SIZE,
@@ -50,13 +60,22 @@ export const HEADER_SIZE = BINARY_HEADER_SIZE;
 /** Default chunk payload size (65,520 bytes so header + payload = 65,536 bytes). */
 export const CHUNK_SIZE = FAST_CHUNK_SIZE;
 
-/** Backpressure pause watermark: wait when bufferedAmount >= 512 KB. */
-export const HIGH_WATER_MARK = 512 * 1024; // 512 KB
-
-/** Backpressure low threshold: fire bufferedamountlow at 128 KB. */
-export const BUFFERED_AMOUNT_LOW = 128 * 1024; // 128 KB
+/** Backpressure watermarks: larger window on direct P2P & custom TURN; tightest on public WS relay. */
+export const HIGH_WATER_MARK = 512 * 1024; // 512 KB (default / public WS relay-safe)
+export const BUFFERED_AMOUNT_LOW = 128 * 1024; // 128 KB (default / public WS relay-safe)
+export const TURN_HIGH_WATER_MARK = 1536 * 1024; // 1.5 MB for custom TURN relays
+export const TURN_BUFFERED_AMOUNT_LOW = 384 * 1024; // 384 KB low threshold for custom TURN
+export const DIRECT_HIGH_WATER_MARK = 2 * 1024 * 1024; // 2 MB for direct WebRTC links
+export const DIRECT_BUFFERED_AMOUNT_LOW = 512 * 1024; // 512 KB low threshold for direct links
 export const BUFFERED_AMOUNT_HIGH = HIGH_WATER_MARK;
 export const BUFFERED_AMOUNT_THRESHOLD = HIGH_WATER_MARK;
+
+/** Read 16 frames (~1 MB) per file.slice().arrayBuffer() IPC call (exact match to TREE_BLOCK_SIZE). */
+const SUPER_CHUNK_SIZE = TREE_BLOCK_SIZE; // 1,048,320 bytes
+const MAX_INFLIGHT_BLOCK_HASHES = 4;
+
+/** Files <= 256 KB compute upfront SHA-256; larger files stream-hash on the fly for instant start. */
+const UPFRONT_HASH_THRESHOLD = 256 * 1024;
 
 /** Safety race timeout so a missed bufferedamountlow event never deadlocks. */
 const BACKPRESSURE_SAFETY_MS = 30;
@@ -68,6 +87,17 @@ const MAX_CONCURRENT_RECEIVE_SESSIONS = 16;
 const MAX_PRE_INIT_FRAMES = 2048;
 const MAX_PRE_INIT_BYTES = 64 * 1024 * 1024;
 const MAX_MEMORY_FALLBACK_BYTES = 512 * 1024 * 1024;
+const MAX_MOBILE_MEMORY_FALLBACK_BYTES = 192 * 1024 * 1024;
+
+function getMaxMemoryFallbackBytes(): number {
+  if (typeof navigator === 'undefined') return MAX_MEMORY_FALLBACK_BYTES;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || '');
+  if (isMobileUa || (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4)) {
+    return MAX_MOBILE_MEMORY_FALLBACK_BYTES;
+  }
+  return MAX_MEMORY_FALLBACK_BYTES;
+}
 const MAX_PENDING_FRAME_TRANSFERS = 16;
 const MAX_PENDING_FRAMES_PER_TRANSFER = 512;
 const MAX_GLOBAL_PRE_META_BYTES = 16 * 1024 * 1024;
@@ -121,13 +151,20 @@ function normalizeIncomingFileMetadata(raw: FileMetadata): FileMetadata {
     typeof raw.fileId === 'string' && raw.fileId.length > 0 && raw.fileId.length <= 160
       ? raw.fileId
       : `tx-${transferId}-${safeName}`;
+  const hashAlgo: HashAlgo =
+    raw.hashAlgo === HASH_ALGO_TREE_1M ? HASH_ALGO_TREE_1M : 'sha256';
   return {
     ...raw,
     name: safeName,
     fileId: safeFileId,
     chunkSize,
     totalChunks,
+    hashAlgo,
   };
+}
+
+function isHexSha256(val?: string): val is string {
+  return Boolean(val && /^[0-9a-f]{64}$/i.test(val));
 }
 
 /** Files <= 50 MB assemble directly in a pre-allocated Uint8Array; > 50 MB stream to OPFS worker. */
@@ -153,6 +190,7 @@ export interface FileMetadata {
   totalChunks: number;
   chunkSize?: number;
   sha256: string;
+  hashAlgo?: HashAlgo;
   isMetadataStripped?: boolean;
   isZeroTrace?: boolean;
 }
@@ -163,6 +201,7 @@ export interface FileDoneMessage {
   transferId?: number;
   bytesTransferred: number;
   sha256?: string;
+  hashAlgo?: HashAlgo;
 }
 
 export interface TransferProgress {
@@ -177,6 +216,7 @@ export interface TransferProgress {
 export interface TransferResult {
   success: boolean;
   sha256: string;
+  integrityMode: IntegrityMode;
   bytesTransferred: number;
 }
 
@@ -186,6 +226,7 @@ export interface ReceivedFile {
   size: number;
   sha256: string;
   verified: boolean;
+  integrityMode?: IntegrityMode;
   isDirectDiskSave?: boolean;
   isMetadataStripped?: boolean;
   isZeroTrace?: boolean;
@@ -196,11 +237,16 @@ export interface SendFileOptions {
   fileId?: string;
   isMetadataStripped?: boolean;
   isZeroTrace?: boolean;
+  isRelayed?: boolean;
+  usingCustomRelay?: boolean;
+  /** Only enable sha256-tree-1m after peer advertises support in peer-intro (keeps v1.1.0 compat). */
+  supportsTreeHash?: boolean;
   controller?: TransferController;
 }
 
 export interface ReceiveSessionOptions {
   forceMemory?: boolean;
+  isRelayed?: boolean;
 }
 
 export interface IncomingTransferCallbacks {
@@ -266,9 +312,16 @@ function logTransferSummary(
   bytes: number,
   startedAtMs: number,
   pc?: RTCPeerConnection | null,
+  isRelayed?: boolean,
 ): void {
   const elapsedSec = Math.max(0.001, (performance.now() - startedAtMs) / 1000);
   const avgMBs = bytes / (1024 * 1024) / elapsedSec;
+  if (!pc && isRelayed) {
+    console.log(
+      `[PinnPointt] ${formatBytesLog(bytes)} | ${elapsedSec.toFixed(2)}s | ${avgMBs.toFixed(2)} MB/s | ICE Route (relayed-ws)`,
+    );
+    return;
+  }
   void detectIceRoute(pc).then((route) => {
     console.log(
       `[PinnPointt] ${formatBytesLog(bytes)} | ${elapsedSec.toFixed(2)}s | ${avgMBs.toFixed(2)} MB/s | ICE Route (${route})`,
@@ -280,8 +333,12 @@ function logTransferSummary(
 // Backpressure Helper (Deadlock-Proof)
 // ---------------------------------------------------------------------------
 
-function waitOnceForDrainOrTimeout(channel: RTCDataChannel, timeoutMs: number): Promise<void> {
-  if (channel.readyState !== 'open' || channel.bufferedAmount < HIGH_WATER_MARK) {
+function waitOnceForDrainOrTimeout(
+  channel: RTCDataChannel,
+  highWaterMark: number,
+  timeoutMs: number,
+): Promise<void> {
+  if (channel.readyState !== 'open' || channel.bufferedAmount < highWaterMark) {
     return Promise.resolve();
   }
 
@@ -315,15 +372,15 @@ function waitOnceForDrainOrTimeout(channel: RTCDataChannel, timeoutMs: number): 
     timer = setTimeout(finish, timeoutMs);
 
     // Re-check immediately after attaching listener in case buffer drained in between.
-    if (channel.readyState !== 'open' || channel.bufferedAmount < HIGH_WATER_MARK) {
+    if (channel.readyState !== 'open' || channel.bufferedAmount < highWaterMark) {
       finish();
     }
   });
 }
 
-async function waitForBufferDrain(channel: RTCDataChannel): Promise<void> {
-  while (channel.readyState === 'open' && channel.bufferedAmount >= HIGH_WATER_MARK) {
-    await waitOnceForDrainOrTimeout(channel, BACKPRESSURE_SAFETY_MS);
+async function waitForBufferDrain(channel: RTCDataChannel, highWaterMark: number): Promise<void> {
+  while (channel.readyState === 'open' && channel.bufferedAmount >= highWaterMark) {
+    await waitOnceForDrainOrTimeout(channel, highWaterMark, BACKPRESSURE_SAFETY_MS);
   }
   if (channel.readyState !== 'open') {
     throw new Error('DataChannel closed while waiting for buffer drain');
@@ -354,16 +411,26 @@ export async function sendFile(
       ? fileChannelArg
       : controlChannel;
 
-  // 1. Integrity hash: upfront WebCrypto SHA-256 for <= 32 MB, streaming on-the-fly SHA-256 for > 32 MB
+  // 1. Integrity hash: upfront SHA-256 only for tiny files (<= 256 KB);
+  // larger files use hardware-accelerated 1 MB WebCrypto block-tree hashing on the fly
+  // (falling back to pure-TS Sha256Stream only when crypto.subtle is unavailable).
   let sha256 = '';
+  let hashAlgo: HashAlgo = 'sha256';
   let streamHasher: Sha256Stream | null = null;
-  if (file.size <= STREAM_VERIFY_THRESHOLD) {
+  let treeMode = false;
+  const blockDigests: Uint8Array[] = [];
+  const inFlightBlockHashes = new Set<Promise<void>>();
+  if (file.size <= UPFRONT_HASH_THRESHOLD) {
     try {
       const wholeBuffer = await file.arrayBuffer();
       sha256 = await computeSHA256(wholeBuffer);
     } catch {
       sha256 = `stream-${file.name}-${file.size}-${file.lastModified}`;
     }
+  } else if (options?.supportsTreeHash === true && isWebCryptoDigestAvailable()) {
+    sha256 = 'stream-deferred';
+    hashAlgo = HASH_ALGO_TREE_1M;
+    treeMode = true;
   } else {
     sha256 = 'stream-deferred';
     streamHasher = new Sha256Stream();
@@ -436,6 +503,7 @@ export async function sendFile(
     totalChunks,
     chunkSize: CHUNK_SIZE,
     sha256,
+    hashAlgo,
     isMetadataStripped: options?.isMetadataStripped,
     isZeroTrace: options?.isZeroTrace,
   };
@@ -444,9 +512,24 @@ export async function sendFile(
     await metaAckPromise;
   }
 
+  // Adaptive backpressure window: 2 MB confirmed direct P2P, 1.5 MB custom TURN,
+  // 512 KB public WS relay or unknown route (conservative safe default).
+  const isDirectPipe = options?.isRelayed === false;
+  const isCustomTurnPipe = Boolean(options?.isRelayed === true && options?.usingCustomRelay);
+  let effectiveHighWaterMark = isDirectPipe
+    ? DIRECT_HIGH_WATER_MARK
+    : isCustomTurnPipe
+      ? TURN_HIGH_WATER_MARK
+      : HIGH_WATER_MARK;
+  let effectiveLowWaterMark = isDirectPipe
+    ? DIRECT_BUFFERED_AMOUNT_LOW
+    : isCustomTurnPipe
+      ? TURN_BUFFERED_AMOUNT_LOW
+      : BUFFERED_AMOUNT_LOW;
+
   // Configure low-water mark once on the binary channel
   try {
-    dataChannel.bufferedAmountLowThreshold = BUFFERED_AMOUNT_LOW;
+    dataChannel.bufferedAmountLowThreshold = effectiveLowWaterMark;
   } catch {
     // Ignore in environments/mocks where property is read-only
   }
@@ -461,9 +544,31 @@ export async function sendFile(
 
   await wakeLock.acquire(`send-${fileId}`).catch(() => {});
 
+  // Zero-alloc reusable 64 KB frame buffer (RTCDataChannel.send & RelayedDataChannel copy synchronously).
+  const frameBuf = new ArrayBuffer(HEADER_SIZE + CHUNK_SIZE);
+  const frameView = new DataView(frameBuf);
+  const framePayload = new Uint8Array(frameBuf, HEADER_SIZE);
+  frameView.setUint32(0, transferId >>> 0, false);
+
   try {
     // Handle empty (0-byte) files cleanly with one zero-length frame or direct completion
-    while (offset < file.size || (file.size === 0 && chunkIndex === 0)) {
+    if (file.size === 0) {
+      if (dataChannel.readyState !== 'open') {
+        throw new Error('DataChannel closed unexpectedly during file transfer');
+      }
+      dataChannel.send(createChunkFrame(transferId, 0, new ArrayBuffer(0)));
+      chunkIndex = 1;
+      onProgress?.({
+        bytesSent: 0,
+        bytesTotal: 0,
+        chunksComplete: 1,
+        chunksTotal: totalChunks,
+        speedBps: 0,
+        etaSeconds: 0,
+      });
+    }
+
+    while (offset < file.size) {
       if (controller.isCancelled()) {
         throw new Error('Transfer cancelled');
       }
@@ -479,6 +584,9 @@ export async function sendFile(
         if (resumeOffset >= 0 && resumeOffset < file.size && resumeOffset !== offset) {
           // Resuming from a seek breaks sequential streaming digest; mark as resumed.
           streamHasher = null;
+          treeMode = false;
+          inFlightBlockHashes.clear();
+          blockDigests.length = 0;
           sha256 = `stream-resumed-${file.name}-${file.size}`;
           chunkIndex = resumeChunkIdx;
           offset = resumeOffset;
@@ -486,53 +594,135 @@ export async function sendFile(
         }
       }
 
-      if (dataChannel.readyState !== 'open') {
-        throw new Error('DataChannel closed unexpectedly during file transfer');
+      // Read up to the next ~1 MB block boundary per async File IPC call so block-tree hashing
+      // stays aligned even after pausing mid-super-chunk.
+      const superOffset = offset;
+      const nextBlockBoundary = (Math.floor(superOffset / SUPER_CHUNK_SIZE) + 1) * SUPER_CHUNK_SIZE;
+      const superEnd = Math.min(nextBlockBoundary, file.size);
+      const superBuffer = await file.slice(superOffset, superEnd).arrayBuffer();
+      const superBytes = new Uint8Array(superBuffer);
+      let subOffset = 0;
+
+      // Kick off hardware WebCrypto SHA-256 on this 1 MB block concurrently while framing sends!
+      if (treeMode && superOffset % SUPER_CHUNK_SIZE === 0) {
+        if (inFlightBlockHashes.size >= MAX_INFLIGHT_BLOCK_HASHES) {
+          await Promise.race(inFlightBlockHashes);
+        }
+        const blockIdx = Math.floor(superOffset / SUPER_CHUNK_SIZE);
+        const hashPromise = digestBlockSha256(superBuffer)
+          .then((digest) => {
+            if (treeMode) blockDigests[blockIdx] = digest;
+          })
+          .catch(() => {
+            treeMode = false;
+            sha256 = `stream-resumed-${file.name}-${file.size}`;
+          })
+          .finally(() => {
+            inFlightBlockHashes.delete(hashPromise);
+          });
+        inFlightBlockHashes.add(hashPromise);
       }
 
-      if (dataChannel.bufferedAmount >= HIGH_WATER_MARK) {
-        await waitForBufferDrain(dataChannel);
+      while (subOffset < superBytes.byteLength) {
         if (controller.isCancelled()) {
           throw new Error('Transfer cancelled');
         }
+        if (controller.isPaused()) {
+          break; // Re-enter outer loop to await resume cleanly from exact offset
+        }
+        if (dataChannel.readyState !== 'open') {
+          throw new Error('DataChannel closed unexpectedly during file transfer');
+        }
+        if (dataChannel.bufferedAmount >= effectiveHighWaterMark) {
+          await waitForBufferDrain(dataChannel, effectiveHighWaterMark);
+          if (controller.isCancelled()) {
+            throw new Error('Transfer cancelled');
+          }
+          if (controller.isPaused()) {
+            break;
+          }
+        }
+
+        const frameLen = Math.min(CHUNK_SIZE, superBytes.byteLength - subOffset);
+        const sliceView = superBytes.subarray(subOffset, subOffset + frameLen);
+        if (streamHasher) {
+          streamHasher.update(sliceView);
+        }
+
+        frameView.setBigUint64(4, BigInt(offset), false);
+        frameView.setUint32(12, frameLen >>> 0, false);
+        framePayload.set(sliceView);
+        const payloadToSend =
+          frameLen === CHUNK_SIZE ? frameBuf : frameBuf.slice(0, HEADER_SIZE + frameLen);
+
+        let sentFrame = false;
+        for (let attempt = 0; attempt < 20 && !sentFrame; attempt++) {
+          if (controller.isCancelled()) {
+            throw new Error('Transfer cancelled');
+          }
+          if (dataChannel.readyState !== 'open') {
+            throw new Error('DataChannel closed unexpectedly during file transfer');
+          }
+          try {
+            dataChannel.send(payloadToSend);
+            sentFrame = true;
+          } catch (sendErr) {
+            const msg = sendErr instanceof Error ? sendErr.message.toLowerCase() : String(sendErr).toLowerCase();
+            const isQueueFull =
+              msg.includes('queue') ||
+              msg.includes('buffer') ||
+              msg.includes('full') ||
+              (sendErr instanceof DOMException && sendErr.name === 'OperationError');
+            if (!isQueueFull || attempt === 19) {
+              throw sendErr;
+            }
+            // Adaptively shrink watermark for browsers with stricter SCTP queue caps (e.g. mobile Safari)
+            effectiveHighWaterMark = Math.max(128 * 1024, Math.floor(effectiveHighWaterMark / 2));
+            effectiveLowWaterMark = Math.max(64 * 1024, Math.floor(effectiveLowWaterMark / 2));
+            try {
+              dataChannel.bufferedAmountLowThreshold = effectiveLowWaterMark;
+            } catch {}
+            await waitOnceForDrainOrTimeout(dataChannel, 0, BACKPRESSURE_SAFETY_MS);
+          }
+        }
+
+        bytesSent += frameLen;
+        subOffset += frameLen;
+        offset += frameLen;
+        chunkIndex += 1;
+
+        const now = performance.now();
+        speedEstimator.record(frameLen, now);
+
+        const isLast = offset >= file.size;
+        if (onProgress && (isLast || now - lastProgressTime >= UI_PROGRESS_THROTTLE_MS)) {
+          lastProgressTime = now;
+          const remaining = Math.max(0, file.size - bytesSent);
+          const { speedBps, etaSeconds } = speedEstimator.getEstimate(remaining, now);
+          onProgress({
+            bytesSent,
+            bytesTotal: file.size,
+            chunksComplete: Math.min(chunkIndex, totalChunks),
+            chunksTotal: totalChunks,
+            speedBps,
+            etaSeconds,
+          });
+        }
       }
-
-      const end = file.size === 0 ? 0 : Math.min(offset + CHUNK_SIZE, file.size);
-      const sliceBuffer = file.size === 0 ? new ArrayBuffer(0) : await file.slice(offset, end).arrayBuffer();
-      if (streamHasher) {
-        streamHasher.update(sliceBuffer);
-      }
-      const frame = createChunkFrame(transferId, offset, sliceBuffer);
-
-      dataChannel.send(frame);
-
-      bytesSent += sliceBuffer.byteLength;
-      const now = performance.now();
-      speedEstimator.record(sliceBuffer.byteLength, now);
-
-      offset = end;
-      chunkIndex += 1;
-
-      const isLast = offset >= file.size;
-      if (onProgress && (isLast || now - lastProgressTime >= UI_PROGRESS_THROTTLE_MS)) {
-        lastProgressTime = now;
-        const remaining = Math.max(0, file.size - bytesSent);
-        const { speedBps, etaSeconds } = speedEstimator.getEstimate(remaining, now);
-        onProgress({
-          bytesSent,
-          bytesTotal: file.size,
-          chunksComplete: Math.min(chunkIndex, totalChunks),
-          chunksTotal: totalChunks,
-          speedBps,
-          etaSeconds,
-        });
-      }
-
-      if (file.size === 0) break;
     }
 
-    // Finalize streaming SHA-256 digest for > 32 MB files
-    if (streamHasher) {
+    // Finalize streaming digest for > 256 KB files
+    if (treeMode) {
+      if (inFlightBlockHashes.size > 0) {
+        await Promise.all(Array.from(inFlightBlockHashes));
+      }
+      const totalBlocks = Math.ceil(file.size / SUPER_CHUNK_SIZE);
+      if (treeMode && blockDigests.length === totalBlocks) {
+        sha256 = await computeTreeRootFromDigests(blockDigests, file.size);
+      } else {
+        sha256 = `stream-resumed-${file.name}-${file.size}`;
+      }
+    } else if (streamHasher) {
       sha256 = streamHasher.digestHex();
       streamHasher = null;
     }
@@ -545,14 +735,18 @@ export async function sendFile(
         transferId,
         bytesTransferred: bytesSent,
         sha256,
+        hashAlgo,
       };
       controlChannel.send(JSON.stringify(doneMsg));
     }
 
+    const integrityMode: IntegrityMode = isHexSha256(sha256) ? hashAlgo : 'size-only';
     controller.complete();
-    logTransferSummary(file.size, startedAtMs, peerConnection);
-    return { success: true, sha256, bytesTransferred: bytesSent };
+    logTransferSummary(file.size, startedAtMs, peerConnection, options?.isRelayed);
+    return { success: true, sha256, integrityMode, bytesTransferred: bytesSent };
   } finally {
+    inFlightBlockHashes.clear();
+    blockDigests.length = 0;
     await wakeLock.release(`send-${fileId}`).catch(() => {});
   }
 }
@@ -612,6 +806,7 @@ export function createFileReceiveSession(
   let chunksReceived = 0;
   let senderMarkedDone = false;
   let doneSha256: string | undefined;
+  let hadPauseOrResume = false;
   let doneWaitTimer: ReturnType<typeof setTimeout> | null = null;
   let settled = false;
   let lastProgressTime = 0;
@@ -634,8 +829,8 @@ export function createFileReceiveSession(
 
   const allocateMemoryBuffer = () => {
     if (!memoryBuffer) {
-      if (meta.size > MAX_MEMORY_FALLBACK_BYTES) {
-        throw new RangeError('File exceeds maximum safe in-memory transfer limit');
+      if (meta.size > getMaxMemoryFallbackBytes()) {
+        throw new RangeError('File exceeds maximum safe in-memory transfer limit for this device');
       }
       memoryBuffer = new Uint8Array(meta.size);
     }
@@ -711,7 +906,6 @@ export function createFileReceiveSession(
     rejectPromise(err);
   };
 
-  const isHexSha256 = (val?: string): val is string => Boolean(val && /^[0-9a-f]{64}$/i.test(val));
 
   const tryFinalize = async () => {
     if (settled) return;
@@ -734,11 +928,22 @@ export function createFileReceiveSession(
       doneWaitTimer = null;
     }
 
+    // For deferred streaming hashes, reject silent downgrade/omission unless a pause/resume seek occurred.
+    const deferredHashRequired = meta.sha256 === 'stream-deferred';
     const expectedSha256 = isHexSha256(doneSha256)
       ? doneSha256.toLowerCase()
       : isHexSha256(meta.sha256)
         ? meta.sha256.toLowerCase()
         : '';
+    // Lock hashAlgo strictly to file-meta; never allow file-done to switch/downgrade algorithm.
+    const effectiveHashAlgo: HashAlgo =
+      meta.hashAlgo === HASH_ALGO_TREE_1M ? HASH_ALGO_TREE_1M : 'sha256';
+    if (deferredHashRequired && !expectedSha256 && !hadPauseOrResume) {
+      await failSession(
+        new Error(`Integrity check failed for ${meta.name}: missing final checksum from sender`),
+      );
+      return;
+    }
 
     settled = true;
     try {
@@ -811,12 +1016,21 @@ export function createFileReceiveSession(
       }
 
       let verified = resultBlob.size === meta.size;
-      let actualSha256 = expectedSha256 || meta.sha256;
+      let actualSha256 = expectedSha256 || (meta.sha256 === 'stream-deferred' ? '' : meta.sha256);
+      const integrityMode: 'sha256' | 'sha256-tree-1m' | 'size-only' = expectedSha256
+        ? effectiveHashAlgo
+        : 'size-only';
 
       if (verified && expectedSha256) {
         try {
           if (workerComputedSha256) {
             actualSha256 = workerComputedSha256.toLowerCase();
+          } else if (effectiveHashAlgo === HASH_ALGO_TREE_1M && isWebCryptoDigestAvailable()) {
+            if (meta.size <= OPFS_WORKER_THRESHOLD && memoryBuffer) {
+              actualSha256 = await computeTreeRootFromBytes(memoryBuffer);
+            } else {
+              actualSha256 = await computeTreeRootFromBlob(resultBlob);
+            }
           } else if (meta.size <= STREAM_VERIFY_THRESHOLD) {
             const buf = await resultBlob.arrayBuffer();
             actualSha256 = await computeSHA256(buf);
@@ -837,7 +1051,7 @@ export function createFileReceiveSession(
       }
 
       controller.complete();
-      logTransferSummary(meta.size, startedAtMs, peerConnection);
+      logTransferSummary(meta.size, startedAtMs, peerConnection, callbacks?.options?.isRelayed);
       await wakeLock.release(`recv-${fileId}`).catch(() => {});
 
       resolvePromise({
@@ -846,6 +1060,7 @@ export function createFileReceiveSession(
         size: meta.size,
         sha256: actualSha256,
         verified,
+        integrityMode,
         isDirectDiskSave,
         isMetadataStripped: meta.isMetadataStripped,
         isZeroTrace: meta.isZeroTrace,
@@ -945,10 +1160,15 @@ export function createFileReceiveSession(
       transferId,
       tempName: `pp-rx-${transferId}-${Date.now()}.part`,
       maxSize: meta.size,
+      chunkSize,
+      treeMode: meta.hashAlgo === HASH_ALGO_TREE_1M && chunkSize === CHUNK_SIZE,
     });
   }
 
   controller.onStateChange((state) => {
+    if (state === 'paused_by_sender' || state === 'paused_by_receiver' || state === 'resuming') {
+      hadPauseOrResume = true;
+    }
     if (state === 'cancelled') {
       void failSession(new Error('Transfer cancelled'));
     }
@@ -978,12 +1198,13 @@ export function createFileReceiveSession(
     const bitMask = 1 << (idx & 7);
     const isNewChunk = byteIdx < receivedBitset.length && (receivedBitset[byteIdx] & bitMask) === 0;
 
-    if (isNewChunk) {
-      receivedBitset[byteIdx] |= bitMask;
-      bytesReceived += payloadLength;
-      chunksReceived += 1;
-      controller.markChunkWritten(idx);
+    if (!isNewChunk) {
+      return; // First-valid-write-wins: drop duplicate frames before worker IPC or memory write
     }
+    receivedBitset[byteIdx] |= bitMask;
+    bytesReceived += payloadLength;
+    chunksReceived += 1;
+    controller.markChunkWritten(idx);
 
     if (opfsState === 'pending') {
       if (preInitFrames.length >= MAX_PRE_INIT_FRAMES || preInitBytes + payloadLength > MAX_PRE_INIT_BYTES) {
@@ -1229,17 +1450,8 @@ export function registerIncomingFileReceiver(
     }
   };
 
-  const handleBinaryMessage = async (event: MessageEvent) => {
-    if (disposed || typeof event.data === 'string') return;
-    let buffer: ArrayBuffer;
-    if (event.data instanceof ArrayBuffer) {
-      buffer = event.data;
-    } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
-      buffer = await event.data.arrayBuffer();
-    } else {
-      return;
-    }
-
+  const routeBinaryBuffer = (buffer: ArrayBuffer) => {
+    if (disposed) return;
     const header = parseChunkFrame(buffer);
     if (!header) return;
 
@@ -1267,6 +1479,16 @@ export function registerIncomingFileReceiver(
         byteOffset: header.byteOffset,
         payloadLength: header.payloadLength,
       });
+    }
+  };
+
+  // Synchronous fast path for ArrayBuffer frames (zero Promise allocation per 64 KB packet).
+  const handleBinaryMessage = (event: MessageEvent) => {
+    if (disposed || typeof event.data === 'string') return;
+    if (event.data instanceof ArrayBuffer) {
+      routeBinaryBuffer(event.data);
+    } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+      void event.data.arrayBuffer().then(routeBinaryBuffer).catch(() => {});
     }
   };
 

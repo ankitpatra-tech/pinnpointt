@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pinnpointt-v7';
+const CACHE_NAME = 'pinnpointt-v8';
 const MAX_CACHE_ENTRIES = 60;
 
 async function trimCache(cacheName, maxEntries) {

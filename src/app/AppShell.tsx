@@ -46,6 +46,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
   const stayInRoomBtnRef = useRef<HTMLButtonElement>(null);
+  const leaveDialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const handleOpenSettings = () => {
     setSettingsMounted(true);
@@ -60,14 +62,37 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
 
   useEffect(() => {
     if (!confirmLeaveTarget) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     stayInRoomBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setConfirmLeaveTarget(null);
+        return;
+      }
+      if (e.key === 'Tab' && leaveDialogRef.current) {
+        const focusables = Array.from(
+          leaveDialogRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+    };
   }, [confirmLeaveTarget]);
 
   const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 };
@@ -429,7 +454,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                   <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
                     <span className="footer-credit">Developed by Ankit Patra for the community</span>
                     <span aria-hidden="true">·</span>
-                    <span className="footer-version font-mono-data">v1.1.0</span>
+                    <span className="footer-version font-mono-data">v1.2.0</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4">
@@ -514,6 +539,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
             className="fixed inset-0 z-[9995] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
           >
             <motion.div
+              ref={leaveDialogRef}
               initial={{ opacity: 0, scale: 0.98, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.99, y: 4 }}

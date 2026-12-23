@@ -85,7 +85,7 @@ const BASE64_IV_PATTERN = /^[A-Za-z0-9+/]{16}$/;
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.1.0';
+const SERVER_VERSION = 'v1.2.0';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -717,6 +717,7 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
 };
 
 const distDir = path.resolve(process.cwd(), 'dist');
@@ -724,8 +725,8 @@ const distDir = path.resolve(process.cwd(), 'dist');
 const CSP_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "worker-src 'self' blob:",
@@ -823,18 +824,23 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
     return true;
   }
 
-  // SPA fallback for pathnames without extension
+  // SPA fallback only for known app/site routes (avoid returning 200 HTML for unknown paths)
   if (!path.extname(pathname)) {
-    const fallbackFile = pathname.startsWith('/app') || pathname.startsWith('/webapp')
-      ? path.join(distDir, 'index.html')
-      : path.join(distDir, 'about.html');
-    if (fs.existsSync(fallbackFile)) {
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-      });
-      streamFileSafely(fallbackFile, res, headOnly);
-      return true;
+    const isAppRoute =
+      pathname === '/app' ||
+      pathname.startsWith('/app/') ||
+      pathname === '/webapp' ||
+      pathname.startsWith('/webapp/');
+    if (isAppRoute) {
+      const fallbackFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(fallbackFile)) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        });
+        streamFileSafely(fallbackFile, res, headOnly);
+        return true;
+      }
     }
   }
 
@@ -846,7 +852,9 @@ const server = http.createServer(async (req, res) => {
 
   const reqPathname = (req.url ?? '/').split('?')[0];
   if (reqPathname.startsWith('/api/')) {
-    const allowedOrigins = (process.env['ALLOWED_ORIGINS'] || '*')
+    const rawAllowedOrigins = (process.env['ALLOWED_ORIGINS'] || '').trim();
+    const isProd = process.env['NODE_ENV'] === 'production';
+    const allowedOrigins = (rawAllowedOrigins || (isProd ? '' : '*'))
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
@@ -887,7 +895,7 @@ const server = http.createServer(async (req, res) => {
           status: 'healthy',
           service: 'pinnpointt',
           version: SERVER_VERSION,
-          appVersion: '1.1.0',
+          appVersion: '1.2.0',
           activeRooms: rooms.size,
           uptimeSeconds: Math.floor(process.uptime()),
         })
@@ -914,7 +922,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.1.0',
+        version: '1.2.0',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -930,22 +938,30 @@ interface AliveWebSocket extends WebSocket {
   isAlive?: boolean;
 }
 
-const wss = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
+const wss = new WebSocketServer({
+  server,
+  maxPayload: MAX_WS_PAYLOAD_BYTES,
+  verifyClient: ({ origin, req }, done) => {
+    const allowedWsOrigins = (process.env['ALLOWED_WS_ORIGINS'] || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (allowedWsOrigins.length > 0 && !allowedWsOrigins.includes(origin || '')) {
+      done(false, 403, 'Forbidden');
+      return;
+    }
+    const ipHash = hashClientIp(req);
+    const currentConns = activeConnsByIp.get(ipHash) || 0;
+    if (currentConns >= MAX_WS_CONNS_PER_IP) {
+      done(false, 429, 'Too Many Requests');
+      return;
+    }
+    done(true);
+  },
+});
 
 wss.on('connection', (ws: AliveWebSocket, req: http.IncomingMessage) => {
   const ipHash = hashClientIp(req);
-
-  const allowedWsOrigins = (process.env['ALLOWED_WS_ORIGINS'] || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (allowedWsOrigins.length > 0) {
-    const reqOrigin = req.headers.origin || '';
-    if (!allowedWsOrigins.includes(reqOrigin)) {
-      ws.close(1008, 'Origin not allowed');
-      return;
-    }
-  }
 
   const currentConns = activeConnsByIp.get(ipHash) || 0;
   if (currentConns >= MAX_WS_CONNS_PER_IP) {
@@ -1053,6 +1069,9 @@ wss.on('close', () => {
 
 server.listen(PORT, '0.0.0.0', () => {
   log(`Signaling server listening on ws://localhost:${PORT} (HTTP health checks enabled on port ${PORT})`);
+  if (process.env['NODE_ENV'] === 'production' && !(process.env['ALLOWED_ORIGINS'] || '').trim()) {
+    log('[Security] Notice: ALLOWED_ORIGINS is not set in production; cross-origin API CORS is disabled (same-origin only).');
+  }
   if (process.env['NODE_ENV'] === 'production' && !(process.env['ALLOWED_WS_ORIGINS'] || '').trim()) {
     log('[Security] Warning: ALLOWED_WS_ORIGINS is not set in production; WebSocket connections from any origin are currently allowed.');
   }

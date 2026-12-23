@@ -1,5 +1,5 @@
 import type { ClipboardItemData } from '../lib/clipboardSync';
-import type { RiskLevel } from '../lib/safety';
+import type { IntegrityMode, RiskLevel } from '../lib/safety';
 
 export type AppConnectionState = 'creating' | 'joining' | 'connected' | 'error';
 
@@ -16,6 +16,7 @@ export interface TransferItemState {
   speedBps: number;
   etaSeconds: number;
   sha256?: string;
+  integrityMode?: IntegrityMode;
   error?: string;
   isDirectDiskSave?: boolean;
   isMetadataStripped?: boolean;

@@ -53,26 +53,6 @@ export function iconLock(opts?: IconOptions): string {
   );
 }
 
-export function iconFolder(opts?: IconOptions): string {
-  const s = opts?.size ?? 16;
-  if (opts?.filled) {
-    return pSvg(
-      `<path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V88A16,16,0,0,0,216,72Z" fill="currentColor"/>`,
-      s,
-      opts?.className
-    );
-  }
-  const duotone = opts?.duotone
-    ? `<path d="M98.34,50.34,128,80H32V56a8,8,0,0,1,8-8H92.69A8,8,0,0,1,98.34,50.34Z" fill="currentColor" fill-opacity="0.14"/>`
-    : '';
-  return pSvg(
-    `${duotone}
-     <path d="M216.89,208H39.38A7.4,7.4,0,0,1,32,200.62V56a8,8,0,0,1,8-8H92.69a8,8,0,0,1,5.65,2.34L128,80h88a8,8,0,0,1,8,8V200.89A7.11,7.11,0,0,1,216.89,208Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
-    s,
-    opts?.className
-  );
-}
-
 export function iconHardDrive(opts?: IconOptions): string {
   const s = opts?.size ?? 16;
   if (opts?.filled) {
@@ -136,21 +116,6 @@ export function iconEye(opts?: IconOptions): string {
   return pSvg(
     `<path d="M128,56C48,56,16,128,16,128s32,72,112,72,112-72,112-72S208,56,128,56Z" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
      <circle cx="128" cy="128" r="36" stroke="currentColor" stroke-width="16"/>`,
-    s,
-    opts?.className
-  );
-}
-
-export function iconDownload(opts?: IconOptions): string {
-  const s = opts?.size ?? 20;
-  const duotone = opts?.duotone
-    ? `<rect x="40" y="144" width="176" height="64" rx="12" fill="currentColor" fill-opacity="0.12"/>`
-    : '';
-  return pSvg(
-    `${duotone}
-    <path d="M128,32V144" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
-    <polyline points="88 104 128 144 168 104" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M216,144v48a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V144" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
     s,
     opts?.className
   );

@@ -46,9 +46,11 @@ class MockDataChannel extends EventTarget {
     }
 
     if (data instanceof ArrayBuffer) {
-      this.sentMessages.push(data);
+      // Match W3C RTCDataChannel.send() semantics: browsers copy synchronously before returning.
+      const copy = data.slice(0);
+      this.sentMessages.push(copy);
       if (this.pairedChannel && this.pairedChannel.readyState === 'open') {
-        const ev = new MessageEvent('message', { data });
+        const ev = new MessageEvent('message', { data: copy });
         queueMicrotask(() => {
           this.pairedChannel?.dispatchEvent(ev);
         });
@@ -818,6 +820,306 @@ async function runTests() {
       throw new Error(`Expected verified >32 MB streaming SHA-256 match, got verified=${okRes.verified}`);
     }
     console.log('✓ Streaming SHA-256 >32 MB tamper rejection & match verified');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 11: Mid-size (>2 MB) super-chunk WebCrypto 1 MB block-tree + pause/resume
+  // -------------------------------------------------------------------------
+  console.log('Test 11: Super-chunk (>2 MB) WebCrypto block-tree sendFile + pause/resume');
+  {
+    const { CHUNK_SIZE, DIRECT_HIGH_WATER_MARK, TURN_HIGH_WATER_MARK } = await import('../src/lib/webrtc/BinaryStreamer');
+    const { computeTreeRootFromBytes, HASH_ALGO_TREE_1M } = await import('../src/lib/hashTree');
+    const senderChannel = new MockDataChannel('pinnpointt-transfer', 0);
+    const receiverChannel = new MockDataChannel('pinnpointt-transfer', 0);
+    senderChannel.pairedChannel = receiverChannel;
+    receiverChannel.pairedChannel = senderChannel;
+
+    const superChunkSize = CHUNK_SIZE * 16;
+    const fileSize = superChunkSize * 2 + 500;
+    const payload = new Uint8Array(fileSize);
+    for (let i = 0; i < fileSize; i++) {
+      payload[i] = (i * 31 + 7) & 0xff;
+    }
+    const expectedTreeRoot = await computeTreeRootFromBytes(payload);
+    const file = new File([payload], 'superchunk_test.bin', { type: 'application/octet-stream' });
+
+    const fileId = 'tx-superchunk-test';
+    const totalChunks = Math.ceil(fileSize / CHUNK_SIZE);
+    let receiverCtrl: TransferController | null = null;
+    const senderCtrl = new TransferController(fileId, 'sender', totalChunks, (msg) => {
+      if (receiverCtrl) {
+        if (msg.type === 'TRANSFER_PAUSE') receiverCtrl.pause(false, msg.pausedBy);
+        if (msg.type === 'TRANSFER_RESUME_REQ') receiverCtrl.handleResumeReq();
+        if (msg.type === 'TRANSFER_RESUME_SYNC') receiverCtrl.handleResumeSync(msg.nextChunkIndex);
+        if (msg.type === 'TRANSFER_CANCEL') receiverCtrl.cancel(false);
+      }
+    });
+
+    let metaSha256 = '';
+    let metaAlgo = '';
+    let doneSha256 = '';
+    let doneAlgo = '';
+    let pausedOnce = false;
+    let sentFrames = 0;
+    const origSend = senderChannel.send.bind(senderChannel);
+    senderChannel.send = (data) => {
+      if (typeof data === 'string') {
+        const parsed = JSON.parse(data) as { type?: string; sha256?: string; hashAlgo?: string };
+        if (parsed.type === 'file-meta') {
+          if (parsed.sha256) metaSha256 = parsed.sha256;
+          if (parsed.hashAlgo) metaAlgo = parsed.hashAlgo;
+        }
+        if (parsed.type === 'file-done') {
+          if (parsed.sha256) doneSha256 = parsed.sha256;
+          if (parsed.hashAlgo) doneAlgo = parsed.hashAlgo;
+        }
+      } else if (data instanceof ArrayBuffer) {
+        sentFrames += 1;
+        // Pause mid-way through the first 16-frame super-chunk
+        if (sentFrames === 5 && !pausedOnce) {
+          pausedOnce = true;
+          senderCtrl.pause(true);
+          setTimeout(() => senderCtrl.resume(true), 20);
+        }
+      }
+      origSend(data);
+    };
+
+    const receivePromise = receiveFile(
+      receiverChannel as unknown as RTCDataChannel,
+      undefined,
+      (meta) => {
+        receiverCtrl = meta.controller || null;
+        receiverCtrl?.setSendControl((msg) => {
+          if (msg.type === 'TRANSFER_PAUSE') senderCtrl.pause(false, msg.pausedBy);
+          if (msg.type === 'TRANSFER_RESUME_REQ') senderCtrl.handleResumeReq();
+          if (msg.type === 'TRANSFER_RESUME_SYNC') senderCtrl.handleResumeSync(msg.nextChunkIndex);
+          if (msg.type === 'TRANSFER_CANCEL') senderCtrl.cancel(false);
+        });
+      },
+      { forceMemory: true },
+    );
+
+    const sendRes = await sendFile(
+      senderChannel as unknown as RTCDataChannel,
+      file,
+      undefined,
+      { fileId, isRelayed: false, supportsTreeHash: true, controller: senderCtrl },
+      undefined,
+      senderCtrl,
+    );
+    const recvRes = await receivePromise;
+
+    if (senderChannel.bufferedAmountLowThreshold <= 128 * 1024 || DIRECT_HIGH_WATER_MARK <= TURN_HIGH_WATER_MARK) {
+      throw new Error('Expected direct P2P channel to configure elevated watermarks');
+    }
+    if (metaSha256 !== 'stream-deferred' || metaAlgo !== HASH_ALGO_TREE_1M) {
+      throw new Error(`Expected deferred ${HASH_ALGO_TREE_1M} in file-meta, got "${metaSha256}" / "${metaAlgo}"`);
+    }
+    if (doneSha256 !== expectedTreeRoot || doneAlgo !== HASH_ALGO_TREE_1M) {
+      throw new Error(`Expected matching ${HASH_ALGO_TREE_1M} root in file-done`);
+    }
+    if (!sendRes.success || !recvRes.verified || recvRes.sha256 !== expectedTreeRoot || recvRes.size !== fileSize) {
+      throw new Error('Super-chunk >2 MB WebCrypto block-tree transfer failed verification');
+    }
+    if (!pausedOnce) {
+      throw new Error('Expected pause/resume to trigger mid-super-chunk');
+    }
+    console.log('✓ Super-chunk (>2 MB) WebCrypto block-tree + zero-alloc framing + pause/resume verified');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 12: WebCrypto block-tree tamper rejection & custom TURN watermark
+  // -------------------------------------------------------------------------
+  console.log('Test 12: Block-tree tamper rejection & custom TURN watermark');
+  {
+    const { createFileReceiveSession, CHUNK_SIZE, TURN_BUFFERED_AMOUNT_LOW } = await import('../src/lib/webrtc/BinaryStreamer');
+    const { HASH_ALGO_TREE_1M } = await import('../src/lib/hashTree');
+    const size = CHUNK_SIZE * 16 + 1024;
+    const totalChunks = Math.ceil(size / CHUNK_SIZE);
+    const ch = new MockDataChannel('control', 0, true);
+    const session = createFileReceiveSession(
+      {
+        type: 'file-meta',
+        fileId: 'tx-tree-tamper',
+        transferId: 92001,
+        name: 'tree_tamper.bin',
+        size,
+        chunkSize: CHUNK_SIZE,
+        totalChunks,
+        sha256: 'stream-deferred',
+        hashAlgo: HASH_ALGO_TREE_1M,
+      },
+      ch as unknown as RTCDataChannel,
+      { options: { forceMemory: true } },
+    );
+    const frameProto = new Uint8Array(16 + CHUNK_SIZE);
+    frameProto.fill(0x33, 16);
+    for (let i = 0; i < totalChunks; i++) {
+      const len = Math.min(CHUNK_SIZE, size - i * CHUNK_SIZE);
+      session.pushBinaryBuffer(frameProto.slice(0, 16 + len).buffer, i * CHUNK_SIZE, len);
+    }
+    session.markFileDone({
+      type: 'file-done',
+      fileId: 'tx-tree-tamper',
+      transferId: 92001,
+      bytesTransferred: size,
+      sha256: 'f'.repeat(64),
+      hashAlgo: HASH_ALGO_TREE_1M,
+    });
+    let rejected = false;
+    await session.promise.catch(() => {
+      rejected = true;
+    });
+    if (!rejected) {
+      throw new Error('Expected tampered sha256-tree-1m digest to reject!');
+    }
+
+    // Verify custom TURN sets TURN_BUFFERED_AMOUNT_LOW
+    const sTurn = new MockDataChannel('control', 0);
+    const rTurn = new MockDataChannel('control', 0);
+    sTurn.pairedChannel = rTurn;
+    rTurn.pairedChannel = sTurn;
+    const smallFile = new File([new Uint8Array(1024)], 'turn_wm.bin');
+    const rxP = receiveFile(rTurn as unknown as RTCDataChannel, undefined, undefined, { forceMemory: true });
+    await sendFile(sTurn as unknown as RTCDataChannel, smallFile, undefined, {
+      fileId: 'tx-turn-wm',
+      isRelayed: true,
+      usingCustomRelay: true,
+    });
+    await rxP;
+    if (sTurn.bufferedAmountLowThreshold !== TURN_BUFFERED_AMOUNT_LOW) {
+      throw new Error(`Expected custom TURN low watermark ${TURN_BUFFERED_AMOUNT_LOW}, got ${sTurn.bufferedAmountLowThreshold}`);
+    }
+    console.log('✓ Block-tree tamper rejection & custom TURN watermark verified');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 13: Audit fixes — legacy v1.1.0 compat, missing-digest reject, queue-full retry, safety badge
+  // -------------------------------------------------------------------------
+  console.log('Test 13: Legacy compat, missing-digest reject, queue-full retry & safety badge');
+  {
+    const { createFileReceiveSession, CHUNK_SIZE } = await import('../src/lib/webrtc/BinaryStreamer');
+    const { inspectFileSafety } = await import('../src/lib/safety');
+
+    // 13a. Legacy v1.1.0 default (no supportsTreeHash) uses plain sha256
+    const sLeg = new MockDataChannel('control', 0);
+    const rLeg = new MockDataChannel('control', 0);
+    sLeg.pairedChannel = rLeg;
+    rLeg.pairedChannel = sLeg;
+    const legData = new Uint8Array(512 * 1024);
+    legData.fill(0x42);
+    const legSha = await computeSHA256(legData.buffer);
+    let legAlgo = '';
+    const origLegSend = sLeg.send.bind(sLeg);
+    sLeg.send = (d) => {
+      if (typeof d === 'string') {
+        const m = JSON.parse(d) as { type?: string; hashAlgo?: string };
+        if (m.type === 'file-meta') legAlgo = m.hashAlgo || '';
+      }
+      origLegSend(d);
+    };
+    const rxLegP = receiveFile(rLeg as unknown as RTCDataChannel, undefined, undefined, { forceMemory: true });
+    await sendFile(sLeg as unknown as RTCDataChannel, new File([legData], 'legacy.bin'), undefined, {
+      fileId: 'tx-legacy-1',
+    });
+    const rxLeg = await rxLegP;
+    if (legAlgo !== 'sha256' || !rxLeg.verified || rxLeg.sha256 !== legSha || rxLeg.integrityMode !== 'sha256') {
+      throw new Error(`Expected legacy plain sha256 fallback, got algo=${legAlgo}, mode=${rxLeg.integrityMode}`);
+    }
+
+    // 13b. Unpaused deferred transfer with omitted/non-hex digest in file-done MUST reject
+    const chMiss = new MockDataChannel('control', 0);
+    const sessMiss = createFileReceiveSession(
+      {
+        type: 'file-meta',
+        fileId: 'tx-miss-digest',
+        transferId: 93001,
+        name: 'missing.bin',
+        size: CHUNK_SIZE,
+        chunkSize: CHUNK_SIZE,
+        totalChunks: 1,
+        sha256: 'stream-deferred',
+        hashAlgo: 'sha256',
+      },
+      chMiss as unknown as RTCDataChannel,
+      { options: { forceMemory: true } },
+    );
+    const frame = new Uint8Array(16 + CHUNK_SIZE);
+    frame.fill(0x11, 16);
+    sessMiss.pushBinaryBuffer(frame.buffer, 0, CHUNK_SIZE);
+    sessMiss.markFileDone({
+      type: 'file-done',
+      fileId: 'tx-miss-digest',
+      transferId: 93001,
+      bytesTransferred: CHUNK_SIZE,
+      sha256: 'stream-resumed-missing.bin-65520',
+    });
+    let rejectedMissing = false;
+    await sessMiss.promise.catch(() => {
+      rejectedMissing = true;
+    });
+    if (!rejectedMissing) {
+      throw new Error('Expected unpaused deferred transfer with non-hex file-done digest to reject');
+    }
+
+    // 13c. Transient OperationError / queue-full on send() retries cleanly and halves watermark
+    const sQ = new MockDataChannel('control', 0);
+    const rQ = new MockDataChannel('control', 0);
+    sQ.pairedChannel = rQ;
+    rQ.pairedChannel = sQ;
+    let threwOnce = false;
+    const origQSend = sQ.send.bind(sQ);
+    sQ.send = (d) => {
+      if (d instanceof ArrayBuffer && !threwOnce) {
+        threwOnce = true;
+        throw new Error('OperationError: Send queue is full');
+      }
+      origQSend(d);
+    };
+    const rxQP = receiveFile(rQ as unknown as RTCDataChannel, undefined, undefined, { forceMemory: true });
+    const qRes = await sendFile(sQ as unknown as RTCDataChannel, new File([new Uint8Array(128 * 1024)], 'qfull.bin'), undefined, {
+      fileId: 'tx-qfull-1',
+    });
+    const rxQ = await rxQP;
+    if (!threwOnce || !qRes.success || !rxQ.verified || qRes.integrityMode !== 'sha256') {
+      throw new Error(`Queue-full retry failed (sender integrityMode=${qRes.integrityMode})`);
+    }
+
+    // 13d. safety.ts honest label for sha256-tree-1m & size-only
+    const treeSafe = inspectFileSafety('video.mp4', 10_000_000, 'a'.repeat(64), 'sha256-tree-1m');
+    if (!treeSafe.reason.includes('Block-tree SHA-256')) {
+      throw new Error(`Expected honest tree-hash wording, got: ${treeSafe.reason}`);
+    }
+    const eicarTree = inspectFileSafety(
+      'test.txt',
+      100,
+      '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f',
+      'sha256-tree-1m',
+    );
+    if (eicarTree.isBlockedHash) {
+      throw new Error('Should not confuse tree root hash with plain SHA-256 blocklist entry');
+    }
+
+    // 13e. sendFile returns integrityMode='sha256-tree-1m' when tree hashing completes
+    const sTreeMode = new MockDataChannel('control', 0);
+    const rTreeMode = new MockDataChannel('control', 0);
+    sTreeMode.pairedChannel = rTreeMode;
+    rTreeMode.pairedChannel = sTreeMode;
+    const rxTreeModeP = receiveFile(rTreeMode as unknown as RTCDataChannel, undefined, undefined, { forceMemory: true });
+    const txTreeModeRes = await sendFile(
+      sTreeMode as unknown as RTCDataChannel,
+      new File([new Uint8Array(512 * 1024)], 'tree-mode.bin'),
+      undefined,
+      { fileId: 'tx-tree-mode-1', supportsTreeHash: true },
+    );
+    const rxTreeModeRes = await rxTreeModeP;
+    if (txTreeModeRes.integrityMode !== 'sha256-tree-1m' || rxTreeModeRes.integrityMode !== 'sha256-tree-1m') {
+      throw new Error(
+        `Expected integrityMode=sha256-tree-1m on both sides, got tx=${txTreeModeRes.integrityMode}, rx=${rxTreeModeRes.integrityMode}`,
+      );
+    }
+    console.log('✓ Legacy compat, missing-digest reject, queue-full retry & honest safety badges verified');
   }
 
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');

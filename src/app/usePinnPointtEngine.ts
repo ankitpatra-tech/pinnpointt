@@ -9,6 +9,7 @@ import {
   type PeerEvents,
 } from '../lib/webrtc/PeerConnection';
 import {
+  CHUNK_SIZE,
   sendFile,
   registerIncomingFileReceiver,
   downloadFile,
@@ -16,6 +17,8 @@ import {
   type TransferProgress,
   type ReceivedFile,
 } from '../lib/webrtc/BinaryStreamer';
+import { HASH_ALGO_TREE_1M, isWebCryptoDigestAvailable } from '../lib/hashTree';
+import { preloadServerlessSignaling } from '../lib/webrtc/signalingAdapter';
 import {
   detectClipboardContentType,
   isClipboardSyncMessage,
@@ -39,13 +42,15 @@ const getSignalUrl = (): string => {
   const env = (import.meta as unknown as { env?: { VITE_SIGNALING_URL?: string; VITE_SIGNAL_URL?: string } }).env;
   const envUrl = env?.VITE_SIGNALING_URL || env?.VITE_SIGNAL_URL;
   if (envUrl) return envUrl;
-  const isLocal =
+  const isLocalHost =
     window.location.hostname === 'localhost' ||
     window.location.hostname === '127.0.0.1' ||
     !window.location.hostname;
-  if (isLocal) {
-    const port = window.location.port === '5174' ? '8789' : '8787';
-    return `ws://127.0.0.1:${port}`;
+  if (isLocalHost && window.location.port === '5173') {
+    return 'ws://127.0.0.1:8787';
+  }
+  if (isLocalHost && window.location.port === '5174') {
+    return 'ws://127.0.0.1:8789';
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
@@ -108,6 +113,7 @@ export function usePinnPointtEngine(
   const usingCustomRelayRef = useRef<boolean>(usingCustomRelay);
   const lastActionRef = useRef<{ mode: 'host' } | { mode: 'join'; code: string; secret?: string }>({ mode: 'host' });
   const peerRef = useRef<PeerManager | null>(null);
+  const peerSupportsTreeHashRef = useRef<boolean>(false);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
   const fileChannelRef = useRef<RTCDataChannel | null>(null);
   const disposeFileReceiverRef = useRef<(() => void) | null>(null);
@@ -202,6 +208,7 @@ export function usePinnPointtEngine(
     }
     dataChannelRef.current = null;
     fileChannelRef.current = null;
+    peerSupportsTreeHashRef.current = false;
     roomCodeRef.current = '';
     roomSecretRef.current = '';
     setRoomCode('');
@@ -280,6 +287,21 @@ export function usePinnPointtEngine(
   const sendFilesInternal = useCallback(async (files: File[]) => {
     if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
     if (files.length === 0) return;
+    const myGen = sessionGenRef.current;
+    if (
+      peerRef.current &&
+      !peerRef.current.isWsRelayActive() &&
+      connectionTypeRef.current === 'unknown'
+    ) {
+      const resolvedType = await peerRef.current.ensureConnectionType(350);
+      if (myGen !== sessionGenRef.current || !dataChannelRef.current || dataChannelRef.current.readyState !== 'open') {
+        return;
+      }
+      if (resolvedType !== 'unknown') {
+        connectionTypeRef.current = resolvedType;
+        setConnectionType(resolvedType);
+      }
+    }
     const allowedFiles = filterFilesForRelayLimit(files);
     if (allowedFiles.length === 0) return;
     if (isSendingRef.current) {
@@ -323,7 +345,7 @@ export function usePinnPointtEngine(
         }
 
         const fileId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${fileToSend.name}`;
-        const totalChunks = Math.ceil(fileToSend.size / 65536) || 1;
+        const totalChunks = Math.ceil(fileToSend.size / CHUNK_SIZE) || 1;
         const safetyInitial = inspectFileSafety(fileToSend.name, fileToSend.size);
 
         const controller = new TransferController(
@@ -390,19 +412,38 @@ export function usePinnPointtEngine(
                 etaSeconds: progress.etaSeconds,
               }));
             },
-            { isMetadataStripped, fileId, controller },
+            {
+              isMetadataStripped,
+              isRelayed: peerRef.current?.isWsRelayActive()
+                ? true
+                : connectionTypeRef.current === 'relayed'
+                  ? true
+                  : connectionTypeRef.current === 'direct'
+                    ? false
+                    : undefined,
+              usingCustomRelay: Boolean(peerRef.current?.isUsingCustomRelay()) && !peerRef.current?.isWsRelayActive(),
+              supportsTreeHash: peerSupportsTreeHashRef.current && isWebCryptoDigestAvailable(),
+              fileId,
+              controller,
+            },
             fileChannelRef.current || peerRef.current?.getFileChannel() || null,
             controller,
             peerRef.current?.getPeerConnection() || null,
           );
 
-          const finalSafety = inspectFileSafety(fileToSend.name, fileToSend.size, result.sha256);
+          const finalSafety = inspectFileSafety(
+            fileToSend.name,
+            fileToSend.size,
+            result.sha256,
+            result.integrityMode,
+          );
           patchTransfer(fileId, (t) => ({
             ...t,
             status: 'completed',
             bytesSent: fileToSend.size,
             bytesTotal: fileToSend.size,
             sha256: result.sha256,
+            integrityMode: result.integrityMode,
             riskLevel: finalSafety.riskLevel,
             riskReason: finalSafety.reason,
             badgeLabel: finalSafety.badgeLabel,
@@ -437,6 +478,9 @@ export function usePinnPointtEngine(
       controlChannel,
       fileChannel,
       {
+        options: {
+          isRelayed: Boolean(peerRef.current?.isWsRelayActive()),
+        },
         onMeta: (meta) => {
           const isPublicRelayed =
             Boolean(peerRef.current?.isWsRelayActive()) ||
@@ -515,7 +559,12 @@ export function usePinnPointtEngine(
             cleanupsByIdRef.current.set(fileId, received.cleanup);
           }
 
-          const finalSafety = inspectFileSafety(received.name, received.size, received.sha256);
+          const finalSafety = inspectFileSafety(
+            received.name,
+            received.size,
+            received.sha256,
+            received.integrityMode,
+          );
 
           const triggerDownload = () => {
             if (received.isZeroTrace) {
@@ -552,6 +601,7 @@ export function usePinnPointtEngine(
                   speedBps: 0,
                   etaSeconds: 0,
                   sha256: received.sha256,
+                  integrityMode: received.integrityMode,
                   isDirectDiskSave: received.isDirectDiskSave,
                   isMetadataStripped: received.isMetadataStripped,
                   isZeroTrace: received.isZeroTrace,
@@ -571,6 +621,7 @@ export function usePinnPointtEngine(
                     bytesSent: received.size,
                     bytesTotal: received.size,
                     sha256: received.sha256,
+                    integrityMode: received.integrityMode,
                     isDirectDiskSave: received.isDirectDiskSave,
                     isMetadataStripped: received.isMetadataStripped,
                     isZeroTrace: received.isZeroTrace,
@@ -613,9 +664,11 @@ export function usePinnPointtEngine(
     playConnectSound();
     void wakeLock.acquire('webrtc');
 
+    peerSupportsTreeHashRef.current = false;
     sendJSON({
       type: 'peer-intro',
       username: myUsernameRef.current,
+      hashAlgos: isWebCryptoDigestAvailable() ? ['sha256', HASH_ALGO_TREE_1M] : ['sha256'],
     });
 
     channel.addEventListener('message', (event: MessageEvent) => {
@@ -654,6 +707,8 @@ export function usePinnPointtEngine(
 
         if (msg.type === 'peer-intro') {
           const name = sanitizeDisplayName(msg.username, 'Other Device');
+          peerSupportsTreeHashRef.current =
+            Array.isArray(msg.hashAlgos) && msg.hashAlgos.includes(HASH_ALGO_TREE_1M);
           peerUsernameRef.current = name;
           setPeerUsername(name);
           appendSystemNotice(`${name} connected`);
@@ -706,11 +761,22 @@ export function usePinnPointtEngine(
 
     if (queuedFilesRef.current.length > 0) {
       const pending = [...queuedFilesRef.current];
+      const flushGen = sessionGenRef.current;
       queuedFilesRef.current = [];
       setQueuedFiles([]);
-      setTimeout(() => {
+      void Promise.all([
+        new Promise<void>((resolve) => setTimeout(resolve, 300)),
+        peerRef.current ? peerRef.current.ensureConnectionType(350) : Promise.resolve('unknown' as ActiveConnectionType),
+      ]).then(([, resolvedType]) => {
+        if (flushGen !== sessionGenRef.current || !dataChannelRef.current || dataChannelRef.current.readyState !== 'open') {
+          return;
+        }
+        if (resolvedType !== 'unknown') {
+          connectionTypeRef.current = resolvedType;
+          setConnectionType(resolvedType);
+        }
         void sendFilesInternal(pending);
-      }, 300);
+      });
     }
   }, [appendSystemNotice, attachIncomingFiles, sendFilesInternal, sendJSON, updateAppState]);
 
@@ -1063,7 +1129,7 @@ export function usePinnPointtEngine(
       const qrCanvas = new QRCanvas(canvas);
       qrCanvas.render(matrix, {
         moduleSize: 5,
-        quietZone: 2,
+        quietZone: 4,
         darkColor: '#111214',
         lightColor: '#FFFFFF',
       });
@@ -1183,17 +1249,23 @@ export function usePinnPointtEngine(
   // Initialize room on mount or auto-join URL code (and sweep stale OPFS temp files)
   useEffect(() => {
     void cleanupOrphanedOpfsTempFiles();
+    const idleTimer = setTimeout(() => {
+      preloadServerlessSignaling();
+    }, 4000);
+    let onboardingTimer: ReturnType<typeof setTimeout> | undefined;
     if (initialRoomFromUrl) {
       localStorage.setItem('pinnpointt_onboarding_dismissed', '1');
       void joinRoom(initialRoomFromUrl, initialSecretFromUrl || undefined);
     } else {
       void createRoom();
       if (shouldShowOnboardingOnStartup()) {
-        const timer = setTimeout(() => openOnboardingModal(), 350);
-        return () => clearTimeout(timer);
+        onboardingTimer = setTimeout(() => openOnboardingModal(), 350);
       }
     }
-    return undefined;
+    return () => {
+      clearTimeout(idleTimer);
+      if (onboardingTimer) clearTimeout(onboardingTimer);
+    };
   }, [createRoom, initialRoomFromUrl, initialSecretFromUrl, joinRoom]);
 
   // Warn before closing or refreshing tab while a file transfer is actively streaming

@@ -18,138 +18,52 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as os from 'node:os';
 import * as http from 'node:http';
+import { spawn, type ChildProcess } from 'node:child_process';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createServer, type ViteDevServer } from 'vite';
-import { WebSocketServer, WebSocket } from 'ws';
 import { inspectFileSafety } from '../src/lib/safety';
 import { getRtcConfiguration } from '../src/lib/webrtc/PeerConnection';
-import { handleContactRequest } from '../server/contact';
 
 const CHROME_PATH = fs.existsSync('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
   ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
   : 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 
 const TEST_FILE_PATH = path.resolve('test/test-10mb.bin');
+const ARTIFACT_DIR = path.resolve('test/artifacts');
 const FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 
 // ---------------------------------------------------------------------------
-// In-process Signaling Server
+// Real Signaling Server Process
 // ---------------------------------------------------------------------------
 
-function startSignalingServer(port: number): { httpServer: http.Server; wss: WebSocketServer } {
-  interface Room {
-    peers: WebSocket[];
-    expiryTimer: NodeJS.Timeout;
-  }
-  interface IncomingMessage {
-    type: string;
-    room?: string;
-    sdp?: string;
-    candidate?: object;
-  }
-
-  const rooms = new Map<string, Room>();
-  const peerRooms = new Map<WebSocket, string>();
-
-  function sendJSON(ws: WebSocket, data: object): void {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(data));
-    }
-  }
-
-  function getOtherPeer(room: Room, sender: WebSocket): WebSocket | undefined {
-    return room.peers.find((p) => p !== sender);
-  }
-
-  function removePeer(ws: WebSocket): void {
-    const code = peerRooms.get(ws);
-    if (!code) return;
-    peerRooms.delete(ws);
-    const room = rooms.get(code);
-    if (!room) return;
-    room.peers = room.peers.filter((p) => p !== ws);
-    for (const peer of room.peers) {
-      sendJSON(peer, { type: 'peer-left' });
-    }
-    if (room.peers.length === 0) {
-      clearTimeout(room.expiryTimer);
-      rooms.delete(code);
-    }
-  }
-
-  const httpServer = http.createServer(async (req, res) => {
-    const handled = await handleContactRequest(req, res);
-    if (handled) return;
-    res.writeHead(404);
-    res.end('Not found');
+async function startRealSignalingServer(port: number): Promise<ChildProcess> {
+  const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
+  const child = spawn(process.execPath, [tsxCli, path.resolve('server/signaling.ts')], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port), NODE_ENV: 'development', CONTACT_DRY_RUN: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  child.stdout?.on('data', (d) => process.stdout.write(`[Signaling] ${d.toString()}`));
+  child.stderr?.on('data', (d) => process.stderr.write(`[Signaling ERR] ${d.toString()}`));
 
-  const wss = new WebSocketServer({ server: httpServer });
-  httpServer.listen(port, '127.0.0.1');
-
-  wss.on('connection', (ws: WebSocket) => {
-    console.log('[Signaling Server] New peer connected');
-    ws.on('message', (raw: Buffer) => {
-      let msg: IncomingMessage;
-      try {
-        msg = JSON.parse(raw.toString('utf-8')) as IncomingMessage;
-      } catch {
-        return;
-      }
-
-      switch (msg.type) {
-        case 'create': {
-          const code = msg.room;
-          if (!code) return;
-          const expiryTimer = setTimeout(() => {
-            rooms.delete(code);
-          }, 120000);
-          rooms.set(code, { peers: [ws], expiryTimer });
-          peerRooms.set(ws, code);
-          console.log(`[Signaling] Room ${code} created`);
-          sendJSON(ws, { type: 'room-created', room: code });
-          break;
-        }
-
-        case 'join': {
-          const code = msg.room;
-          if (!code) return;
-          const room = rooms.get(code);
-          if (!room || room.peers.length >= 2) {
-            sendJSON(ws, { type: 'error', message: 'Cannot join room' });
-            return;
-          }
-          room.peers.push(ws);
-          peerRooms.set(ws, code);
-          console.log(`[Signaling] Peer joined room ${code}`);
-          for (const peer of room.peers) {
-            sendJSON(peer, { type: 'peer-joined' });
-          }
-          break;
-        }
-
-        case 'offer':
-        case 'answer':
-        case 'ice-candidate':
-        case 'ice-restart-request': {
-          const code = peerRooms.get(ws);
-          if (!code) return;
-          const room = rooms.get(code);
-          if (!room) return;
-          const other = getOtherPeer(room, ws);
-          if (other) {
-            sendJSON(other, msg);
-          }
-          break;
-        }
-      }
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const req = http.get(`http://127.0.0.1:${port}/health`, (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      });
+      req.on('error', () => resolve(false));
+      req.setTimeout(1000, () => {
+        req.destroy();
+        resolve(false);
+      });
     });
-
-    ws.on('close', () => removePeer(ws));
-    ws.on('error', () => removePeer(ws));
-  });
-
-  return { httpServer, wss };
+    if (ok) return child;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  child.kill('SIGTERM');
+  throw new Error(`Real signaling server failed to start on port ${port}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,9 +120,10 @@ async function run(): Promise<void> {
   }
   console.log('✓ Verified RTCConfiguration with live STUN + dynamic TURN support (zero blackholed relays).');
 
-  // 2. Start signaling + Contact API server in-process
-  console.log('Starting signaling & contact API server on 127.0.0.1:8789...');
-  const { httpServer, wss } = startSignalingServer(8789);
+  // 2. Start real signaling + Contact API server subprocess
+  fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
+  console.log('Starting real server/signaling.ts on 127.0.0.1:8789...');
+  const signalingProc = await startRealSignalingServer(8789);
 
   // 3. Start Vite dev server in-process
   console.log('Starting Vite server on http://127.0.0.1:5174...');
@@ -537,7 +452,7 @@ async function run(): Promise<void> {
     console.log('✓ Verified zero stuck opacity: 0 headings across all sections.');
 
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_light_1440p.png'), fullPage: true });
+      await pageWebsite.screenshot({ path: path.join(ARTIFACT_DIR, 'website_flagship_light_1440p.png'), fullPage: true });
     } catch {}
 
     // Test Unboxed Interactive Dual-Layer X-Ray Privacy Lens & Tactile 4-Card File Deck
@@ -576,7 +491,7 @@ async function run(): Promise<void> {
       throw new Error(`Safety deck failed to flag double-extension: ${sandboxBadge}`);
     }
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_xray_1440p.png') });
+      await pageWebsite.screenshot({ path: path.join(ARTIFACT_DIR, 'website_flagship_xray_1440p.png') });
     } catch {}
     console.log('✓ Verified Tactile 4-Card File Deck scan & dash-free readout.');
 
@@ -607,7 +522,7 @@ async function run(): Promise<void> {
       throw new Error(`Editorial Dark Mode token verification failed: ${JSON.stringify(darkAudit)}`);
     }
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_dark_1440p.png'), fullPage: true });
+      await pageWebsite.screenshot({ path: path.join(ARTIFACT_DIR, 'website_flagship_dark_1440p.png'), fullPage: true });
     } catch {}
     // Toggle back to Light Mode before testing Light Contact Modal
     await pageWebsite.click('[data-testid="website-theme-toggle"]');
@@ -675,7 +590,7 @@ async function run(): Promise<void> {
     );
 
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_contact_1440p.png') });
+      await pageWebsite.screenshot({ path: path.join(ARTIFACT_DIR, 'website_flagship_contact_1440p.png') });
     } catch {}
 
     // 3. Second & Third valid submissions (2 -> 1 -> 0 remaining)
@@ -806,7 +721,7 @@ async function run(): Promise<void> {
     await new Promise((r) => setTimeout(r, 150));
 
     try {
-      await pageWebsite.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'website_flagship_390p.png'), fullPage: true });
+      await pageWebsite.screenshot({ path: path.join(ARTIFACT_DIR, 'website_flagship_390p.png'), fullPage: true });
     } catch {}
 
     await pageWebsite.click('.nav-mobile-toggle');
@@ -920,7 +835,7 @@ async function run(): Promise<void> {
     console.log(`✓ Theme toggled to: ${toggledTheme}`);
     if (toggledTheme === initialTheme) throw new Error(`Expected /app theme toggle to switch from ${initialTheme}`);
     await pageSender.setViewport({ width: 1440, height: 900 });
-    await pageSender.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'app_lobby_light_1440p.png') });
+    await pageSender.screenshot({ path: path.join(ARTIFACT_DIR, 'app_lobby_light_1440p.png') });
     await pageSender.click('.btn-theme-toggle');
     await new Promise((r) => setTimeout(r, 750));
 
@@ -945,9 +860,9 @@ async function run(): Promise<void> {
       { timeout: 10000, polling: 100 }
     );
     await new Promise((r) => setTimeout(r, 200));
-    await pageSender.screenshot({ path: path.join('C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb', 'app_polish_pairing_desktop.png') });
+    await pageSender.screenshot({ path: path.join(ARTIFACT_DIR, 'app_polish_pairing_desktop.png') });
 
-    const artifactDir = 'C:\\Users\\pc\\.gemini\\antigravity\\brain\\56c6ee2d-d3ad-412d-92a3-f70040fe71eb';
+    const artifactDir = ARTIFACT_DIR;
     try {
       await pageSender.screenshot({ path: path.join(artifactDir, 'app_phase3_split_view_dropzone_1440p.png') });
     } catch {}
@@ -1460,8 +1375,7 @@ async function run(): Promise<void> {
   } finally {
     if (browser) await browser.close();
     await viteServer.close();
-    wss.close();
-    httpServer.close();
+    signalingProc.kill('SIGTERM');
     if (fs.existsSync(TEST_FILE_PATH)) fs.unlinkSync(TEST_FILE_PATH);
     const vfsCleanup = path.resolve('test/vfs-sample.md');
     if (fs.existsSync(vfsCleanup)) {

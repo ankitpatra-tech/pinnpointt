@@ -1,8 +1,7 @@
-/* PinnPointt /app Modal Styles (Onboarding, Zero-Trace Viewer, VFS Preview) */
+/* PinnPointt /app Modal Styles (Onboarding, Zero-Trace Viewer) */
 
 .onboarding-modal-backdrop,
-.zero-trace-backdrop,
-.vfs-preview-backdrop {
+.zero-trace-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(17, 18, 20, 0.56);
@@ -24,8 +23,7 @@
 }
 
 .onboarding-modal-card,
-.zero-trace-modal,
-.vfs-preview-modal {
+.zero-trace-modal {
   --m-surface: #FFFFFF;
   --m-ambient: #FAF9F5;
   --m-subtle: #F3EFE6;
@@ -50,8 +48,7 @@
   font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
 }
 
-.zero-trace-modal,
-.vfs-preview-modal {
+.zero-trace-modal {
   max-width: 720px;
 }
 
@@ -62,8 +59,7 @@
 }
 
 html.dark .onboarding-modal-card,
-html.dark .zero-trace-modal,
-html.dark .vfs-preview-modal {
+html.dark .zero-trace-modal {
   --m-surface: #15171C;
   --m-ambient: #111318;
   --m-subtle: #1D2028;
@@ -214,8 +210,7 @@ html.dark .vfs-preview-modal {
   cursor: pointer;
 }
 
-.zero-trace-header,
-.vfs-preview-header {
+.zero-trace-header {
   padding: 16px 20px;
   border-bottom: 1px solid var(--m-border);
   display: flex;
@@ -224,8 +219,7 @@ html.dark .vfs-preview-modal {
   gap: 12px;
 }
 
-.zero-trace-title-wrap,
-.vfs-preview-title-wrap {
+.zero-trace-title-wrap {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -244,8 +238,7 @@ html.dark .vfs-preview-modal {
   font-weight: 600;
 }
 
-.zero-trace-filename,
-.vfs-preview-path {
+.zero-trace-filename {
   color: var(--m-sec);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -260,8 +253,7 @@ html.dark .vfs-preview-modal {
   font-size: 12.5px;
 }
 
-.zero-trace-body,
-.vfs-preview-body {
+.zero-trace-body {
   padding: 20px;
   overflow-y: auto;
   max-height: 60vh;
@@ -274,43 +266,13 @@ html.dark .vfs-preview-modal {
   border-radius: 12px;
 }
 
-.zero-trace-footer,
-.vfs-preview-footer {
+.zero-trace-footer {
   padding: 14px 20px;
   border-top: 1px solid var(--m-border);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-}
-
-.vfs-preview-img-wrap,
-.vfs-preview-media-wrap {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 12px;
-  background: var(--m-ambient);
-  border-radius: 12px;
-}
-
-.vfs-preview-img {
-  max-width: 100%;
-  max-height: 48vh;
-  object-fit: contain;
-  border-radius: 8px;
-}
-
-.vfs-preview-code {
-  background: var(--m-ambient);
-  padding: 16px;
-  border-radius: 12px;
-  border: 1px solid var(--m-border);
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 12px;
-  max-height: 360px;
-  overflow-y: auto;
-  white-space: pre-wrap;
 }
 
 @keyframes ppOrbitSpin {
@@ -423,10 +385,7 @@ body.modal-open {
   justify-content: center;
 }
 
-.vfs-preview-loading,
-.zero-trace-loading,
-.vfs-preview-error,
-.vfs-preview-bin {
+.zero-trace-loading {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -434,23 +393,4 @@ body.modal-open {
   text-align: center;
   padding: 24px 12px;
   gap: 10px;
-}
-
-.vfs-spinner {
-  width: 24px;
-  height: 24px;
-  border-radius: 9999px;
-  border: 2px solid var(--m-border, #E8E6DF);
-  border-top-color: #2563EB;
-  animation: ppOrbitSpin 0.8s linear infinite;
-}
-
-.vfs-preview-notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 20px;
-  background: rgba(37, 70, 255, 0.06);
-  border-top: 1px solid var(--m-border, #E8E6DF);
-  color: var(--m-sec, #52555C);
 }

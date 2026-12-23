@@ -85,20 +85,33 @@ function sendJson(res: http.ServerResponse, status: number, payload: object): vo
   res.end(JSON.stringify(payload));
 }
 
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Payload too large.');
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
 function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let total = 0;
+    let settled = false;
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => {
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        reject(new Error('Payload too large'));
-        req.destroy();
+        settled = true;
+        chunks.length = 0;
+        req.pause();
+        reject(new PayloadTooLargeError());
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks).toString('utf-8');
         const parsed = JSON.parse(raw || '{}');
@@ -111,7 +124,11 @@ function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown
         reject(new Error('Invalid JSON payload'));
       }
     });
-    req.on('error', (err) => reject(err));
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -198,6 +215,25 @@ export async function handleContactRequest(
     try {
       body = await readJsonBody(req);
     } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        res.writeHead(413, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          Connection: 'close',
+        });
+        res.end(
+          JSON.stringify({
+            error: 'Request body exceeds the 16 KB limit.',
+            remaining: currentStatus.remaining,
+          }),
+          () => {
+            req.destroy();
+          },
+        );
+        const destroyTimer = setTimeout(() => req.destroy(), 200);
+        destroyTimer.unref();
+        return true;
+      }
       sendJson(res, 400, {
         error: err instanceof Error ? err.message : 'Invalid request payload.',
         remaining: currentStatus.remaining,

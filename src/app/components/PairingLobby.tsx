@@ -752,6 +752,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                     autoPlay
                     muted
                     playsInline
+                    aria-label="QR code camera preview"
                     className="w-full max-h-[220px] rounded-xl object-cover bg-black"
                   />
                   <div className="w-full flex items-center justify-between gap-2 text-[12px] text-[#A1A3AA]">
@@ -781,11 +782,12 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                   type="button"
                   whileTap={{ scale: 0.97 }}
                   style={{ WebkitTapHighlightColor: 'transparent' }}
-                  onClick={openScanner}
+                  aria-pressed={scannerOpen}
+                  onClick={scannerOpen ? closeScanner : openScanner}
                   className="btn-scan-qr-inline inline-flex items-center justify-center gap-2 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0] border border-[#E8E6DF] dark:border-white/15 ps-4 pe-5 py-3 min-h-[46px] text-[13.5px] font-semibold cursor-pointer hover:border-[#2546FF]/50 dark:hover:border-[#4B6BFF]/60 transition-[border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                 >
                   <Camera size={15} className="text-[#2546FF] dark:text-[#6B8AFF]" aria-hidden="true" />
-                  <span>Scan QR</span>
+                  <span>{scannerOpen ? 'Cancel scan' : 'Scan QR'}</span>
                 </motion.button>
               </div>
             </motion.form>

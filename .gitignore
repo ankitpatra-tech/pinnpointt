@@ -11,6 +11,7 @@ Thumbs.db
 .env.*.local
 test/*.bin
 test/profile*
+test/artifacts/
 .vercel/
 scratch/
 .agent/

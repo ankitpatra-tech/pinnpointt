@@ -335,7 +335,22 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Simple notes on what is new and what we fixed, from v1.1.0 back through our early beta builds.</p>
+        <p>Simple notes on what is new and what we fixed, from v1.2.0 back through our early beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.2.0</span>
+            <span class="changelog-date">Faster Transfers, Local Fonts &amp; Stronger Safety</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Much Faster Large Files:</strong> Big files are checked in quick 1 MB blocks right in your browser, making transfers noticeably faster with low memory use.</li>
+            <li><strong>Clearer File Badges:</strong> Finished files always show the real check that ran instead of guessing by file size.</li>
+            <li><strong>Better QR Code Scanning:</strong> Added a backup scanner when a browser camera reader comes back empty, and gave QR codes a wider white border for quicker scanning.</li>
+            <li><strong>Built-In Fonts:</strong> Fonts now load straight from the app with zero outside requests, keeping page loads private and working offline.</li>
+            <li><strong>Safer Downloads &amp; Server Rules:</strong> Added warnings for more risky file types, caught more disguised names, added a two-step confirm before saving dangerous files, and blocked untrusted websites from connecting.</li>
+            <li><strong>Easier Controls &amp; Lighter App:</strong> Improved popup keyboard focus, tidied scanner buttons, and removed unused code so the app stays light and fast.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

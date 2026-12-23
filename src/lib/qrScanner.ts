@@ -3,7 +3,27 @@
  * Uses native BarcodeDetector API when available, falling back to pure jsQR.
  */
 
-import jsQR from 'jsqr';
+type JsQRFn = (typeof import('jsqr'))['default'];
+let jsQRPromise: Promise<JsQRFn> | null = null;
+let cachedJsQR: JsQRFn | null = null;
+
+const MAX_SCAN_EDGE = 512;
+
+async function loadJsQR(): Promise<JsQRFn> {
+  if (cachedJsQR) return cachedJsQR;
+  if (!jsQRPromise) {
+    jsQRPromise = import('jsqr')
+      .then((mod) => {
+        cachedJsQR = (mod.default ?? mod) as unknown as JsQRFn;
+        return cachedJsQR;
+      })
+      .catch((err) => {
+        jsQRPromise = null;
+        throw err;
+      });
+  }
+  return jsQRPromise;
+}
 
 export interface RoomInvite {
   code: string;
@@ -91,6 +111,10 @@ export async function startCameraQRScanner(
   let stream: MediaStream | null = null;
   let isRunning = true;
   let animFrameId: number | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let barcodeDetectorFailures = 0;
+  let emptyNativeFrames = 0;
+  let jsQRFailures = 0;
 
   try {
     // Request environment camera for mobile scanning, fallback to default camera
@@ -122,6 +146,9 @@ export async function startCameraQRScanner(
         barcodeDetector = null;
       }
     }
+    if (!barcodeDetector) {
+      void loadJsQR().catch(() => {});
+    }
 
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -135,24 +162,52 @@ export async function startCameraQRScanner(
         if (barcodeDetector) {
           try {
             const barcodes = await barcodeDetector.detect(videoEl);
+            barcodeDetectorFailures = 0;
             if (barcodes && barcodes.length > 0) {
+              emptyNativeFrames = 0;
               detectedRaw = barcodes[0].rawValue || barcodes[0].data || null;
+            } else {
+              emptyNativeFrames += 1;
             }
           } catch {
-            // fallback to jsQR
+            barcodeDetectorFailures += 1;
           }
         }
 
-        if (!detectedRaw && ctx) {
-          canvas.width = videoEl.videoWidth;
-          canvas.height = videoEl.videoHeight;
-          ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const qr = jsQR(imgData.data, imgData.width, imgData.height, {
-            inversionAttempts: 'dontInvert',
-          });
-          if (qr && qr.data) {
-            detectedRaw = qr.data;
+        // Load/run software jsQR when native BarcodeDetector is absent, throwing,
+        // or returning empty results repeatedly (guards broken/stub native backends).
+        const shouldUseJsQR =
+          !barcodeDetector ||
+          barcodeDetectorFailures >= 3 ||
+          (emptyNativeFrames >= 5 && (emptyNativeFrames - 5) % 3 === 0);
+        if (!detectedRaw && shouldUseJsQR && ctx && jsQRFailures < 5) {
+          try {
+            const decode = await loadJsQR();
+            if (!isRunning) return;
+            const vw = videoEl.videoWidth;
+            const vh = videoEl.videoHeight;
+            const longest = Math.max(vw, vh);
+            const scale = longest > MAX_SCAN_EDGE ? MAX_SCAN_EDGE / longest : 1;
+            const targetW = Math.max(1, Math.round(vw * scale));
+            const targetH = Math.max(1, Math.round(vh * scale));
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+              canvas.width = targetW;
+              canvas.height = targetH;
+            }
+            ctx.drawImage(videoEl, 0, 0, targetW, targetH);
+            const imgData = ctx.getImageData(0, 0, targetW, targetH);
+            const qr = decode(imgData.data, imgData.width, imgData.height, {
+              inversionAttempts: 'dontInvert',
+            });
+            jsQRFailures = 0;
+            if (qr && qr.data) {
+              detectedRaw = qr.data;
+            }
+          } catch {
+            jsQRFailures += 1;
+            if (jsQRFailures >= 5) {
+              onError(new Error('QR decoder failed to initialize. Try reloading or entering the code manually.'));
+            }
           }
         }
 
@@ -169,12 +224,16 @@ export async function startCameraQRScanner(
 
       if (isRunning) {
         animFrameId = requestAnimationFrame(() => {
-          setTimeout(() => void scanFrame(), 80);
+          if (!isRunning) return;
+          timeoutId = setTimeout(() => {
+            timeoutId = null;
+            void scanFrame().catch(() => {});
+          }, 80);
         });
       }
     };
 
-    void scanFrame();
+    void scanFrame().catch(() => {});
   } catch (err) {
     isRunning = false;
     stop();
@@ -183,9 +242,13 @@ export async function startCameraQRScanner(
 
   function stop() {
     isRunning = false;
-    if (animFrameId) {
+    if (animFrameId !== null) {
       cancelAnimationFrame(animFrameId);
       animFrameId = null;
+    }
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
     }
     if (stream) {
       stream.getTracks().forEach((track) => track.stop());

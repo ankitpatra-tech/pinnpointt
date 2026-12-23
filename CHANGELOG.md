@@ -2,6 +2,15 @@
 
 All notable changes to PinnPointt, explained in simple words.
 
+## v1.2.0 - Faster Transfers, Local Fonts & Stronger Safety
+
+- **Much Faster Large Files:** Big files are now checked in quick 1 MB blocks right in your browser, making transfers noticeably faster while keeping memory use low.
+- **Clearer File Badges:** Finished files always show the real check that ran (full check or size-only after pausing and resuming) instead of guessing by file size.
+- **Better QR Code Scanning:** Added a backup scanner when a browser's built-in camera reader comes back empty, and gave QR codes a wider white border so phones scan them faster.
+- **Built-In Fonts:** Fonts now load directly from the app instead of Google, keeping page loads private and working smoothly even offline.
+- **Safer Downloads & Server Rules:** Added warnings for more risky file types, caught more disguised filenames, added a two-step confirm before saving dangerous files, blocked untrusted websites from opening live connections, and cleaned up server errors for oversized messages and missing pages.
+- **Easier Controls & Lighter App:** Improved keyboard focus on popups, cleaned up camera scanner buttons, fixed custom-port self-hosting, and removed unused code and packages so the app runs lighter and deploys smaller.
+
 ## v1.1.0 - Safer Connections, Better QR Codes & Smarter File Checks
 
 - **QR Codes Fixed:** Fixed a bug that made generated QR codes hard or impossible to scan, especially for longer room links and emojis. QR codes also resize cleanly on small phone screens.

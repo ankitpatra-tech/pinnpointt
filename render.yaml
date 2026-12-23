@@ -7,3 +7,14 @@ services:
     dockerfilePath: Dockerfile
     healthCheckPath: /health
     autoDeploy: true
+    envVars:
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ALLOWED_WS_ORIGINS
+        sync: false
+      - key: IP_HASH_SECRET
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "true"
+      - key: ENABLE_HSTS
+        value: "true"

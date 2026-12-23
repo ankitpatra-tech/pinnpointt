@@ -127,13 +127,13 @@ export function getCustomIceServersFromStorage(): { servers: RTCIceServer[]; usi
   if (settings.meteredAppName?.trim() && settings.meteredApiKey?.trim() && Array.isArray(settings.cachedIceServers)) {
     servers.push(...filterSafeIceServers(settings.cachedIceServers));
   }
-  const usingCustomRelay =
-    servers.length > 0 || Boolean(settings.meteredAppName?.trim() && settings.meteredApiKey?.trim());
+  const usingCustomRelay = servers.length > 0;
   return { servers, usingCustomRelay };
 }
 
 export async function resolveAndCacheCustomIceServers(
   settingsOverride?: CustomIceSettings | null,
+  shouldPersist?: () => boolean,
 ): Promise<{ servers: RTCIceServer[]; usingCustomRelay: boolean }> {
   const settings = settingsOverride !== undefined ? settingsOverride : readCustomIceSettings();
   if (!settings) return { servers: [], usingCustomRelay: false };
@@ -141,7 +141,9 @@ export async function resolveAndCacheCustomIceServers(
   const directServers = buildDirectTurnServers(settings);
   const appName = settings.meteredAppName?.trim() || '';
   const apiKey = settings.meteredApiKey?.trim() || '';
-  let meteredServers: RTCIceServer[] = Array.isArray(settings.cachedIceServers) ? settings.cachedIceServers : [];
+  let meteredServers: RTCIceServer[] = Array.isArray(settings.cachedIceServers)
+    ? filterSafeIceServers(settings.cachedIceServers)
+    : [];
 
   const isCacheFresh =
     Boolean(settings.cachedAt) &&
@@ -155,30 +157,30 @@ export async function resolveAndCacheCustomIceServers(
         { signal: AbortSignal.timeout(2500) },
       );
       if (resp.ok) {
-        const data = (await resp.json()) as RTCIceServer[];
-        const filtered = Array.isArray(data)
-          ? data.filter((s) => {
-              const u = Array.isArray(s.urls) ? s.urls.join(',') : String(s.urls || '');
-              return u.includes('turn:') || u.includes('turns:');
-            })
-          : [];
+        const data = (await resp.json()) as unknown;
+        const filtered = filterSafeIceServers(data).filter((s) => {
+          const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+          return urls.some((u) => /^turns?:/i.test(u));
+        });
         if (filtered.length > 0) {
           meteredServers = filtered;
-          try {
-            if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-              window.localStorage.setItem(
-                CUSTOM_ICE_STORAGE_KEY,
-                JSON.stringify({
-                  ...settings,
-                  meteredAppName: appName,
-                  meteredApiKey: apiKey,
-                  cachedIceServers: filtered,
-                  cachedAt: Date.now(),
-                }),
-              );
+          if (!shouldPersist || shouldPersist()) {
+            try {
+              if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+                window.localStorage.setItem(
+                  CUSTOM_ICE_STORAGE_KEY,
+                  JSON.stringify({
+                    ...settings,
+                    meteredAppName: appName,
+                    meteredApiKey: apiKey,
+                    cachedIceServers: filtered,
+                    cachedAt: Date.now(),
+                  }),
+                );
+              }
+            } catch {
+              // Ignore storage quota errors
             }
-          } catch {
-            // Ignore storage quota errors
           }
         }
       }
@@ -188,7 +190,7 @@ export async function resolveAndCacheCustomIceServers(
   }
 
   const servers = [...directServers, ...meteredServers];
-  const usingCustomRelay = servers.length > 0 || Boolean(appName && apiKey);
+  const usingCustomRelay = servers.length > 0;
   return { servers, usingCustomRelay };
 }
 
@@ -442,6 +444,7 @@ export class PeerManager {
   private lastRestartRequestedAt = 0;
   private runtimeTurnServers: RTCIceServer[] = [];
   private customTurnServers: RTCIceServer[] = [];
+  private customIcePrefetchPromise: Promise<{ servers: RTCIceServer[]; usingCustomRelay: boolean }> | null = null;
   private usingCustomRelay = false;
   private hasTurnConfigured = false;
   private connectionType: ActiveConnectionType = 'unknown';
@@ -493,6 +496,35 @@ export class PeerManager {
   }
 
   getConnectionType(): ActiveConnectionType {
+    return this.connectionType;
+  }
+
+  /**
+   * Resolves the active ICE candidate pair type ('direct' | 'relayed') once available,
+   * bounded by timeoutMs so callers never stall on browsers that restrict getStats().
+   */
+  async ensureConnectionType(timeoutMs = 350): Promise<ActiveConnectionType> {
+    if (this.isRelayFallbackActive) {
+      this.connectionType = 'relayed';
+      return 'relayed';
+    }
+    if (this.connectionType !== 'unknown') {
+      return this.connectionType;
+    }
+    const pc = this.pc;
+    if (!pc) return this.connectionType;
+    const gen = this.sessionGeneration;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        this.inspectActiveCandidatePair(pc, gen),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     return this.connectionType;
   }
 
@@ -551,6 +583,15 @@ export class PeerManager {
     return this.roomCode;
   }
 
+  private prefetchCustomIceServers(gen = this.sessionGeneration): Promise<{ servers: RTCIceServer[]; usingCustomRelay: boolean }> {
+    if (!this.customIcePrefetchPromise) {
+      this.customIcePrefetchPromise = resolveAndCacheCustomIceServers(undefined, () =>
+        this.isActiveGeneration(gen),
+      ).catch(() => getCustomIceServersFromStorage());
+    }
+    return this.customIcePrefetchPromise;
+  }
+
   /**
    * Creates a room on the signaling adapter.
    * The caller becomes the **offerer** — they will create the SDP offer once a
@@ -565,7 +606,9 @@ export class PeerManager {
     this.hasEmittedDtlsSas = false;
     this.isClosedManually = false;
     this.pendingCandidates = [];
+    this.customIcePrefetchPromise = null;
     this.resetRelayState();
+    void this.prefetchCustomIceServers();
 
     return new Promise<string>((resolve, reject) => {
       this.setupSignaling(true, resolve, reject, this.sessionGeneration);
@@ -586,7 +629,9 @@ export class PeerManager {
     this.hasEmittedDtlsSas = false;
     this.isClosedManually = false;
     this.pendingCandidates = [];
+    this.customIcePrefetchPromise = null;
     this.resetRelayState();
+    void this.prefetchCustomIceServers();
 
     return new Promise<void>((resolve, reject) => {
       const onReady = () => resolve();
@@ -636,6 +681,7 @@ export class PeerManager {
 
     this.remoteDescriptionSet = false;
     this.pendingCandidates = [];
+    this.customIcePrefetchPromise = null;
     this.connectionType = 'unknown';
   }
 
@@ -1579,7 +1625,7 @@ export class PeerManager {
   /** Offerer: create dedicated control (ordered) & file (unordered reliable) channels -> create offer. */
   private async startAsOfferer(gen: number): Promise<void> {
     if (!this.isActiveGeneration(gen)) return;
-    const custom = await resolveAndCacheCustomIceServers();
+    const custom = await this.prefetchCustomIceServers();
     if (!this.isActiveGeneration(gen)) return;
     this.customTurnServers = custom.servers;
     this.usingCustomRelay = custom.usingCustomRelay;
@@ -1616,7 +1662,7 @@ export class PeerManager {
         (this.remoteDescriptionSet || Boolean(this.pc.remoteDescription)),
     );
     if (!isRenegotiation) {
-      const custom = await resolveAndCacheCustomIceServers();
+      const custom = await this.prefetchCustomIceServers();
       if (!this.isActiveGeneration(gen)) return;
       this.customTurnServers = custom.servers;
       this.usingCustomRelay = custom.usingCustomRelay;

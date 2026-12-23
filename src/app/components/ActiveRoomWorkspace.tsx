@@ -177,6 +177,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   const [syncedClipboard, setSyncedClipboard] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [relayTipOpen, setRelayTipOpen] = useState(false);
+  const [dangerConfirmId, setDangerConfirmId] = useState<string | null>(null);
 
   const iconHidden = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 };
   const iconShown = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 };
@@ -858,28 +859,35 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                             </button>
                           )}
 
-                          {item.status === 'completed' && !showWarning && (
+                          {item.status === 'completed' && !showWarning && (() => {
+                            const isSizeOnly =
+                              item.integrityMode === 'size-only' ||
+                              (item.integrityMode === undefined && item.badgeLabel === 'Size Verified');
+                            const integrityTitle =
+                              item.integrityMode === 'sha256-tree-1m'
+                                ? 'Block-tree SHA-256 (1 MB) verified identical'
+                                : item.integrityMode === 'sha256'
+                                  ? 'SHA-256 verified identical'
+                                  : isSizeOnly
+                                    ? 'Byte size integrity verified'
+                                    : item.riskReason || 'Integrity verified';
+                            const integrityLabel = item.isMine
+                              ? 'Delivered'
+                              : isSizeOnly
+                                ? 'Size verified'
+                                : 'Integrity verified';
+                            return (
                             <div className="feed-file-done flex items-center gap-2.5">
                               <span
                                 className="feed-file-verified inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#52555C] dark:text-[#A1A3AA]"
-                                title={
-                                  item.fileSize > 32 * 1024 * 1024
-                                    ? 'Byte size integrity verified'
-                                    : 'SHA-256 verified identical'
-                                }
+                                title={integrityTitle}
                               >
                                 <span
                                   style={{ backgroundColor: 'var(--ds-success)' }}
                                   className="w-1.5 h-1.5 rounded-full shrink-0"
                                   aria-hidden="true"
                                 />
-                                <span>
-                                  {item.isMine
-                                    ? 'Delivered'
-                                    : item.fileSize > 32 * 1024 * 1024
-                                      ? 'Size verified'
-                                      : 'Integrity verified'}
-                                </span>
+                                <span>{integrityLabel}</span>
                               </span>
 
                               {item.isDirectDiskSave ? (
@@ -909,7 +917,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                 </motion.button>
                               ) : null}
                             </div>
-                          )}
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -944,17 +953,37 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
 
                           <div className="flex items-center gap-2 shrink-0">
                             {!item.isBlockedHash && item.hasDownload && (
-                              <button
-                                type="button"
-                                onClick={() => onDownloadTransfer(item.id)}
-                                className="rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/15 px-3.5 py-1.5 min-h-[36px] text-[12px] font-semibold text-[#111214] dark:text-[#F5F4F0] cursor-pointer hover:border-[#EF4444]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
-                              >
-                                Save anyway
-                              </button>
+                              item.riskLevel === 'danger' && dangerConfirmId !== item.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDangerConfirmId(item.id)}
+                                  className="rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#EF4444]/60 px-3.5 py-1.5 min-h-[36px] text-[12px] font-semibold text-[#B91C1C] dark:text-[#FCA5A5] cursor-pointer hover:bg-[#FEE2E2]/40 dark:hover:bg-[#EF4444]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                                >
+                                  Save anyway…
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDangerConfirmId(null);
+                                    onDownloadTransfer(item.id);
+                                  }}
+                                  className={`rounded-full border px-3.5 py-1.5 min-h-[36px] text-[12px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] ${
+                                    item.riskLevel === 'danger'
+                                      ? 'bg-[#DC2626] border-[#DC2626] text-white hover:bg-[#B91C1C]'
+                                      : 'bg-[#FAF9F5] dark:bg-[#0E0F12] border-[#E8E6DF] dark:border-white/15 text-[#111214] dark:text-[#F5F4F0] hover:border-[#EF4444]/50'
+                                  }`}
+                                >
+                                  {item.riskLevel === 'danger' ? 'Confirm unsafe save' : 'Save anyway'}
+                                </button>
+                              )
                             )}
                             <button
                               type="button"
-                              onClick={() => onDismissTransfer(item.id)}
+                              onClick={() => {
+                                if (dangerConfirmId === item.id) setDangerConfirmId(null);
+                                onDismissTransfer(item.id);
+                              }}
                               className="rounded-full bg-transparent border border-transparent hover:bg-[#FAF9F5] dark:hover:bg-white/5 px-3 py-1.5 min-h-[36px] text-[12px] font-semibold text-[#52555C] dark:text-[#A1A3AA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                             >
                               Dismiss

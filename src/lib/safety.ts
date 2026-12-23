@@ -64,11 +64,30 @@ const HIGH_RISK_EXTENSIONS = new Set([
   '.htm',
   '.scf',
   '.url',
+  '.msix',
+  '.appx',
+  '.chm',
+  '.vhd',
+  '.vhdx',
+  '.one',
+  '.library-ms',
+  '.search-ms',
+  '.diagcab',
+  '.xbap',
+  '.command',
+  '.workflow',
+  '.desktop',
+  '.appimage',
 ]);
 
-// Double extension obfuscation pattern (e.g. "invoice.pdf.exe", "report.docx.scr")
-const DOUBLE_EXTENSION_PATTERN =
-  /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|webp|mp4|mov|mp3|wav|zip|rar|7z|csv|txt)\.(exe|scr|bat|cmd|vbs|vbe|js|jse|wsf|wsh|ps1|apk|msi|pif|reg|hta|lnk|jar|sh|dmg|pkg|docm|xlsm|pptm|dotm|scf|url|html?|svg)$/i;
+// Derive double-extension risk set directly from HIGH_RISK_EXTENSIONS so no format slips through.
+const HIGH_RISK_EXT_GROUP = Array.from(HIGH_RISK_EXTENSIONS)
+  .map((e) => e.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+const DOUBLE_EXTENSION_PATTERN = new RegExp(
+  `\\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|webp|mp4|mov|mp3|wav|zip|rar|7z|csv|txt)\\.(${HIGH_RISK_EXT_GROUP})$`,
+  'i',
+);
 
 // Compact client-side threat signature blocklist (SHA-256 lowercase hex)
 // Known generic malware test vectors (e.g. EICAR standard test payload)
@@ -84,17 +103,17 @@ const KNOWN_THREAT_HASHES = new Set([
  */
 const BIDI_OVERRIDE_PATTERN = /[\u202A-\u202E\u2066-\u2069]/;
 const INVISIBLE_FORMAT_PATTERN = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
-const WINDOWS_RESERVED_PATTERN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const WINDOWS_RESERVED_PATTERN = /^(con|conin\$|conout\$|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 
 /**
- * Strips path traversal separators, ASCII control chars, invisible Unicode/BiDi
- * overrides, leading dots, trailing dots/spaces, and guards Windows reserved names.
+ * Strips path traversal separators, NTFS ADS colons, ASCII control chars, invisible
+ * Unicode/BiDi overrides, leading dots, trailing dots/spaces, and guards Windows reserved names.
  */
 export function sanitizeFileName(name: string): string {
   let cleaned = name
     .replace(/[\u0000-\u001F\u007F]/g, '')
     .replace(INVISIBLE_FORMAT_PATTERN, '')
-    .replace(/[/\\]/g, '_')
+    .replace(/[/\\:]/g, '_')
     .trim()
     .replace(/^\.+/, '')
     .replace(/[.\s]+$/, '');
@@ -105,10 +124,13 @@ export function sanitizeFileName(name: string): string {
   return cleaned.slice(0, 255);
 }
 
+export type IntegrityMode = 'sha256' | 'sha256-tree-1m' | 'size-only';
+
 export function inspectFileSafety(
   fileName: string,
   _fileSize: number,
-  sha256Hex?: string
+  sha256Hex?: string,
+  integrityMode?: IntegrityMode
 ): SafetyAssessment {
   // Normalize away invisible format chars and Windows-stripped trailing dots/spaces before triage.
   const normalizedName = fileName
@@ -120,8 +142,9 @@ export function inspectFileSafety(
   const ext = lastDot !== -1 ? normalizedName.slice(lastDot) : '';
   const hash = sha256Hex?.trim().toLowerCase();
 
-  // 1. Check known threat signature blocklist
-  if (hash && KNOWN_THREAT_HASHES.has(hash)) {
+  // 1. Check known threat signature blocklist (only applies to plain SHA-256 digests)
+  const isPlainSha256 = integrityMode !== 'sha256-tree-1m' && integrityMode !== 'size-only';
+  if (isPlainSha256 && hash && KNOWN_THREAT_HASHES.has(hash)) {
     return {
       riskLevel: 'danger',
       badgeLabel: 'Threat Blocked',
@@ -173,13 +196,17 @@ export function inspectFileSafety(
   }
 
   // 4. Clean / standard document or media file
-  const hasRealDigest = Boolean(hash && /^[0-9a-f]{64}$/.test(hash));
+  const hasRealDigest =
+    integrityMode !== 'size-only' && Boolean(hash && /^[0-9a-f]{64}$/.test(hash));
+  const isTreeDigest = hasRealDigest && integrityMode === 'sha256-tree-1m';
   return {
     riskLevel: 'safe',
     badgeLabel: hasRealDigest ? 'Integrity Verified' : 'Size Verified',
-    reason: hasRealDigest
-      ? 'Standard document or media format. Bit-exact SHA-256 checksum verified.'
-      : 'Standard document or media format. Byte size integrity verified.',
+    reason: isTreeDigest
+      ? 'Standard document or media format. Block-tree SHA-256 (1 MB) integrity verified.'
+      : hasRealDigest
+        ? 'Standard document or media format. Bit-exact SHA-256 checksum verified.'
+        : 'Standard document or media format. Byte size integrity verified.',
     isExecutable: false,
     isDoubleExtension: false,
     isBlockedHash: false,
