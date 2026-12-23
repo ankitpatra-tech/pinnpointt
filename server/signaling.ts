@@ -14,7 +14,7 @@ import path from 'path';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import { handleContactRequest } from './contact';
-import { hashClientIp } from './clientIp';
+import { hashClientIp, isTrustedProxyEnabled } from './clientIp';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -30,6 +30,8 @@ interface EcJwkPublicKey {
 
 interface Room {
   peers: WebSocket[];
+  /** Tracks which peers have already submitted a relay-kex public key in this room. */
+  relayKexSent: Set<WebSocket>;
   /** Timer handle for the auto-expiry timeout. */
   expiryTimer: ReturnType<typeof setTimeout>;
   /** Total ciphertext characters relayed in this room session. */
@@ -46,7 +48,9 @@ interface IncomingMessage {
   sdp?: string;
   candidate?: object;
   publicKey?: EcJwkPublicKey;
+  linkSecretBound?: boolean;
   lane?: string;
+  seq?: number;
   iv?: string;
   data?: string;
 }
@@ -62,9 +66,17 @@ const MAX_RATE_MAP_ENTRIES = 10_000;
 const RATE_WINDOW_MS = 60_000;
 const MAX_ROOM_CREATES_PER_MINUTE = 30;
 const MAX_ROOM_JOINS_PER_MINUTE = 40;
+const MAX_TURN_ISSUES_PER_HOUR = 10;
+const TURN_ISSUE_WINDOW_MS = 60 * 60_000;
 const MAX_WS_CONNS_PER_IP = 25;
-const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,12}$/;
+const SOCKET_MSG_WINDOW_MS = 10_000;
+const MAX_CONTROL_MSGS_PER_WINDOW = 120;
+const MAX_RELAY_MSGS_PER_WINDOW = 600;
+const TURN_CREDENTIAL_TTL_SECONDS = 7200; // 2 hours
+const ROOM_CODE_PATTERN = /^[A-Z0-9]{6,12}$/;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+const BASE64_IV_PATTERN = /^[A-Za-z0-9+/]{16}$/;
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -73,7 +85,7 @@ const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.0.2';
+const SERVER_VERSION = 'v1.1.0';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -101,7 +113,7 @@ async function resolveServerTurnServers(): Promise<CachedTurnResponse> {
             Authorization: `Bearer ${cfToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ ttl: 86400 }),
+          body: JSON.stringify({ ttl: TURN_CREDENTIAL_TTL_SECONDS }),
           signal: AbortSignal.timeout(2500),
         },
       );
@@ -153,7 +165,7 @@ async function resolveServerTurnServers(): Promise<CachedTurnResponse> {
   if (turnUrl) {
     const urls = turnUrl.split(',').map((u) => u.trim()).filter(Boolean);
     if (turnSecret) {
-      const unixExpiry = Math.floor(Date.now() / 1000) + 86400;
+      const unixExpiry = Math.floor(Date.now() / 1000) + TURN_CREDENTIAL_TTL_SECONDS;
       const username = `${unixExpiry}:pinnpointt`;
       const credential = crypto.createHmac('sha1', turnSecret).update(username).digest('base64');
       turnCache = {
@@ -203,9 +215,10 @@ const peerRooms = new Map<WebSocket, string>();
 const peerIpHashes = new Map<WebSocket, string>();
 /** Active WebSocket connection count per hashed IP. */
 const activeConnsByIp = new Map<string, number>();
-/** Sliding-window timestamps of room creations and joins per hashed IP. */
+/** Sliding-window timestamps of room creations, joins, and TURN dispensations per hashed IP. */
 const roomCreateRateMap = new Map<string, number[]>();
 const roomJoinRateMap = new Map<string, number[]>();
+const turnIssueRateMap = new Map<string, number[]>();
 
 function isRateLimited(
   map: Map<string, number[]>,
@@ -246,6 +259,7 @@ const rateSweepTimer = setInterval(() => {
   const now = Date.now();
   sweepRateMap(roomCreateRateMap, RATE_WINDOW_MS, now);
   sweepRateMap(roomJoinRateMap, RATE_WINDOW_MS, now);
+  sweepRateMap(turnIssueRateMap, TURN_ISSUE_WINDOW_MS, now);
 }, 10 * 60_000);
 rateSweepTimer.unref();
 
@@ -259,6 +273,13 @@ function timestamp(): string {
 
 function log(message: string): void {
   console.log(`[${timestamp()}] ${message}`);
+}
+
+function formatRoomForLog(code: string): string {
+  if (process.env['NODE_ENV'] === 'production') {
+    return `#${crypto.createHash('sha256').update(code).digest('hex').slice(0, 8)}`;
+  }
+  return code;
 }
 
 function normalizeRoomCode(raw: unknown): string {
@@ -291,7 +312,7 @@ function resetRoomExpiry(code: string): void {
 
   if (room.peers.length === 1) {
     room.expiryTimer = setTimeout(() => {
-      log(`Room ${code} expired while waiting for a peer`);
+      log(`Room ${formatRoomForLog(code)} expired while waiting for a peer`);
       destroyRoom(code);
     }, ROOM_EXPIRY_MS);
   }
@@ -312,7 +333,7 @@ function destroyRoom(code: string): void {
   }
 
   rooms.delete(code);
-  log(`Room ${code} destroyed`);
+  log(`Room ${formatRoomForLog(code)} destroyed`);
 }
 
 /**
@@ -327,6 +348,7 @@ function removePeer(ws: WebSocket): void {
   if (!room) return;
 
   room.peers = room.peers.filter((p) => p !== ws);
+  room.relayKexSent.delete(ws);
 
   // Notify remaining peer.
   for (const peer of room.peers) {
@@ -352,12 +374,20 @@ function removePeer(ws: WebSocket): void {
 // Message handling
 // ---------------------------------------------------------------------------
 
-async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
+async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMessage): Promise<void> {
   let msg: IncomingMessage;
-  try {
-    msg = JSON.parse(raw) as IncomingMessage;
-  } catch {
-    sendJSON(ws, { type: 'error', message: 'Invalid JSON' });
+  if (preParsed) {
+    msg = preParsed;
+  } else {
+    try {
+      msg = JSON.parse(raw) as IncomingMessage;
+    } catch {
+      sendJSON(ws, { type: 'error', message: 'Invalid JSON' });
+      return;
+    }
+  }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
+    sendJSON(ws, { type: 'error', message: 'Invalid message payload' });
     return;
   }
 
@@ -396,12 +426,13 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       }
 
       const expiryTimer = setTimeout(() => {
-        log(`Room ${code} expired due to inactivity`);
+        log(`Room ${formatRoomForLog(code)} expired due to inactivity`);
         destroyRoom(code);
       }, ROOM_EXPIRY_MS);
 
       rooms.set(code, {
         peers: [ws],
+        relayKexSent: new Set<WebSocket>(),
         expiryTimer,
         relayBytesTotal: 0,
         relayWindowStart: Date.now(),
@@ -409,10 +440,10 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       });
       peerRooms.set(ws, code);
 
-      log(`Room ${code} created`);
-      const turn = await resolveServerTurnServers();
-      // Only report TURN availability on create; dispense TURN credentials once a second peer actually joins.
-      sendJSON(ws, { type: 'room-created', room: code, hasTurn: turn.hasTurn });
+      log(`Room ${formatRoomForLog(code)} created`);
+      // Use cached TURN availability on create without blocking or exposing credentials.
+      const hasTurn = Boolean(turnCache && Date.now() < turnCache.expiresAt && turnCache.hasTurn);
+      sendJSON(ws, { type: 'room-created', room: code, hasTurn });
       break;
     }
 
@@ -459,17 +490,20 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       peerRooms.set(ws, code);
       resetRoomExpiry(code);
 
-      log(`Peer joined room ${code} (total peers: ${room.peers.length})`);
+      log(`Peer joined room ${formatRoomForLog(code)} (total peers: ${room.peers.length})`);
 
-      // Explicit join ACK (with any configured TURN relays) + peer-joined signal to both peers.
+      // Explicit join ACK (with any configured TURN relays, rate-limited per IP) + peer-joined signal.
       const turn = await resolveServerTurnServers();
-      sendJSON(ws, { type: 'room-joined', room: code, iceServers: turn.iceServers, hasTurn: turn.hasTurn });
+      const canIssueTurn =
+        turn.hasTurn && !isRateLimited(turnIssueRateMap, ipHash, MAX_TURN_ISSUES_PER_HOUR, TURN_ISSUE_WINDOW_MS);
+      const issuedServers = canIssueTurn ? turn.iceServers : [];
+      sendJSON(ws, { type: 'room-joined', room: code, iceServers: issuedServers, hasTurn: turn.hasTurn });
       for (const peer of room.peers) {
         if (room.peers.length >= 2 || peer !== ws) {
           sendJSON(peer, {
             type: 'peer-joined',
             room: code,
-            iceServers: peer !== ws ? turn.iceServers : undefined,
+            iceServers: peer !== ws ? issuedServers : undefined,
             hasTurn: turn.hasTurn,
           });
         }
@@ -585,11 +619,20 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
       }
       const room = rooms.get(code);
       if (!room) return;
+      if (room.relayKexSent.has(ws)) {
+        sendJSON(ws, { type: 'error', message: 'Relay key exchange already sent for this peer' });
+        return;
+      }
+      room.relayKexSent.add(ws);
       resetRoomExpiry(code);
 
       const other = getOtherPeer(room, ws);
       if (other) {
-        sendJSON(other, { type: 'relay-kex', publicKey: { kty: 'EC', crv: 'P-256', x: pk.x, y: pk.y } });
+        sendJSON(other, {
+          type: 'relay-kex',
+          publicKey: { kty: 'EC', crv: 'P-256', x: pk.x, y: pk.y },
+          ...(typeof msg.linkSecretBound === 'boolean' ? { linkSecretBound: msg.linkSecretBound } : {}),
+        });
       }
       break;
     }
@@ -599,10 +642,14 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
         raw.length > MAX_RELAY_PACKET_CHARS ||
         typeof msg.iv !== 'string' ||
         typeof msg.data !== 'string' ||
-        msg.iv.length === 0 ||
-        msg.iv.length > 64 ||
+        typeof msg.seq !== 'number' ||
+        !Number.isSafeInteger(msg.seq) ||
+        msg.seq < 0 ||
+        !BASE64_IV_PATTERN.test(msg.iv) ||
         msg.data.length === 0 ||
-        msg.data.length > 260_000
+        msg.data.length > 260_000 ||
+        msg.data.length % 4 !== 0 ||
+        !BASE64_PATTERN.test(msg.data)
       ) {
         sendJSON(ws, { type: 'error', message: 'Relay frame invalid or exceeds maximum frame size' });
         return;
@@ -637,6 +684,7 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
         sendJSON(other, {
           type: 'relay-packet',
           lane: msg.lane === 'file' ? 'file' : 'control',
+          seq: msg.seq,
           iv: msg.iv,
           data: msg.data,
         });
@@ -696,7 +744,10 @@ function applySecurityHeaders(req: http.IncomingMessage, res: http.ServerRespons
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', CSP_POLICY);
-  if (req.headers['x-forwarded-proto'] === 'https' || process.env['ENABLE_HSTS'] === 'true') {
+  if (
+    process.env['ENABLE_HSTS'] === 'true' ||
+    (isTrustedProxyEnabled() && req.headers['x-forwarded-proto'] === 'https')
+  ) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
 }
@@ -804,9 +855,11 @@ const server = http.createServer(async (req, res) => {
       ? '*'
       : reqOrigin && allowedOrigins.includes(reqOrigin)
         ? reqOrigin
-        : allowedOrigins[0] || '';
+        : '';
     if (corsOrigin) {
       res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+    }
+    if (!allowedOrigins.includes('*')) {
       res.setHeader('Vary', 'Origin');
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -834,7 +887,7 @@ const server = http.createServer(async (req, res) => {
           status: 'healthy',
           service: 'pinnpointt',
           version: SERVER_VERSION,
-          appVersion: '1.0.2',
+          appVersion: '1.1.0',
           activeRooms: rooms.size,
           uptimeSeconds: Math.floor(process.uptime()),
         })
@@ -861,7 +914,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.0.2',
+        version: '1.1.0',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -905,13 +958,55 @@ wss.on('connection', (ws: AliveWebSocket, req: http.IncomingMessage) => {
   peerIpHashes.set(ws, ipHash);
   void resolveServerTurnServers();
 
+  let msgWindowStart = Date.now();
+  let controlMsgsInWindow = 0;
+  let relayMsgsInWindow = 0;
+  let msgChain: Promise<void> = Promise.resolve();
+
   ws.on('pong', () => {
     ws.isAlive = true;
   });
 
   ws.on('message', (data: Buffer) => {
     ws.isAlive = true;
-    void handleMessage(ws, data.toString('utf-8'));
+    const raw = data.toString('utf-8');
+    const now = Date.now();
+    if (now - msgWindowStart >= SOCKET_MSG_WINDOW_MS) {
+      msgWindowStart = now;
+      controlMsgsInWindow = 0;
+      relayMsgsInWindow = 0;
+    }
+    let parsedMsg: IncomingMessage;
+    try {
+      parsedMsg = JSON.parse(raw) as IncomingMessage;
+    } catch {
+      controlMsgsInWindow += 1;
+      if (controlMsgsInWindow > MAX_CONTROL_MSGS_PER_WINDOW) {
+        ws.close(1008, 'Message rate limit exceeded');
+        return;
+      }
+      sendJSON(ws, { type: 'error', message: 'Invalid JSON' });
+      return;
+    }
+    if (parsedMsg && typeof parsedMsg === 'object' && parsedMsg.type === 'relay-packet') {
+      relayMsgsInWindow += 1;
+      if (relayMsgsInWindow > MAX_RELAY_MSGS_PER_WINDOW) {
+        sendJSON(ws, { type: 'error', message: 'Relay packet rate limit exceeded' });
+        return;
+      }
+    } else {
+      controlMsgsInWindow += 1;
+      if (controlMsgsInWindow > MAX_CONTROL_MSGS_PER_WINDOW) {
+        ws.close(1008, 'Message rate limit exceeded');
+        return;
+      }
+    }
+    msgChain = msgChain
+      .then(() => handleMessage(ws, raw, parsedMsg))
+      .catch((err) => {
+        log(`WebSocket message error: ${err instanceof Error ? err.message : String(err)}`);
+        sendJSON(ws, { type: 'error', message: 'Internal signaling error' });
+      });
   });
 
   let cleanedUpConn = false;
@@ -958,6 +1053,9 @@ wss.on('close', () => {
 
 server.listen(PORT, '0.0.0.0', () => {
   log(`Signaling server listening on ws://localhost:${PORT} (HTTP health checks enabled on port ${PORT})`);
+  if (process.env['NODE_ENV'] === 'production' && !(process.env['ALLOWED_WS_ORIGINS'] || '').trim()) {
+    log('[Security] Warning: ALLOWED_WS_ORIGINS is not set in production; WebSocket connections from any origin are currently allowed.');
+  }
 
   // -------------------------------------------------------------------------
   // Render Free-Tier Auto Keep-Alive (Prevents 15-Minute Inactivity Sleep)

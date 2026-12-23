@@ -24,7 +24,7 @@ interface PairingLobbyProps {
   errorMessage: string;
   initialTab?: 'host' | 'join';
   onCreateRoom: () => void;
-  onJoinRoom: (code: string) => void;
+  onJoinRoom: (code: string, secret?: string) => void;
   onRetryConnection: () => void;
   onOpenSettings?: () => void;
   onUpdateUsername: (name: string) => void;
@@ -34,11 +34,12 @@ interface PairingLobbyProps {
   onCopyLink: () => Promise<boolean>;
   onStartScanner: (
     video: HTMLVideoElement,
-    onDetected: (code: string) => void,
+    onDetected: (code: string, secret?: string) => void,
     onError: (msg: string) => void,
   ) => Promise<void>;
   onStopScanner: () => void;
   extractRoomCode: (input: string) => string | null;
+  extractRoomInvite?: (input: string) => { code: string; secret?: string } | null;
   queuedFiles?: File[];
   onRemoveQueuedFile?: (index: number) => void;
 }
@@ -64,6 +65,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
   onStartScanner,
   onStopScanner,
   extractRoomCode,
+  extractRoomInvite,
   queuedFiles = [],
   onRemoveQueuedFile,
 }) => {
@@ -76,6 +78,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
 
   // 6-slot segmented room code input state
   const [slots, setSlots] = useState<string[]>(['', '', '', '', '', '']);
+  const [pastedSecret, setPastedSecret] = useState<string | undefined>(undefined);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerHint, setScannerHint] = useState('Aim camera at the QR code on the other screen.');
@@ -168,7 +171,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
     setJoinAttempted(true);
     onStopScanner();
     setScannerOpen(false);
-    onJoinRoom(joinedCodeValue);
+    onJoinRoom(joinedCodeValue, pastedSecret);
   };
 
   const handleSlotChange = (index: number, raw: string) => {
@@ -183,7 +186,9 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
 
     // Handle multi-character typing or paste directly inside a single slot
     if (cleaned.length > 1) {
-      const extracted = extractRoomCode(raw) || cleaned.slice(0, 6);
+      const invite = extractRoomInvite?.(raw);
+      const extracted = invite?.code || extractRoomCode(raw) || cleaned.slice(0, 6);
+      setPastedSecret(invite?.secret);
       const next = ['', '', '', '', '', ''];
       for (let i = 0; i < Math.min(6, extracted.length); i++) {
         next[i] = extracted[i];
@@ -194,6 +199,7 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
       return;
     }
 
+    setPastedSecret(undefined);
     const next = [...slots];
     next[index] = cleaned;
     setSlots(next);
@@ -227,11 +233,13 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
   const handleSlotPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
     const raw = e.clipboardData?.getData('text') || '';
-    const extracted = extractRoomCode(raw) || raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
+    const invite = extractRoomInvite?.(raw);
+    const extracted = invite?.code || extractRoomCode(raw) || raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
     if (!extracted) {
       setJoinError('Clipboard does not contain a valid 6-character room code or link.');
       return;
     }
+    setPastedSecret(invite?.secret);
     setJoinError(null);
     const next = ['', '', '', '', '', ''];
     for (let i = 0; i < Math.min(6, extracted.length); i++) {
@@ -250,9 +258,9 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
       if (scannerVideoRef.current) {
         void onStartScanner(
           scannerVideoRef.current,
-          (code) => {
+          (code, secret) => {
             setScannerOpen(false);
-            onJoinRoom(code);
+            onJoinRoom(code, secret);
           },
           (msg) => {
             setScannerOpen(false);
@@ -697,7 +705,6 @@ export const PairingLobby: React.FC<PairingLobbyProps> = ({
                       inputMode="text"
                       autoComplete="off"
                       autoCapitalize="characters"
-                      maxLength={6}
                       value={char}
                       data-testid={`join-code-slot-${idx}`}
                       aria-label={`Room code character ${idx + 1} of 6`}

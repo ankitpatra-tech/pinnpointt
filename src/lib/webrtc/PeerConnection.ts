@@ -9,7 +9,7 @@
  *   5. Establishes a reliable RTCDataChannel
  */
 
-import { generateRoomCode } from '../crypto';
+import { deriveSafetyCode, extractDtlsFingerprint, generateRoomCode } from '../crypto';
 import {
   type SignalingAdapter,
   type SignalingMessage,
@@ -58,6 +58,7 @@ export interface PeerEvents {
   onStageChange?: (stage: PeerConnectionStage, label: string) => void;
   onTelemetry?: (line: string, data: PeerTelemetry) => void;
   onConnectionTypeChange?: (connectionType: ActiveConnectionType, usingCustomRelay: boolean) => void;
+  onSafetyCode?: (safetyCode: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,14 +101,31 @@ function buildDirectTurnServers(settings: CustomIceSettings | null): RTCIceServe
   return [server];
 }
 
+function filterSafeIceServers(raw: unknown): RTCIceServer[] {
+  if (!Array.isArray(raw)) return [];
+  const safe: RTCIceServer[] = [];
+  for (const srv of raw) {
+    if (!srv || typeof srv !== 'object') continue;
+    const entry = srv as RTCIceServer;
+    const rawUrls = Array.isArray(entry.urls) ? entry.urls : typeof entry.urls === 'string' ? [entry.urls] : [];
+    const validUrls = rawUrls
+      .filter((u): u is string => typeof u === 'string' && isSafeIceUrl(u.trim()))
+      .map((u) => u.trim());
+    if (validUrls.length === 0) continue;
+    const clean: RTCIceServer = { urls: validUrls.length === 1 ? validUrls[0] : validUrls };
+    if (typeof entry.username === 'string' && entry.username.trim()) clean.username = entry.username.trim();
+    if (typeof entry.credential === 'string' && entry.credential.trim()) clean.credential = entry.credential.trim();
+    safe.push(clean);
+  }
+  return safe;
+}
+
 export function getCustomIceServersFromStorage(): { servers: RTCIceServer[]; usingCustomRelay: boolean } {
   const settings = readCustomIceSettings();
   if (!settings) return { servers: [], usingCustomRelay: false };
   const servers: RTCIceServer[] = [...buildDirectTurnServers(settings)];
   if (settings.meteredAppName?.trim() && settings.meteredApiKey?.trim() && Array.isArray(settings.cachedIceServers)) {
-    for (const srv of settings.cachedIceServers) {
-      if (srv?.urls) servers.push(srv);
-    }
+    servers.push(...filterSafeIceServers(settings.cachedIceServers));
   }
   const usingCustomRelay =
     servers.length > 0 || Boolean(settings.meteredAppName?.trim() && settings.meteredApiKey?.trim());
@@ -397,6 +415,8 @@ class RelayedDataChannel {
 export class PeerManager {
   private readonly signalingUrl: string;
   private roomCode: string = '';
+  private roomSecret: string = '';
+  private hasEmittedDtlsSas = false;
 
   private adapter: SignalingAdapter | null = null;
   private pc: RTCPeerConnection | null = null;
@@ -432,8 +452,16 @@ export class PeerManager {
   private isRelayFallbackActive = false;
   private relayStarted = false;
   private relayKeyPair: CryptoKeyPair | null = null;
-  private relayAesKey: CryptoKey | null = null;
+  private relayLocalPublicJwk: { kty: 'EC'; crv: 'P-256'; x: string; y: string } | null = null;
+  private relaySendKey: CryptoKey | null = null;
+  private relayRecvKey: CryptoKey | null = null;
+  private relaySendSeq = 0;
+  private relayRecvMaxSeq = -1;
+  private relayRecvSeen = new Set<number>();
+  private relaySafetyCode: string | null = null;
   private pendingRemoteRelayKey: JsonWebKey | null = null;
+  private remoteLinkSecretBound: boolean | null = null;
+  private pendingRelayPackets: Array<{ lane: 'control' | 'file'; seq: number; ivB64: string; dataB64: string }> = [];
   private relayControlChannel: RelayedDataChannel | null = null;
   private relayFileChannel: RelayedDataChannel | null = null;
   private relayRecvChain: Promise<void> = Promise.resolve();
@@ -474,6 +502,10 @@ export class PeerManager {
 
   isWsRelayActive(): boolean {
     return this.isRelayFallbackActive;
+  }
+
+  getSafetyCode(): string | null {
+    return this.relaySafetyCode;
   }
 
   /** Register a handler for when the control channel is established (legacy compat). */
@@ -524,11 +556,13 @@ export class PeerManager {
    * The caller becomes the **offerer** — they will create the SDP offer once a
    * peer joins.
    */
-  createRoom(code?: string): Promise<string> {
+  createRoom(code?: string, secret?: string): Promise<string> {
     this.sessionGeneration += 1;
     this.signalingQueue = Promise.resolve();
     this.role = 'offerer';
     this.roomCode = (code || generateRoomCode()).replace(/\s+/g, '').toUpperCase();
+    this.roomSecret = (secret || '').trim();
+    this.hasEmittedDtlsSas = false;
     this.isClosedManually = false;
     this.pendingCandidates = [];
     this.resetRelayState();
@@ -543,11 +577,13 @@ export class PeerManager {
    * The caller becomes the **answerer** — they will receive the SDP offer and
    * respond with an answer.
    */
-  joinRoom(code: string): Promise<void> {
+  joinRoom(code: string, secret?: string): Promise<void> {
     this.sessionGeneration += 1;
     this.signalingQueue = Promise.resolve();
     this.role = 'answerer';
     this.roomCode = code.replace(/\s+/g, '').toUpperCase();
+    this.roomSecret = (secret || '').trim();
+    this.hasEmittedDtlsSas = false;
     this.isClosedManually = false;
     this.pendingCandidates = [];
     this.resetRelayState();
@@ -682,7 +718,7 @@ export class PeerManager {
     }
 
     this.adapter
-      .connect(this.roomCode, isCreate)
+      .connect(this.roomCode, isCreate, this.roomSecret || undefined)
       .catch((err) => {
         if (!this.isActiveGeneration(gen)) return;
         onFail(err instanceof Error ? err : new Error(String(err)));
@@ -817,8 +853,9 @@ export class PeerManager {
         break;
 
       case 'relay-kex':
-        if (msg.publicKey) {
+        if (msg.publicKey && !this.pendingRemoteRelayKey && !this.relaySendKey) {
           this.pendingRemoteRelayKey = msg.publicKey;
+          this.remoteLinkSecretBound = msg.linkSecretBound === true;
           if (!this.relayStarted) {
             void this.activateWsRelayFallback(gen, onRoomReady);
           } else {
@@ -832,12 +869,19 @@ export class PeerManager {
           clearTimeout(this.relayPeerLeftTimer);
           this.relayPeerLeftTimer = null;
         }
-        if (typeof msg.iv === 'string' && typeof msg.data === 'string') {
+        if (
+          typeof msg.iv === 'string' &&
+          typeof msg.data === 'string' &&
+          typeof msg.seq === 'number' &&
+          Number.isSafeInteger(msg.seq) &&
+          msg.seq >= 0
+        ) {
           const lane = msg.lane === 'file' ? 'file' : 'control';
           const ivB64 = msg.iv;
           const dataB64 = msg.data;
+          const seq = msg.seq;
           this.relayRecvChain = this.relayRecvChain.then(async () => {
-            await this.handleIncomingRelayPacket(lane, ivB64, dataB64, gen);
+            await this.handleIncomingRelayPacket(lane, seq, ivB64, dataB64, gen);
           });
         }
         break;
@@ -982,8 +1026,16 @@ export class PeerManager {
     this.isRelayFallbackActive = false;
     this.relayStarted = false;
     this.relayKeyPair = null;
-    this.relayAesKey = null;
+    this.relayLocalPublicJwk = null;
+    this.relaySendKey = null;
+    this.relayRecvKey = null;
+    this.relaySendSeq = 0;
+    this.relayRecvMaxSeq = -1;
+    this.relayRecvSeen.clear();
+    this.relaySafetyCode = null;
     this.pendingRemoteRelayKey = null;
+    this.remoteLinkSecretBound = null;
+    this.pendingRelayPackets = [];
     this.relayRecvChain = Promise.resolve();
     if (this.relayPeerLeftTimer) {
       clearTimeout(this.relayPeerLeftTimer);
@@ -1056,8 +1108,16 @@ export class PeerManager {
       this.relayKeyPair = keyPair;
       const publicJwk = await subtle.exportKey('jwk', keyPair.publicKey);
       if (!this.isActiveGeneration(gen)) return;
+      if (typeof publicJwk.x !== 'string' || typeof publicJwk.y !== 'string') {
+        throw new Error('Exported ECDH public key missing coordinates');
+      }
+      this.relayLocalPublicJwk = { kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y };
 
-      this.send({ type: 'relay-kex', publicKey: publicJwk });
+      this.send({
+        type: 'relay-kex',
+        publicKey: this.relayLocalPublicJwk,
+        linkSecretBound: Boolean(this.roomSecret),
+      });
       await this.completeRelayKeyExchange(gen, onReady);
     } catch {
       if (this.isActiveGeneration(gen) && !this.hasNotifiedChannels) {
@@ -1066,14 +1126,48 @@ export class PeerManager {
     }
   }
 
+  private buildRelayAad(direction: 'o2a' | 'a2o', lane: 'control' | 'file', seq: number): Uint8Array<ArrayBuffer> {
+    const encoded = new TextEncoder().encode(
+      `pinnpointt-relay-v2|${direction}|${lane}|${seq}|${this.roomCode || 'pinnpointt-room'}`,
+    );
+    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+    out.set(encoded);
+    return out;
+  }
+
+  private isSeqReplayOrTooOld(seq: number): boolean {
+    const REPLAY_WINDOW = 1024;
+    if (!Number.isSafeInteger(seq) || seq < 0) return true;
+    if (this.relayRecvSeen.has(seq)) return true;
+    if (this.relayRecvMaxSeq >= 0 && seq + REPLAY_WINDOW <= this.relayRecvMaxSeq) return true;
+    return false;
+  }
+
+  private acceptRelaySeq(seq: number): boolean {
+    const REPLAY_WINDOW = 1024;
+    if (this.isSeqReplayOrTooOld(seq)) return false;
+    this.relayRecvSeen.add(seq);
+    if (seq > this.relayRecvMaxSeq) {
+      this.relayRecvMaxSeq = seq;
+    }
+    if (this.relayRecvSeen.size > REPLAY_WINDOW * 2) {
+      const floor = this.relayRecvMaxSeq - REPLAY_WINDOW;
+      for (const s of this.relayRecvSeen) {
+        if (s < floor) this.relayRecvSeen.delete(s);
+      }
+    }
+    return true;
+  }
+
   private async completeRelayKeyExchange(
     gen: number,
     onReady?: (code: string) => void,
   ): Promise<void> {
     if (
       !this.isActiveGeneration(gen) ||
-      this.relayAesKey ||
+      this.relaySendKey ||
       !this.relayKeyPair ||
+      !this.relayLocalPublicJwk ||
       !this.pendingRemoteRelayKey
     ) {
       return;
@@ -1100,32 +1194,72 @@ export class PeerManager {
       false,
       [],
     );
-    if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
+    if (!this.isActiveGeneration(gen) || this.relaySendKey) return;
 
     const sharedBits = await subtle.deriveBits(
       { name: 'ECDH', public: remotePublic },
       this.relayKeyPair.privateKey,
       256,
     );
-    if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
+    if (!this.isActiveGeneration(gen) || this.relaySendKey) return;
 
-    const hkdfKey = await subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+    const localCoord = `${this.relayLocalPublicJwk.x}.${this.relayLocalPublicJwk.y}`;
+    const remoteCoord = `${rpk.x}.${rpk.y}`;
+    const offererCoord = this.role === 'answerer' ? remoteCoord : localCoord;
+    const answererCoord = this.role === 'answerer' ? localCoord : remoteCoord;
+    const roomLabel = this.roomCode || 'pinnpointt-room';
+
+    // Downgrade resistance: a guest arriving via a #k= invite link MUST NOT downgrade to unauthenticated KEX.
+    const localHasSecret = Boolean(this.roomSecret);
+    const remoteHasSecret = this.remoteLinkSecretBound === true;
+    if (this.role === 'answerer' && localHasSecret && !remoteHasSecret) {
+      this.events.onError?.(
+        new Error('Relay invite secret mismatch detected. Connection aborted for your safety.'),
+      );
+      return;
+    }
+    const useLinkSecret = localHasSecret && remoteHasSecret;
+    const secretBinding = useLinkSecret ? `|${this.roomSecret}` : '';
+    const transcript = `pinnpointt-relay-v2|${roomLabel}|${offererCoord}|${answererCoord}${secretBinding}`;
+
     const encoder = new TextEncoder();
-    const derivedKey = await subtle.deriveKey(
-      {
-        name: 'HKDF',
-        hash: 'SHA-256',
-        salt: encoder.encode(this.roomCode || 'pinnpointt-room'),
-        info: encoder.encode('pinnpointt-relay-v1'),
-      },
-      hkdfKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['encrypt', 'decrypt'],
-    );
-    if (!this.isActiveGeneration(gen) || this.relayAesKey) return;
+    const saltHash = new Uint8Array(await subtle.digest('SHA-256', encoder.encode(transcript)));
+    const hkdfKey = await subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
 
-    this.relayAesKey = derivedKey;
+    const [o2aKey, a2oKey, safetyCode] = await Promise.all([
+      subtle.deriveKey(
+        {
+          name: 'HKDF',
+          hash: 'SHA-256',
+          salt: saltHash,
+          info: encoder.encode('pinnpointt-relay-v2:o2a'),
+        },
+        hkdfKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt'],
+      ),
+      subtle.deriveKey(
+        {
+          name: 'HKDF',
+          hash: 'SHA-256',
+          salt: saltHash,
+          info: encoder.encode('pinnpointt-relay-v2:a2o'),
+        },
+        hkdfKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt'],
+      ),
+      deriveSafetyCode(transcript),
+    ]);
+    if (!this.isActiveGeneration(gen) || this.relaySendKey) return;
+
+    const isAnswerer = this.role === 'answerer';
+    const sendDir: 'o2a' | 'a2o' = isAnswerer ? 'a2o' : 'o2a';
+    this.relaySendKey = isAnswerer ? a2oKey : o2aKey;
+    this.relayRecvKey = isAnswerer ? o2aKey : a2oKey;
+    this.relaySafetyCode = safetyCode;
     this.isRelayFallbackActive = true;
 
     const stalePc = this.pc;
@@ -1137,14 +1271,21 @@ export class PeerManager {
       _byteSize: number,
       onFlushed: () => void,
     ): Promise<void> => {
-      if (!this.isActiveGeneration(gen) || !this.relayAesKey) {
+      if (!this.isActiveGeneration(gen) || !this.relaySendKey) {
         onFlushed();
         return;
       }
+      const seq = this.relaySendSeq;
+      this.relaySendSeq += 1;
       const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
       const plainCopy = new Uint8Array(payload.byteLength);
       plainCopy.set(payload);
-      const cipherBuf = await subtle.encrypt({ name: 'AES-GCM', iv }, this.relayAesKey, plainCopy);
+      const additionalData = this.buildRelayAad(sendDir, lane, seq);
+      const cipherBuf = await subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData },
+        this.relaySendKey,
+        plainCopy,
+      );
       const dataB64 = bytesToBase64(new Uint8Array(cipherBuf));
       if (dataB64.length > MAX_RELAY_CIPHERTEXT_CHARS) {
         onFlushed();
@@ -1153,6 +1294,7 @@ export class PeerManager {
       this.send({
         type: 'relay-packet',
         lane,
+        seq,
         iv: bytesToBase64(iv),
         data: dataB64,
       });
@@ -1188,30 +1330,58 @@ export class PeerManager {
     }
     this.emitTelemetry();
     this.maybeNotifyConnected();
+    // Emit safety code AFTER channelsReady/attachDataChannel so chat reset never clears the SAS notice.
+    this.events.onSafetyCode?.(safetyCode);
+
+    if (this.pendingRelayPackets.length > 0) {
+      const early = this.pendingRelayPackets;
+      this.pendingRelayPackets = [];
+      for (const pkt of early) {
+        this.relayRecvChain = this.relayRecvChain.then(async () => {
+          await this.handleIncomingRelayPacket(pkt.lane, pkt.seq, pkt.ivB64, pkt.dataB64, gen);
+        });
+      }
+    }
   }
 
   private async handleIncomingRelayPacket(
     lane: 'control' | 'file',
+    seq: number,
     ivB64: string,
     dataB64: string,
     gen: number,
   ): Promise<void> {
-    if (!this.isActiveGeneration(gen) || !this.relayAesKey) return;
+    if (!this.isActiveGeneration(gen)) return;
+    if (!this.relayRecvKey) {
+      // Buffer early packets (e.g., offerer's peer-intro) while WebCrypto key derivation finishes.
+      if (this.pendingRelayPackets.length < 64) {
+        this.pendingRelayPackets.push({ lane, seq, ivB64, dataB64 });
+      }
+      return;
+    }
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) return;
     try {
+      if (this.isSeqReplayOrTooOld(seq)) return;
       const ivBytes = base64ToBytes(ivB64);
+      if (ivBytes.byteLength !== 12) return;
+
+      const recvDir: 'o2a' | 'a2o' = this.role === 'answerer' ? 'o2a' : 'a2o';
       const ivCopy = new Uint8Array(ivBytes.byteLength);
       ivCopy.set(ivBytes);
       const cipherBytes = base64ToBytes(dataB64);
       const cipherCopy = new Uint8Array(cipherBytes.byteLength);
       cipherCopy.set(cipherBytes);
+      const additionalData = this.buildRelayAad(recvDir, lane, seq);
       const plainBuf = await subtle.decrypt(
-        { name: 'AES-GCM', iv: ivCopy },
-        this.relayAesKey,
+        { name: 'AES-GCM', iv: ivCopy, additionalData },
+        this.relayRecvKey,
         cipherCopy,
       );
       if (!this.isActiveGeneration(gen)) return;
+      // Record sequence only after AES-GCM authentication succeeds.
+      if (!this.acceptRelaySeq(seq)) return;
+
       const bytes = new Uint8Array(plainBuf);
       if (bytes.length === 0) return;
       const tag = bytes[0];
@@ -1226,7 +1396,7 @@ export class PeerManager {
         target._emitMessage(out);
       }
     } catch {
-      // Ignore malformed or out-of-session packets
+      // Ignore tampered, replayed, lane-swapped, or out-of-session packets
     }
   }
 
@@ -1571,6 +1741,21 @@ export class PeerManager {
   // Dedicated Control & File DataChannels
   // -----------------------------------------------------------------------
 
+  private async emitDirectDtlsSafetyCode(pc: RTCPeerConnection, gen: number): Promise<void> {
+    if (this.hasEmittedDtlsSas || this.isRelayFallbackActive || !this.isActiveGeneration(gen)) return;
+    const localFp = extractDtlsFingerprint(pc.localDescription?.sdp);
+    const remoteFp = extractDtlsFingerprint(pc.remoteDescription?.sdp);
+    if (!localFp || !remoteFp) return;
+    this.hasEmittedDtlsSas = true;
+    const offererFp = this.role === 'answerer' ? remoteFp : localFp;
+    const answererFp = this.role === 'answerer' ? localFp : remoteFp;
+    const roomLabel = this.roomCode || 'pinnpointt-room';
+    const code = await deriveSafetyCode(`pinnpointt-dtls-v1|${roomLabel}|${offererFp}|${answererFp}`);
+    if (!this.isActiveGeneration(gen) || this.isRelayFallbackActive) return;
+    this.relaySafetyCode = code;
+    this.events.onSafetyCode?.(code);
+  }
+
   private maybeNotifyConnected(): void {
     if (this.hasNotifiedChannels) return;
     if (
@@ -1582,6 +1767,9 @@ export class PeerManager {
       this.hasNotifiedChannels = true;
       this.clearIceFailureTimer();
       this.clearWsRelayFallbackTimer();
+      if (this.pc && !this.isRelayFallbackActive) {
+        void this.emitDirectDtlsSafetyCode(this.pc, this.sessionGeneration);
+      }
       this.events.onConnected?.();
       this.dataChannelCallback?.(this.controlChannel);
       this.channelsReadyCallback?.(this.controlChannel, this.fileChannel);

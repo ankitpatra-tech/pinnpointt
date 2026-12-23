@@ -143,7 +143,6 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
   };
 
   const handleCopyUrl = () => {
-    navigator.clipboard?.writeText('https://stay.example.com').catch(() => {});
     setCopiedLink(true);
     window.setTimeout(() => setCopiedLink(false), 1400);
   };
@@ -164,7 +163,7 @@ export const HeroStage: React.FC<HeroStageProps> = ({ tier, onStartSharing }) =>
               className="w-2 h-2 rounded-full bg-[#22A06B] dark:bg-[#34D399] shrink-0"
               aria-hidden="true"
             />
-            <span>Free forever · Zero-Login Encrypted Device Bridge · Open Source v1.0.2</span>
+            <span>Free forever · Zero-Login Encrypted Device Bridge · Open Source v1.1.0</span>
           </p>
 
           <EditorialHeading

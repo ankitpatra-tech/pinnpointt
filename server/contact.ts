@@ -127,11 +127,12 @@ async function dispatchToDiscordWebhook(params: {
     embeds: [
       {
         title: `New Feedback: [${params.topic}]`,
+        // Discord embed description supports up to 4,096 chars (fields[].value is capped at 1,024).
+        description: params.message,
         color: 2442495,
         fields: [
           { name: 'From', value: params.name || 'Anonymous', inline: true },
           { name: 'Reply Email', value: params.replyEmail || 'Not provided', inline: true },
-          { name: 'Message', value: params.message },
         ],
         footer: { text: 'PinnPointt Beta Feedback Engine' },
         timestamp: new Date().toISOString(),
@@ -141,7 +142,11 @@ async function dispatchToDiscordWebhook(params: {
 
   const webhookUrl = (process.env['DISCORD_WEBHOOK_URL'] || '').trim();
   if (!webhookUrl) {
-    console.log('[Contact API] DISCORD_WEBHOOK_URL not set. Logged feedback payload:', JSON.stringify(embedPayload));
+    if (process.env['NODE_ENV'] === 'production') {
+      console.warn('[Contact API] DISCORD_WEBHOOK_URL is not configured; feedback delivery skipped.');
+    } else {
+      console.log('[Contact API] DISCORD_WEBHOOK_URL not set. Logged feedback payload:', JSON.stringify(embedPayload));
+    }
     return;
   }
 
@@ -181,6 +186,14 @@ export async function handleContactRequest(
     const ipHash = hashClientIp(req);
     const currentStatus = getRateLimitStatus(ipHash);
 
+    if (currentStatus.remaining <= 0) {
+      sendJson(res, 429, {
+        error: 'You have reached the limit of 3 messages for this week. Please check back in a few days.',
+        remaining: 0,
+      });
+      return true;
+    }
+
     let body: Record<string, unknown>;
     try {
       body = await readJsonBody(req);
@@ -199,14 +212,6 @@ export async function handleContactRequest(
         ok: true,
         remaining: currentStatus.remaining,
         limit: MAX_MESSAGES_PER_WEEK,
-      });
-      return true;
-    }
-
-    if (currentStatus.remaining <= 0) {
-      sendJson(res, 429, {
-        error: 'You have reached the limit of 3 messages for this week. Please check back in a few days.',
-        remaining: 0,
       });
       return true;
     }

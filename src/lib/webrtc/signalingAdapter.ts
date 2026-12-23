@@ -23,7 +23,9 @@ export interface SignalingMessage {
   iceServers?: RTCIceServer[];
   hasTurn?: boolean;
   publicKey?: JsonWebKey;
+  linkSecretBound?: boolean;
   lane?: 'control' | 'file';
+  seq?: number;
   iv?: string;
   data?: string;
   message?: string;
@@ -39,13 +41,16 @@ export interface SignalingAdapterEvents {
 
 export interface SignalingAdapter {
   readonly mode: SignalingMode;
-  connect(roomCode: string, isCreate: boolean): Promise<void>;
+  connect(roomCode: string, isCreate: boolean, roomSecret?: string): Promise<void>;
   send(msg: SignalingMessage): void;
   close(): void;
 }
 
 const APP_NAMESPACE = 'pinnpointt-v1';
 const FALLBACK_TIMEOUT_MS = 6_000;
+const WS_RECONNECT_BASE_MS = 1_500;
+const WS_RECONNECT_MAX_MS = 24_000;
+const WS_RECONNECT_MAX_ATTEMPTS = 12;
 
 // ---------------------------------------------------------------------------
 // 1. WebSocket Signaling Adapter
@@ -57,6 +62,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private joinRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
   private hasRetriedJoin = false;
   private isClosedManually = false;
   private activeRoomCode = '';
@@ -91,6 +97,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
         const onOpen = () => {
           ws.removeEventListener('open', onOpen);
           ws.removeEventListener('error', onError);
+          this.reconnectAttempts = 0;
 
           // Client heartbeat ping every 20s
           if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
@@ -157,15 +164,24 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
           }
           if (!this.isClosedManually) {
             this.events.onClose?.();
-            // Automatically attempt reconnect + room re-registration after 1.5s
-            if (!this.reconnectTimer) {
+            // Automatically attempt reconnect with exponential backoff + jitter (capped)
+            if (!this.reconnectTimer && this.reconnectAttempts < WS_RECONNECT_MAX_ATTEMPTS) {
+              const expDelay = Math.min(
+                WS_RECONNECT_MAX_MS,
+                WS_RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts),
+              );
+              const jitter = Math.floor(Math.random() * 500);
+              const delayMs = expDelay + jitter;
+              this.reconnectAttempts += 1;
               this.reconnectTimer = setTimeout(() => {
                 this.reconnectTimer = null;
                 if (!this.isClosedManually && this.activeRoomCode) {
-                  console.log(`[WebSocketSignaling] Auto-reconnecting to ${this.url}...`);
+                  console.log(
+                    `[WebSocketSignaling] Auto-reconnecting (attempt ${this.reconnectAttempts}/${WS_RECONNECT_MAX_ATTEMPTS}) to ${this.url}...`,
+                  );
                   this.connect(this.activeRoomCode, this.isCreateAction).catch(() => {});
                 }
-              }, 1500);
+              }, delayMs);
             }
           }
         });
@@ -222,13 +238,15 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
 
   constructor(private readonly events: SignalingAdapterEvents) {}
 
-  async connect(roomCode: string, isCreate: boolean): Promise<void> {
+  async connect(roomCode: string, isCreate: boolean, _roomSecret?: string): Promise<void> {
     this.isClosedManually = false;
     this.roomCode = roomCode.replace(/\s+/g, '').toUpperCase();
     this.isCreate = isCreate;
     this.hasOffered = false;
 
-    // Deterministic room identifier scoped to PinnPointt v1
+    // Deterministic room identifier scoped to PinnPointt v1.
+    // Keep Nostr password derived from the room ID so manual 6-char code joins remain
+    // reachable during WebSocket outages; session authentication uses DTLS/relay SAS + #k= binding.
     const deterministicRoomId = `${APP_NAMESPACE}-${this.roomCode}`;
 
     try {
@@ -297,11 +315,13 @@ export class ServerlessSignalingAdapter implements SignalingAdapter {
       if (this.isCreate) {
         // Creator gets immediate room-created signal
         setTimeout(() => {
+          if (this.isClosedManually) return;
           this.events.onMessage?.({ type: 'room-created', room: this.roomCode });
         }, 50);
       } else {
         // Answerer announces presence in room
         setTimeout(() => {
+          if (this.isClosedManually) return;
           this.send({ type: 'peer-announce', room: this.roomCode });
         }, 100);
       }
@@ -357,7 +377,7 @@ export class HybridSignalingAdapter implements SignalingAdapter {
     return this.currentMode;
   }
 
-  async connect(roomCode: string, isCreate: boolean): Promise<void> {
+  async connect(roomCode: string, isCreate: boolean, roomSecret?: string): Promise<void> {
     this.isClosed = false;
     this.hasConnected = false;
 
@@ -394,7 +414,7 @@ export class HybridSignalingAdapter implements SignalingAdapter {
         this.events.onFallback?.(reason, 'serverless');
 
         serverless
-          .connect(roomCode, isCreate)
+          .connect(roomCode, isCreate, roomSecret)
           .then(() => {
             if (!isResolved) {
               isResolved = true;

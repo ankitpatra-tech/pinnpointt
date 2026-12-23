@@ -10,7 +10,7 @@ interface RoadmapSectionProps {
 
 const RELEASE_POSTERS = [
   {
-    version: '1.0',
+    version: '01',
     eyebrow: 'DIRECT P2P',
     title: 'Direct streaming and live chat',
     icon: Radio,
@@ -29,7 +29,7 @@ const RELEASE_POSTERS = [
     ],
   },
   {
-    version: '1.0',
+    version: '02',
     eyebrow: 'RELAY FALLBACK',
     title: 'Encrypted bridge anywhere',
     icon: Wifi,
@@ -43,11 +43,11 @@ const RELEASE_POSTERS = [
     points: [
       { icon: Lock, text: 'End-to-end encrypted WebSocket relay up to 3 MB on strict NAT' },
       { icon: Server, text: 'Bring-Your-Own-Relay settings (Metered 20 GB or custom TURN)' },
-      { icon: EyeOff, text: 'Zero-Trace in-memory media viewer without saving to disk' },
+      { icon: EyeOff, text: 'In-memory image preview engine built in (toggle coming soon)' },
     ],
   },
   {
-    version: '1.0',
+    version: '03',
     eyebrow: 'OPEN SOURCE',
     title: 'Open source for everyone',
     icon: Code2,
@@ -79,10 +79,10 @@ export const RoadmapSection: React.FC<RoadmapSectionProps> = ({ tier }) => {
             tier={tier}
             className="section-title text-[2.2rem] sm:text-[3.4rem] font-black text-[#111214] dark:text-[#F5F4F0] m-0 mb-3 tracking-[-0.02em] leading-[1.08]"
           >
-            What ships in PinnPointt v1.0.2.
+            What ships in PinnPointt v1.1.0.
           </EditorialHeading>
           <p className="text-[16px] sm:text-[17px] leading-[1.65] text-[#52555C] dark:text-[#A1A3AA] m-0 max-w-2xl">
-            PinnPointt v1.0.2 is free and open source under the MIT License.
+            PinnPointt v1.1.0 is free and open source under the MIT License.
           </p>
         </div>
 

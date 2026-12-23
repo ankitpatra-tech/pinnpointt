@@ -115,8 +115,16 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
       return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
     }
 
-    if (offset + 1 >= length) break;
-    const marker = view.getUint8(offset + 1);
+    // Per JPEG spec, any number of 0xFF fill bytes may precede a marker byte.
+    let markerOffset = offset + 1;
+    while (markerOffset < length && view.getUint8(markerOffset) === 0xff) {
+      markerOffset += 1;
+    }
+    if (markerOffset >= length) {
+      return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
+    }
+    const marker = view.getUint8(markerOffset);
+    const markerLen = markerOffset - offset + 1;
 
     // SOS (Start of Scan 0xDA) or EOI (0xD9): entropy image data begins.
     // Preserve everything from SOS to end of file without modifications.
@@ -127,19 +135,25 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
 
     // Standalone markers without length: RST0-7, SOI, TEM
     if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
-      parts.push(new Uint8Array(inputBuffer, offset, 2));
-      offset += 2;
+      parts.push(new Uint8Array(inputBuffer, offset, markerLen));
+      offset += markerLen;
       continue;
     }
 
-    if (offset + 4 > length) break;
-    const segmentLength = view.getUint16(offset + 2, false); // big-endian segment length including length bytes
+    if (offset + markerLen + 2 > length) {
+      // Truncated header before SOS: bail cleanly without corrupting the file.
+      return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
+    }
+    const segmentLength = view.getUint16(offset + markerLen, false); // big-endian segment length including length bytes
     if (segmentLength < 2) {
       return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
     }
-    const totalSegmentBytes = segmentLength + 2;
+    const totalSegmentBytes = markerLen + segmentLength;
 
-    if (offset + totalSegmentBytes > length) break;
+    if (offset + totalSegmentBytes > length) {
+      // Truncated segment before SOS: bail cleanly without dropping remainder.
+      return { buffer: inputBuffer, stripped: false, removedBytes: 0, parsedCleanly: false };
+    }
 
     // Strip APP1..APP13 (0xE1..0xED), APP15 (0xEF), and COM (0xFE).
     // Preserve APP0 (0xE0 JFIF) and APP14 (0xEE Adobe color transform).
@@ -179,15 +193,62 @@ export function stripJpegExifLossless(inputBuffer: ArrayBuffer): {
   };
 }
 
+const MAX_IMAGE_DIMENSION = 16_384;
+const MAX_IMAGE_PIXELS = 64_000_000; // 64 MP ceiling to block decompression bombs
+
+/**
+ * Reads PNG IHDR dimensions without decoding pixel data so decompression bombs
+ * are rejected before allocating canvas/bitmap memory.
+ */
+export function readPngDimensions(buffer: ArrayBuffer): { width: number; height: number } | null {
+  if (buffer.byteLength < 24) return null;
+  const v = new DataView(buffer);
+  // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+  if (v.getUint32(0, false) !== 0x89504e47 || v.getUint32(4, false) !== 0x0d0a1a0a) return null;
+  // IHDR chunk type: "IHDR" (0x49484452) at offset 12
+  if (v.getUint32(12, false) !== 0x49484452) return null;
+  return { width: v.getUint32(16, false), height: v.getUint32(20, false) };
+}
+
+export function isImageDimensionSafe(width: number, height: number): boolean {
+  return (
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0 &&
+    width <= MAX_IMAGE_DIMENSION &&
+    height <= MAX_IMAGE_DIMENSION &&
+    width * height <= MAX_IMAGE_PIXELS
+  );
+}
+
 /**
  * Strips metadata by decoding into an in-memory canvas and re-encoding.
  */
 async function stripViaCanvas(file: File): Promise<Blob | null> {
   const mime = file.type || 'image/png';
 
+  // Fast PNG header guard before invoking the image decoder
+  if (mime === 'image/png' || file.name.toLowerCase().endsWith('.png')) {
+    try {
+      const header = await file.slice(0, 24).arrayBuffer();
+      const dims = readPngDimensions(header);
+      if (dims && !isImageDimensionSafe(dims.width, dims.height)) {
+        throw new Error('Image dimensions exceed safe processing limit');
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('safe processing limit')) {
+        throw err;
+      }
+    }
+  }
+
   if (typeof createImageBitmap === 'function') {
     const bmp = await createImageBitmap(file);
     try {
+      if (!isImageDimensionSafe(bmp.width, bmp.height)) {
+        throw new Error('Image dimensions exceed safe processing limit');
+      }
       if (typeof OffscreenCanvas !== 'undefined') {
         const offscreen = new OffscreenCanvas(bmp.width, bmp.height);
         const ctx = offscreen.getContext('2d');
@@ -207,9 +268,15 @@ async function stripViaCanvas(file: File): Promise<Blob | null> {
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!isImageDimensionSafe(w, h)) {
+        resolve(null);
+        return;
+      }
       const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || img.width;
-      canvas.height = img.naturalHeight || img.height;
+      canvas.width = w;
+      canvas.height = h;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         resolve(null);

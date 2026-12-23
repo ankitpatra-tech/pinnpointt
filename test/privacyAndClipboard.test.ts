@@ -1,6 +1,7 @@
 import { stripJpegExifLossless, isMetadataStrippable } from '../src/lib/privacyShield';
 import { detectClipboardContentType, formatClipboardSnippet, isClipboardSyncMessage } from '../src/lib/clipboardSync';
 import { inspectFileSafety, sanitizeFileName } from '../src/lib/safety';
+import { extractRoomInvite } from '../src/lib/qrScanner';
 import { VirtualDriveManager } from '../src/lib/webrtc/virtualDrive';
 
 function assert(cond: boolean, msg: string) {
@@ -111,10 +112,97 @@ assert(
 );
 console.log('✓ inspectFileSafety & sanitizeFileName triage tests passed');
 
-// 7. Malformed JPEG segmentLength guard & APP12 stripping
+// 7. Malformed JPEG segmentLength guard, 0xFF fill bytes & truncated header bail-out
 const malformedJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x00, 0xff, 0xd9]);
 const malformedRes = stripJpegExifLossless(malformedJpeg.buffer);
 assert(!malformedRes.stripped, 'Malformed JPEG segmentLength < 2 must bail cleanly without stripping');
+
+const fillByteJpeg = new Uint8Array([
+  0xff, 0xd8, // SOI
+  0xff, 0xff, 0xe1, 0x00, 0x06, 0x45, 0x78, 0x69, 0x66, // 0xFF fill + APP1
+  0xff, 0xda, 0x00, 0x04, 0x01, 0x02, 0xaa, 0xbb, 0xff, 0xd9, // SOS + data + EOI
+]);
+const fillRes = stripJpegExifLossless(fillByteJpeg.buffer);
+assert(fillRes.stripped && fillRes.removedBytes === 9, `Expected fill-byte APP1 strip (9 bytes), got ${fillRes.removedBytes}`);
+
+const truncatedJpeg = new Uint8Array([
+  0xff, 0xd8, // SOI
+  0xff, 0xe1, 0x00, 0x06, 0x45, 0x78, 0x69, 0x66, // valid APP1
+  0xff, 0xe0, 0x00, 0x20, 0x01, 0x02, // truncated APP0 before SOS
+]);
+const truncatedRes = stripJpegExifLossless(truncatedJpeg.buffer);
+assert(!truncatedRes.stripped && truncatedRes.parsedCleanly === false, 'Truncated pre-SOS JPEG must bail cleanly without dropping bytes');
+
+// 7b. Expanded dangerous extensions & honest badge labels
+assert(inspectFileSafety('invoice.pdf.exe.', 1024).riskLevel === 'danger', 'Trailing dot double-ext must be danger');
+assert(inspectFileSafety('invoice.pdf.\u200Bexe', 1024).riskLevel === 'danger', 'Zero-width char double-ext must be danger');
+assert(sanitizeFileName('CON.txt') === '_CON.txt', 'Windows reserved device name must be prefixed');
+assert(sanitizeFileName('file.pdf... ') === 'file.pdf', 'Trailing dots and spaces must be stripped');
+assert(extractRoomInvite('javascript:alert(1)//?room=ABC234') === null, 'javascript: URI must be rejected');
+assert(extractRoomInvite('data:text/html,<script>1</script>?room=ABC234') === null, 'data: URI must be rejected');
+assert(inspectFileSafety('shortcut.lnk', 1024).riskLevel === 'warning', '.lnk must be warning');
+assert(inspectFileSafety('installer.dmg', 1024).riskLevel === 'warning', '.dmg must be warning');
+assert(inspectFileSafety('macro.docm', 1024).riskLevel === 'warning', '.docm must be warning');
+assert(inspectFileSafety('vector.svg', 1024).riskLevel === 'warning', '.svg must be warning');
+assert(inspectFileSafety('archive.rar.bat', 1024).riskLevel === 'danger', 'Double extension .rar.bat must be danger');
+assert(inspectFileSafety('clip.mp4', 1024).badgeLabel === 'Size Verified', 'Unhashed file badge must say Size Verified');
+assert(
+  inspectFileSafety('clip.mp4', 1024, 'a'.repeat(64)).badgeLabel === 'Integrity Verified',
+  'Hashed file badge must say Integrity Verified',
+);
+
+import { generateRoomCode, deriveSafetyCode, generateSessionSecret, extractDtlsFingerprint } from '../src/lib/crypto';
+import { readPngDimensions, isImageDimensionSafe } from '../src/lib/privacyShield';
+import { Sha256Stream } from '../src/lib/sha256Stream';
+import { computeSHA256 } from '../src/lib/crypto';
+for (let i = 0; i < 50; i++) {
+  const code = generateRoomCode();
+  assert(/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{6}$/.test(code), `Invalid generated room code: ${code}`);
+}
+const secret1 = generateSessionSecret();
+const secret2 = generateSessionSecret();
+assert(/^[A-Za-z0-9_-]{22}$/.test(secret1) && secret1 !== secret2, 'Session secret must be unique 128-bit base64url');
+assert(
+  extractDtlsFingerprint('v=0\r\na=fingerprint:sha-256 AA:BB:CC\r\n') === 'sha-256 aa:bb:cc',
+  'extractDtlsFingerprint should normalize SDP fingerprint',
+);
+
+// 7d. PNG decompression bomb header guard
+const bombPng = new Uint8Array(24);
+const bombView = new DataView(bombPng.buffer);
+bombView.setUint32(0, 0x89504e47, false);
+bombView.setUint32(4, 0x0d0a1a0a, false);
+bombView.setUint32(12, 0x49484452, false);
+bombView.setUint32(16, 20000, false); // width 20,000
+bombView.setUint32(20, 20000, false); // height 20,000 (400 MP!)
+const bombDims = readPngDimensions(bombPng.buffer);
+assert(bombDims !== null && !isImageDimensionSafe(bombDims.width, bombDims.height), '400 MP PNG must be flagged unsafe');
+assert(isImageDimensionSafe(4032, 3024), 'Standard 12 MP photo must be safe');
+
+// 7e. Pure-TS streaming SHA-256 matches NIST & WebCrypto across empty, short, and multi-block inputs
+assert(
+  new Sha256Stream().digestHex() === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  'Sha256Stream empty string vector mismatch',
+);
+assert(
+  new Sha256Stream().update(new TextEncoder().encode('abc')).digestHex() ===
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  'Sha256Stream "abc" vector mismatch',
+);
+const bigHashInput = new Uint8Array(200_003);
+for (let i = 0; i < bigHashInput.length; i++) bigHashInput[i] = (i * 31 + 7) & 0xff;
+const streamMulti = new Sha256Stream()
+  .update(bigHashInput.subarray(0, 65520))
+  .update(bigHashInput.subarray(65520, 131040))
+  .update(bigHashInput.subarray(131040))
+  .digestHex();
+void computeSHA256(bigHashInput.buffer).then((subtleHex) => {
+  assert(streamMulti === subtleHex, `Sha256Stream multi-block mismatch: ${streamMulti} !== ${subtleHex}`);
+  console.log('✓ Sha256Stream, PNG bomb guard, session secret & DTLS fingerprint helpers passed');
+});
+void deriveSafetyCode('test-transcript').then((sas) => {
+  assert(/^\d{3} \d{3}$/.test(sas), `Invalid SAS format: ${sas}`);
+});
 
 // 8. VirtualDriveManager UTF-8 slice decode & manifest sanitization
 const vfsSent: unknown[] = [];

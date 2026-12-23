@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Check,
   CheckCircle2,
@@ -30,7 +30,7 @@ const BEATS: StoryBeat[] = [
   {
     id: '01',
     title: 'Open on both devices',
-    body: 'Open PinnPointt in any browser on your phone and laptop. Point your camera at the QR code or type the short 6-letter room code. You are connected.',
+    body: 'Open PinnPointt in any browser on your phone and laptop. Point your camera at the QR code or type the short 6-character room code. You are connected.',
   },
   {
     id: '02',
@@ -45,17 +45,18 @@ const BEATS: StoryBeat[] = [
 ];
 
 export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }) => {
+  const reduceMotion = useReducedMotion();
   const [activeBeat, setActiveBeat] = useState<BeatId>('01');
   const [pausedAuto, setPausedAuto] = useState(false);
   const [copiedStoryLink, setCopiedStoryLink] = useState(false);
 
   useEffect(() => {
-    if (pausedAuto || tier !== 'full') return;
+    if (pausedAuto || tier !== 'full' || reduceMotion) return;
     const id = window.setInterval(() => {
       setActiveBeat((prev) => (prev === '01' ? '02' : prev === '02' ? '03' : '01'));
     }, 5000);
     return () => window.clearInterval(id);
-  }, [pausedAuto, tier]);
+  }, [pausedAuto, tier, reduceMotion]);
 
   const handleSelectBeat = (beat: StoryBeat) => {
     setPausedAuto(true);
@@ -63,7 +64,6 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
   };
 
   const handleCopyStory = () => {
-    navigator.clipboard?.writeText('https://pinnpointt.app/app?room=89X402').catch(() => {});
     setCopiedStoryLink(true);
     window.setTimeout(() => setCopiedStoryLink(false), 1400);
   };
@@ -422,7 +422,8 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                 </AnimatePresence>
               </div>
 
-              <div className="flex items-center gap-2 pt-3 border-t border-[#E8E6DF] dark:border-white/10">
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#E8E6DF] dark:border-white/10">
+                <div className="flex items-center gap-2">
                 {BEATS.map((beat) => {
                   const dotActiveColor =
                     beat.id === '01'
@@ -436,12 +437,22 @@ export const ProductStorySection: React.FC<ProductStorySectionProps> = ({ tier }
                       type="button"
                       onClick={() => handleSelectBeat(beat)}
                       aria-label={`Show step ${beat.id}`}
-                      className={`h-1.5 rounded-full border-0 cursor-pointer transition-[width,background-color] duration-200 ${
+                      className={`h-1.5 rounded-full border-0 cursor-pointer transition-[width,background-color] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] ${
                         activeBeat === beat.id ? `w-10 ${dotActiveColor}` : 'w-4 bg-[#E8E6DF] dark:bg-white/15 hover:bg-[#C6C3BA]'
                       }`}
                     />
                   );
                 })}
+                </div>
+                {tier === 'full' && !reduceMotion && (
+                  <button
+                    type="button"
+                    onClick={() => setPausedAuto((p) => !p)}
+                    className="bg-transparent border-0 p-1 text-[11.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                  >
+                    {pausedAuto ? 'Resume' : 'Pause'}
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -335,139 +335,152 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Release notes from v1.0.2 back through our public beta builds.</p>
+        <p>Simple notes on what is new and what we fixed, from v1.1.0 back through our early beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.1.0</span>
+            <span class="changelog-date">Safer Connections, Fixed QR Codes &amp; Smarter File Checks</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>QR Codes Actually Scan Everywhere:</strong> Fixed a core bug that scrambled QR codes for longer room links and emojis, and made QR codes fit cleanly on small phone screens.</li>
+            <li><strong>Private Invite Keys &amp; Safety Codes:</strong> QR codes and copied room links now carry a private key that stays out of our server. Both screens also show a matching 6-digit safety code so you can confirm you are connected to the right device.</li>
+            <li><strong>Stronger Backup Relay Protection:</strong> Messages sent over the backup relay now use separate send and receive locks and automatically drop duplicate or altered data. Typing a 6-character code manually also keeps working during outages.</li>
+            <li><strong>Large File Integrity Checks:</strong> Files over 32 MB are now verified piece by piece inside your browser without slowing down your screen or running out of memory.</li>
+            <li><strong>Safer Downloads &amp; Save All Fix:</strong> Fixed a bug where clicking Save all could also download flagged files. Added warnings for more risky file types, caught disguised names with trailing dots or hidden characters, and updated labels to be clear and honest.</li>
+            <li><strong>Better Photo Cleaning &amp; Contact Form Fixes:</strong> Fixed edge cases when removing hidden location info from photos, stopped huge fake images from crashing tabs, fixed long feedback messages failing to send, and improved keyboard navigation, contrast, and reduced-motion support across the website.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v1.0.2</span>
-            <span class="changelog-date">Security Audit Hardening, Server Stability &amp; Streaming Fixes</span>
+            <span class="changelog-date">Stability &amp; Smooth Streaming Fixes</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Signaling Server &amp; Rate-Limit Hardening:</strong> Fixed a signaling startup compile error, added server TypeScript checking to CI, gated TURN credentials behind active 2-peer rooms, enforced server-side relay bandwidth quotas, and switched IP rate limiting to trusted-proxy + HMAC-SHA256 hashing.</li>
-            <li><strong>WebRTC &amp; Relay Cryptography:</strong> Bound built-in E2E WebSocket relay keys with ECDH + HKDF-SHA256 per room, encrypted serverless Nostr signaling payloads with room passphrases, and added graceful WS relay fallback when custom TURN relays fail.</li>
-            <li><strong>Zero-Stall Streaming &amp; OPFS Cleanup:</strong> Added metadata acknowledgment and deeper out-of-order frame buffering across unordered DataChannels, plus automatic startup cleanup of orphaned OPFS temporary files.</li>
-            <li><strong>Strict CSP, Input Bounds &amp; Modal Accessibility:</strong> Removed inline script allowances from Content Security Policy, added receiver-side 3 MB public relay enforcement, sanitized incoming chat/display names, improved JPEG EXIF marker stripping, and added keyboard focus traps across modals.</li>
+            <li><strong>More Reliable Pairing:</strong> Improved connection recovery on slow or restricted networks and kept backup connections ready when direct links fail.</li>
+            <li><strong>Cleaner Large Transfers:</strong> Stopped fast bursts of data from arriving out of order before file details, and cleared leftover temporary browser files automatically when you open the app.</li>
+            <li><strong>Safer Defaults:</strong> Enforced the 3 MB public relay file cap on both sides, cleaned up device names and chat text, and strengthened browser privacy protections.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v1.0.1</span>
-            <span class="changelog-date">Video Save Fix, Transfer Reliability &amp; Security Hardening</span>
+            <span class="changelog-date">Video Save Fix &amp; Everyday Polish</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Large Video &amp; Media Save Fix:</strong> Fixed a bug where large videos over 50 MB appeared as saved before download completed. Finished transfers now keep a Save button and proper media file types on desktop and mobile.</li>
-            <li><strong>Folder Drops, Queuing &amp; Relay Polish:</strong> Added recursive folder drop support, automatic queuing for mid-transfer file drops, cleaner pause/resume recovery, and accurate custom relay vs. direct connection badges.</li>
-            <li><strong>Mobile Layout, Accessibility &amp; PWA Fixes:</strong> Fixed mobile room scrolling, keyboard modal focus and tab navigation, QR camera cleanup, offline service worker caching, and browser navigation guards during active transfers.</li>
-            <li><strong>Security &amp; Safety Hardening:</strong> Added spoofed filename detection and sanitization, strict incoming transfer size bounds, safe in-memory preview URLs, server rate limiting, and tightened browser security headers.</li>
+            <li><strong>Large Video Save Fix:</strong> Fixed videos over 50 MB looking saved before they finished downloading. Finished transfers now keep a clear Save button and proper file type.</li>
+            <li><strong>Folder Drops &amp; Queuing:</strong> Added folder drag-and-drop, automatic queuing while another file is sending, and smoother pause and resume.</li>
+            <li><strong>Mobile &amp; Safety Polish:</strong> Fixed mobile room scrolling, camera cleanup after scanning a code, warnings before closing a tab mid-transfer, and warnings for disguised filenames.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v1.0.0</span>
-            <span class="changelog-date">Community Open-Source Edition · Smart Relay Guard &amp; BYO-Relay</span>
+            <span class="changelog-date">Free Open-Source Release</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Smart Direct vs. Relayed Detection:</strong> Inspects active ICE candidate pairs so direct local transfers run uncapped while public relayed transfers stay free forever with a 3 MB file guard and unrestricted chat &amp; clipboard sync.</li>
-            <li><strong>Bring-Your-Own-Relay (Settings):</strong> Added browser-local custom TURN / Metered Open Relay settings to lift the 3 MB relayed file cap cleanly.</li>
-            <li><strong>Open-Source v1.0.0 Release:</strong> Shipped MIT License, multi-stage Docker self-hosting, and connection retry controls.</li>
+            <li><strong>Smart Direct vs. Relayed Mode:</strong> Direct Wi-Fi and hotspot transfers run with no file size limit, while public relayed routes keep chat, clipboard sync, and files up to 3 MB free forever.</li>
+            <li><strong>Bring Your Own Relay:</strong> Added Settings so anyone can paste their own free relay key to lift the 3 MB relayed file limit.</li>
+            <li><strong>Open Source for Everyone:</strong> Released under the MIT License with simple one-command self-hosting.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.8-beta</span>
-            <span class="changelog-date">Build v0.8.0-beta · Homepage Refresh &amp; Privacy Polish</span>
+            <span class="changelog-date">Homepage Refresh &amp; Privacy Polish</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>New Interactive Comparison &amp; Playful Hero Demo:</strong> Added the side-by-side chat comparison section, live chat typing bubbles, video demo trigger, reaction burst, and floating desktop cards.</li>
-            <li><strong>Smooth Light &amp; Dark Theme Polish:</strong> Refined theme switching with a clean circular reveal, adaptive light and dark tab icon, balanced FAQ contact card, and updated milestone cards.</li>
-            <li><strong>Private Feedback Relay &amp; Policy Updates:</strong> Updated the in-app Contact form with weekly spam protection, expanded Privacy and Fair Usage notes in plain language, and fixed narrow mobile menu spacing.</li>
+            <li><strong>Side-by-Side Comparison &amp; Interactive Hero:</strong> Added the comparison chat, live typing demo, video preview button, and reaction burst.</li>
+            <li><strong>Light &amp; Dark Theme Polish:</strong> Smoothed theme switching, refreshed icons, and balanced the FAQ contact card.</li>
+            <li><strong>Private Feedback Form:</strong> Added weekly spam protection to the contact form and rewrote Privacy and Fair Usage notes in plain language.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.7-beta</span>
-            <span class="changelog-date">Widescreen Layout &amp; Interactive Privacy Tour</span>
+            <span class="changelog-date">Widescreen Layout &amp; Privacy Tour</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Widescreen Editorial Redesign:</strong> Widened desktop sections, introduced serif display headlines, and cleaned up visual clutter across the landing page.</li>
-            <li><strong>Interactive Privacy Lens &amp; Safety Previews:</strong> Added the draggable privacy lens slider and four sample files to preview local warning checks before saving.</li>
-            <li><strong>Heading Visibility &amp; Scroll Fixes:</strong> Fixed an issue where fast scrolling could leave some section headings hidden off-screen.</li>
+            <li><strong>Cleaner Widescreen Design:</strong> Widened desktop sections and removed visual clutter across the homepage.</li>
+            <li><strong>Interactive Privacy Lens &amp; Safety Samples:</strong> Added the draggable privacy slider and four sample files showing how local file warnings work.</li>
+            <li><strong>Scroll Visibility Fix:</strong> Fixed an issue where fast scrolling left some section headings hidden.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.6-beta</span>
-            <span class="changelog-date">Chat &amp; Large File Stability Update</span>
+            <span class="changelog-date">Chat &amp; Large File Stability</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Live Chat Stay-Responsive Fix:</strong> Separated chat delivery from big file sending so messages arrive immediately even while transferring multi-gigabyte videos.</li>
-            <li><strong>Reliable Pairing &amp; Connection Diagnostics:</strong> Fixed stalls during initial phone-to-laptop room connection and added clearer status feedback.</li>
-            <li><strong>Large File Memory Fix:</strong> Improved direct-to-disk saving so huge files do not freeze or crash mobile browser tabs.</li>
+            <li><strong>Instant Chat During Transfers:</strong> Separated chat from big file sending so messages arrive right away even during huge videos.</li>
+            <li><strong>Smoother Pairing:</strong> Fixed stalls during initial phone-to-laptop pairing and added clearer connection status messages.</li>
+            <li><strong>Better Memory Handling:</strong> Saved large files straight to browser storage so phone tabs do not freeze or crash.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.5-beta</span>
-            <span class="changelog-date">Studio Workspace &amp; Safety Warnings</span>
+            <span class="changelog-date">Workspace Layout &amp; Safety Warnings</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Clean 2-Column Workspace:</strong> Organized the connected room into a clear files area beside the live notes feed with a simpler two-tab mobile view.</li>
-            <li><strong>Suspicious File Checks:</strong> Added local warnings for disguised double extensions and executable scripts before saving downloaded files.</li>
-            <li><strong>Mobile Cache Refresh Fix:</strong> Fixed an issue where phones sometimes loaded older app screens after an update.</li>
+            <li><strong>Two-Column Room Layout:</strong> Placed files beside the live chat with a simple two-tab view on phones.</li>
+            <li><strong>Suspicious File Alerts:</strong> Added local warnings for disguised extensions and script files before you save them.</li>
+            <li><strong>Faster App Updates:</strong> Fixed phones sometimes showing older screens after a new release.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.4-beta</span>
-            <span class="changelog-date">QR Pairing &amp; Clipboard Sharing</span>
+            <span class="changelog-date">QR Scanning &amp; Clipboard Sync</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Built-In Camera QR Scanner:</strong> Added point-and-scan room joining alongside the 6-character code input.</li>
-            <li><strong>One-Tap Clipboard Sync &amp; Link Previews:</strong> Made URLs clickable in chat and added quick copy-to-clipboard with confirmation feedback.</li>
-            <li><strong>Connection Drop Recovery:</strong> Fixed layout overlapping on smaller phone screens and improved reconnect handling.</li>
+            <li><strong>Camera QR Scanner:</strong> Added point-and-scan joining right beside the 6-character code input.</li>
+            <li><strong>One-Tap Clipboard &amp; Links:</strong> Made links clickable in chat and added quick copy buttons with confirmation.</li>
+            <li><strong>Better Drop Recovery:</strong> Fixed overlapping items on small phone screens and improved reconnecting.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.3-beta</span>
-            <span class="changelog-date">Unlimited File Sizes &amp; Speed Gauge</span>
+            <span class="changelog-date">Pause, Resume &amp; Speed Display</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Smooth Progress &amp; Speed Display:</strong> Added live transfer speed, remaining time estimates, and pause/cancel controls for outgoing and incoming files.</li>
-            <li><strong>Zero-Trace Tab Exit:</strong> Ensured closing the browser tab clears room sessions and buffered items immediately.</li>
-            <li><strong>Multi-File Queue Fix:</strong> Fixed progress bar flickering when dropping several photos and videos together.</li>
+            <li><strong>Live Progress &amp; Controls:</strong> Added transfer speed, time remaining, and pause/cancel buttons.</li>
+            <li><strong>Clean Tab Close:</strong> Closing the browser tab clears room sessions and temporary data immediately.</li>
+            <li><strong>Multi-File Queue Fix:</strong> Fixed flickering progress bars when dropping several files at once.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.2-beta</span>
-            <span class="changelog-date">Live Room Chat &amp; Device Nicknames</span>
+            <span class="changelog-date">Live Room Chat &amp; Device Names</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Live Browser Chat:</strong> Added real-time text messaging inside every shared room alongside file drops.</li>
-            <li><strong>Editable Device Names &amp; Sound Cues:</strong> Added customizable nicknames shown on both screens and subtle opt-in notification sounds.</li>
-            <li><strong>Message Wrapping Bug Fix:</strong> Fixed long links stretching mobile chat bubbles horizontally.</li>
+            <li><strong>Live Room Chat:</strong> Added real-time text messaging inside every shared room.</li>
+            <li><strong>Custom Device Names &amp; Sounds:</strong> Added editable nicknames shown on both screens and subtle optional sounds.</li>
+            <li><strong>Long Link Wrap Fix:</strong> Fixed long links stretching mobile chat bubbles horizontally.</li>
           </ul>
         </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">
             <span class="changelog-version">v0.1-beta</span>
-            <span class="changelog-date">First Public Beta Launch</span>
+            <span class="changelog-date">First Public Beta</span>
           </div>
           <ul class="changelog-list">
-            <li><strong>Initial Direct File Sharing:</strong> Launched instant room creation and direct phone-to-computer file transfers with no login required.</li>
-            <li><strong>Pre-Queue Support:</strong> Added the ability to pick files while waiting for your second device to join the room.</li>
-            <li><strong>Early Layout Bug Fixes:</strong> Smoothed dark and light contrast on desktop and mobile browsers.</li>
+            <li><strong>Direct Device Sharing:</strong> Launched instant rooms for phone-to-computer file transfers with no login.</li>
+            <li><strong>Send Queue Before Connect:</strong> Added picking files while waiting for your second device to join.</li>
+            <li><strong>Early Contrast Fixes:</strong> Improved light and dark mode readability across desktop and mobile.</li>
           </ul>
         </div>
       `;

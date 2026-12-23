@@ -26,6 +26,7 @@
  */
 
 import { computeSHA256 } from '../crypto';
+import { Sha256Stream, computeBlobSHA256Streaming } from '../sha256Stream';
 import { sanitizeFileName } from '../safety';
 import { wakeLock } from '../wakeLock';
 import {
@@ -65,9 +66,11 @@ const MAX_CHUNK_SIZE = 1_048_576;
 const MAX_TOTAL_CHUNKS = 2_000_000;
 const MAX_CONCURRENT_RECEIVE_SESSIONS = 16;
 const MAX_PRE_INIT_FRAMES = 2048;
-const MAX_PRE_INIT_BYTES = 128 * 1024 * 1024;
+const MAX_PRE_INIT_BYTES = 64 * 1024 * 1024;
+const MAX_MEMORY_FALLBACK_BYTES = 512 * 1024 * 1024;
 const MAX_PENDING_FRAME_TRANSFERS = 16;
 const MAX_PENDING_FRAMES_PER_TRANSFER = 512;
+const MAX_GLOBAL_PRE_META_BYTES = 16 * 1024 * 1024;
 const META_ACK_WAIT_MS = 120;
 
 /**
@@ -351,8 +354,9 @@ export async function sendFile(
       ? fileChannelArg
       : controlChannel;
 
-  // 1. Optional integrity hash for <= 32 MB files
+  // 1. Integrity hash: upfront WebCrypto SHA-256 for <= 32 MB, streaming on-the-fly SHA-256 for > 32 MB
   let sha256 = '';
+  let streamHasher: Sha256Stream | null = null;
   if (file.size <= STREAM_VERIFY_THRESHOLD) {
     try {
       const wholeBuffer = await file.arrayBuffer();
@@ -361,7 +365,8 @@ export async function sendFile(
       sha256 = `stream-${file.name}-${file.size}-${file.lastModified}`;
     }
   } else {
-    sha256 = `stream-${file.name}-${file.size}-${file.lastModified}`;
+    sha256 = 'stream-deferred';
+    streamHasher = new Sha256Stream();
   }
 
   // Unique uint32 transferId per file transfer
@@ -472,6 +477,9 @@ export async function sendFile(
         const resumeChunkIdx = controller.getNextResumeChunkIndex();
         const resumeOffset = resumeChunkIdx * CHUNK_SIZE;
         if (resumeOffset >= 0 && resumeOffset < file.size && resumeOffset !== offset) {
+          // Resuming from a seek breaks sequential streaming digest; mark as resumed.
+          streamHasher = null;
+          sha256 = `stream-resumed-${file.name}-${file.size}`;
           chunkIndex = resumeChunkIdx;
           offset = resumeOffset;
           bytesSent = offset;
@@ -491,6 +499,9 @@ export async function sendFile(
 
       const end = file.size === 0 ? 0 : Math.min(offset + CHUNK_SIZE, file.size);
       const sliceBuffer = file.size === 0 ? new ArrayBuffer(0) : await file.slice(offset, end).arrayBuffer();
+      if (streamHasher) {
+        streamHasher.update(sliceBuffer);
+      }
       const frame = createChunkFrame(transferId, offset, sliceBuffer);
 
       dataChannel.send(frame);
@@ -518,6 +529,12 @@ export async function sendFile(
       }
 
       if (file.size === 0) break;
+    }
+
+    // Finalize streaming SHA-256 digest for > 32 MB files
+    if (streamHasher) {
+      sha256 = streamHasher.digestHex();
+      streamHasher = null;
     }
 
     // Signal completion on ordered control channel
@@ -594,6 +611,8 @@ export function createFileReceiveSession(
   let bytesReceived = 0;
   let chunksReceived = 0;
   let senderMarkedDone = false;
+  let doneSha256: string | undefined;
+  let doneWaitTimer: ReturnType<typeof setTimeout> | null = null;
   let settled = false;
   let lastProgressTime = 0;
   const startedAtMs = performance.now();
@@ -615,6 +634,9 @@ export function createFileReceiveSession(
 
   const allocateMemoryBuffer = () => {
     if (!memoryBuffer) {
+      if (meta.size > MAX_MEMORY_FALLBACK_BYTES) {
+        throw new RangeError('File exceeds maximum safe in-memory transfer limit');
+      }
       memoryBuffer = new Uint8Array(meta.size);
     }
     return memoryBuffer;
@@ -680,25 +702,54 @@ export function createFileReceiveSession(
   const failSession = async (err: Error) => {
     if (settled) return;
     settled = true;
+    if (doneWaitTimer) {
+      clearTimeout(doneWaitTimer);
+      doneWaitTimer = null;
+    }
     await cleanupWorker();
     await wakeLock.release(`recv-${fileId}`).catch(() => {});
     rejectPromise(err);
   };
+
+  const isHexSha256 = (val?: string): val is string => Boolean(val && /^[0-9a-f]{64}$/i.test(val));
 
   const tryFinalize = async () => {
     if (settled) return;
     const allBytesReceived = meta.size === 0 ? senderMarkedDone || chunksReceived >= 1 : bytesReceived >= meta.size;
     if (!allBytesReceived) return;
 
+    // For large files using deferred streaming SHA-256, wait briefly for file-done to carry the final digest.
+    if (meta.sha256 === 'stream-deferred' && !senderMarkedDone) {
+      if (!doneWaitTimer) {
+        doneWaitTimer = setTimeout(() => {
+          doneWaitTimer = null;
+          senderMarkedDone = true;
+          void tryFinalize();
+        }, 12_000);
+      }
+      return;
+    }
+    if (doneWaitTimer) {
+      clearTimeout(doneWaitTimer);
+      doneWaitTimer = null;
+    }
+
+    const expectedSha256 = isHexSha256(doneSha256)
+      ? doneSha256.toLowerCase()
+      : isHexSha256(meta.sha256)
+        ? meta.sha256.toLowerCase()
+        : '';
+
     settled = true;
     try {
       let resultBlob: Blob | File;
       let isDirectDiskSave = false;
       let cleanupFn: (() => Promise<void>) | undefined;
+      let workerComputedSha256: string | undefined;
 
       if (opfsState === 'ready' && worker) {
         const w = worker;
-        const opfsFile = await new Promise<File>((res, rej) => {
+        const opfsResult = await new Promise<{ file: File; sha256?: string }>((res, rej) => {
           let settledFinalize = false;
           const cleanupFinalizeListeners = () => {
             clearTimeout(finalizeTimer);
@@ -706,12 +757,18 @@ export function createFileReceiveSession(
             w.removeEventListener('error', onWorkerFinalizeError);
           };
           const onWorkerFinalized = (ev: MessageEvent) => {
-            const msg = ev.data as { type?: string; transferId?: number; file?: File; error?: string };
+            const msg = ev.data as {
+              type?: string;
+              transferId?: number;
+              file?: File;
+              sha256?: string;
+              error?: string;
+            };
             if (!msg || msg.transferId !== transferId) return;
             if (msg.type === 'finalized' && msg.file) {
               settledFinalize = true;
               cleanupFinalizeListeners();
-              res(msg.file);
+              res({ file: msg.file, sha256: msg.sha256 });
             } else if (msg.type === 'error') {
               settledFinalize = true;
               cleanupFinalizeListeners();
@@ -730,14 +787,15 @@ export function createFileReceiveSession(
             settledFinalize = true;
             cleanupFinalizeListeners();
             rej(new Error('OPFS finalize timed out'));
-          }, 15_000);
+          }, 120_000);
           w.addEventListener('message', onWorkerFinalized);
           w.addEventListener('error', onWorkerFinalizeError);
-          w.postMessage({ type: 'finalize', transferId });
+          w.postMessage({ type: 'finalize', transferId, verifySha256: Boolean(expectedSha256) });
         });
         const mimeType = inferMimeType(meta.name);
         // Zero-copy slice preserves OPFS file backing while attaching the real MIME type for OS/mobile Save.
-        resultBlob = mimeType ? opfsFile.slice(0, opfsFile.size, mimeType) : opfsFile;
+        resultBlob = mimeType ? opfsResult.file.slice(0, opfsResult.file.size, mimeType) : opfsResult.file;
+        workerComputedSha256 = opfsResult.sha256;
         // OPFS is origin-private sandbox storage, not a user-visible disk path; user still needs Save/Download.
         isDirectDiskSave = false;
         cleanupFn = cleanupWorker;
@@ -753,27 +811,28 @@ export function createFileReceiveSession(
       }
 
       let verified = resultBlob.size === meta.size;
-      let actualSha256 = meta.sha256;
+      let actualSha256 = expectedSha256 || meta.sha256;
 
-      if (
-        verified &&
-        meta.size <= STREAM_VERIFY_THRESHOLD &&
-        meta.sha256 &&
-        !meta.sha256.startsWith('stream-')
-      ) {
+      if (verified && expectedSha256) {
         try {
-          const buf = await resultBlob.arrayBuffer();
-          actualSha256 = await computeSHA256(buf);
-          verified = actualSha256 === meta.sha256;
+          if (workerComputedSha256) {
+            actualSha256 = workerComputedSha256.toLowerCase();
+          } else if (meta.size <= STREAM_VERIFY_THRESHOLD) {
+            const buf = await resultBlob.arrayBuffer();
+            actualSha256 = await computeSHA256(buf);
+          } else {
+            actualSha256 = await computeBlobSHA256Streaming(resultBlob);
+          }
+          verified = actualSha256 === expectedSha256;
         } catch {
-          verified = resultBlob.size === meta.size;
+          verified = false;
         }
       }
 
       if (!verified) {
         if (cleanupFn) await cleanupFn().catch(() => {});
         throw new Error(
-          `Integrity check failed for ${meta.name} (expected ${meta.size}, got ${resultBlob.size})`,
+          `Integrity check failed for ${meta.name} (expected ${expectedSha256 ? 'matching SHA-256' : meta.size}, got ${expectedSha256 ? 'mismatched digest' : resultBlob.size})`,
         );
       }
 
@@ -801,7 +860,14 @@ export function createFileReceiveSession(
 
   const writePayloadToMemory = (buffer: ArrayBuffer, byteOffset: number, payloadLength: number) => {
     const dest = allocateMemoryBuffer();
-    if (byteOffset < 0 || byteOffset + payloadLength > dest.length) return;
+    if (
+      byteOffset < 0 ||
+      payloadLength < 0 ||
+      byteOffset + payloadLength > dest.length ||
+      buffer.byteLength < HEADER_SIZE + payloadLength
+    ) {
+      return;
+    }
     const payload = new Uint8Array(buffer, HEADER_SIZE, payloadLength);
     dest.set(payload, byteOffset);
   };
@@ -878,6 +944,7 @@ export function createFileReceiveSession(
       type: 'init',
       transferId,
       tempName: `pp-rx-${transferId}-${Date.now()}.part`,
+      maxSize: meta.size,
     });
   }
 
@@ -889,8 +956,21 @@ export function createFileReceiveSession(
 
   const pushBinaryBuffer = (buffer: ArrayBuffer, byteOffset: number, payloadLength: number) => {
     if (settled || controller.isCancelled()) return;
-    if (byteOffset < 0 || payloadLength < 0 || byteOffset + payloadLength > meta.size) {
+    if (
+      !Number.isSafeInteger(byteOffset) ||
+      !Number.isSafeInteger(payloadLength) ||
+      byteOffset < 0 ||
+      payloadLength < 0 ||
+      byteOffset + payloadLength > meta.size ||
+      buffer.byteLength < HEADER_SIZE + payloadLength
+    ) {
       return;
+    }
+    // Enforce exact chunk alignment and length so overlapping frames cannot double-count bytesReceived.
+    if (chunkSize > 0) {
+      if (byteOffset % chunkSize !== 0) return;
+      const expectedLength = meta.size === 0 ? 0 : Math.min(chunkSize, meta.size - byteOffset);
+      if (payloadLength !== expectedLength) return;
     }
 
     const idx = chunkSize > 0 ? Math.floor(byteOffset / chunkSize) : 0;
@@ -953,8 +1033,15 @@ export function createFileReceiveSession(
     }
   };
 
-  const markFileDone = (_done?: FileDoneMessage) => {
+  const markFileDone = (done?: FileDoneMessage) => {
     senderMarkedDone = true;
+    if (done?.sha256 && isHexSha256(done.sha256)) {
+      doneSha256 = done.sha256;
+    }
+    if (doneWaitTimer) {
+      clearTimeout(doneWaitTimer);
+      doneWaitTimer = null;
+    }
     if (opfsState !== 'pending') {
       void tryFinalize();
     }
@@ -996,8 +1083,18 @@ export function registerIncomingFileReceiver(
     number,
     Array<{ buffer: ArrayBuffer; byteOffset: number; payloadLength: number }>
   >();
+  let globalPendingBytes = 0;
   const droppedFrameTransfers = new Set<number>();
   const endedTransferIds = new Set<number>();
+
+  const releasePendingForTransfer = (transferId: number) => {
+    const queued = pendingFramesByTransferId.get(transferId);
+    if (!queued) return;
+    for (const f of queued) {
+      globalPendingBytes = Math.max(0, globalPendingBytes - f.buffer.byteLength);
+    }
+    pendingFramesByTransferId.delete(transferId);
+  };
 
   const markTransferEnded = (transferId: number) => {
     endedTransferIds.add(transferId);
@@ -1005,7 +1102,7 @@ export function registerIncomingFileReceiver(
       const oldest = endedTransferIds.values().next().value;
       if (oldest !== undefined) endedTransferIds.delete(oldest);
     }
-    pendingFramesByTransferId.delete(transferId);
+    releasePendingForTransfer(transferId);
     droppedFrameTransfers.delete(transferId);
   };
 
@@ -1040,7 +1137,7 @@ export function registerIncomingFileReceiver(
       const transferId = meta.transferId ?? meta.fileIdHash ?? 0;
       if (droppedFrameTransfers.has(transferId)) {
         droppedFrameTransfers.delete(transferId);
-        pendingFramesByTransferId.delete(transferId);
+        releasePendingForTransfer(transferId);
         callbacks.onError?.(
           meta.fileId || `tx-${transferId}`,
           new Error('Transfer buffer overflowed before metadata arrived; please retry.'),
@@ -1115,7 +1212,7 @@ export function registerIncomingFileReceiver(
       // Flush any binary frames that raced ahead of file-meta
       const queued = pendingFramesByTransferId.get(transferId);
       if (queued && queued.length > 0) {
-        pendingFramesByTransferId.delete(transferId);
+        releasePendingForTransfer(transferId);
         for (const frame of queued) {
           session.pushBinaryBuffer(frame.buffer, frame.byteOffset, frame.payloadLength);
         }
@@ -1156,11 +1253,15 @@ export function registerIncomingFileReceiver(
         queued = [];
         pendingFramesByTransferId.set(header.transferId, queued);
       }
-      if (queued.length >= MAX_PENDING_FRAMES_PER_TRANSFER) {
+      if (
+        queued.length >= MAX_PENDING_FRAMES_PER_TRANSFER ||
+        globalPendingBytes + buffer.byteLength > MAX_GLOBAL_PRE_META_BYTES
+      ) {
         droppedFrameTransfers.add(header.transferId);
-        pendingFramesByTransferId.delete(header.transferId);
+        releasePendingForTransfer(header.transferId);
         return;
       }
+      globalPendingBytes += buffer.byteLength;
       queued.push({
         buffer,
         byteOffset: header.byteOffset,
@@ -1178,6 +1279,7 @@ export function registerIncomingFileReceiver(
     controlChannel.removeEventListener('message', handleControlMessage);
     binaryChannel.removeEventListener('message', handleBinaryMessage);
     pendingFramesByTransferId.clear();
+    globalPendingBytes = 0;
     for (const session of sessionsByTransferId.values()) {
       void session.abort('Connection closed').catch(() => {});
     }

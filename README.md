@@ -1,4 +1,4 @@
-# PinnPointt v1.0.2
+# PinnPointt v1.1.0
 
 **Zero-Login Encrypted Device Bridge** — move files, live clipboard snippets, encrypted notes, and in-memory document previews directly between devices in a browser with no accounts and no cloud storage.
 

@@ -9,6 +9,7 @@ declare const process: { exit: (code: number) => void } | undefined;
 import { EXP_TABLE, LOG_TABLE, gfMul, gfPow, gfAdd } from './GaloisField';
 import { computeECBytes } from './ReedSolomon';
 import { QREngine } from './QREngine';
+import jsQR from 'jsqr';
 
 let passed = 0;
 let failed = 0;
@@ -93,6 +94,40 @@ assert(urlMatrix[urlMatrix.length - 1][0] === true, 'Bottom-left finder exists f
 const longUrl = 'https://pinnpointt.onrender.com/app?room=ABC123&referrer=qrcode_mobile_camera_autojoin_test_payload';
 const longMatrix = engine.encode(longUrl);
 assert(longMatrix.length >= 41, 'Long URL matrix scales up cleanly without throwing');
+
+// --- Real decoder round-trip verification via jsQR (catches RS/GF bugs!) ---
+function decodeMatrixWithJsQr(mat: boolean[][], modSize = 4, quietZone = 4): string | null {
+  const side = (mat.length + quietZone * 2) * modSize;
+  const rgba = new Uint8ClampedArray(side * side * 4).fill(255);
+  for (let r = 0; r < mat.length; r++) {
+    for (let c = 0; c < mat.length; c++) {
+      if (!mat[r][c]) continue;
+      for (let dy = 0; dy < modSize; dy++) {
+        for (let dx = 0; dx < modSize; dx++) {
+          const off = (((r + quietZone) * modSize + dy) * side + ((c + quietZone) * modSize + dx)) * 4;
+          rgba[off] = 0;
+          rgba[off + 1] = 0;
+          rgba[off + 2] = 0;
+        }
+      }
+    }
+  }
+  return jsQR(rgba, side, side)?.data ?? null;
+}
+
+assert(decodeMatrixWithJsQr(matrix) === 'HELLO', 'jsQR decodes HELLO (V2-M)');
+assert(decodeMatrixWithJsQr(urlMatrix) === testUrl, 'jsQR decodes room deep-link URL');
+assert(decodeMatrixWithJsQr(longMatrix) === longUrl, 'jsQR decodes long URL (V6+)');
+const secretUrl = 'https://pinnpointt.app/app?room=ABC234#k=AbCdEfGhIjKlMnOpQrStUv';
+assert(decodeMatrixWithJsQr(engine.encode(secretUrl)) === secretUrl, 'jsQR decodes #k= invite secret URL');
+// Multi-block unequal ECC interleaving (Versions 8, 9, 10 at ECC-M)
+for (const len of [123, 152, 180, 210]) {
+  const payload = 'Q'.repeat(len);
+  assert(decodeMatrixWithJsQr(engine.encode(payload)) === payload, `jsQR decodes length ${len} (multi-block unequal ECC)`);
+}
+// 4-byte UTF-8 emoji round-trip
+const emojiPayload = '🚀🔐 PinnPointt';
+assert(decodeMatrixWithJsQr(engine.encode(emojiPayload)) === emojiPayload, 'jsQR decodes 4-byte UTF-8 emoji payload');
 
 // Print ASCII representation
 console.log('\nQR Code for "HELLO" (V2-M):');

@@ -63,14 +63,21 @@ export type TransferControlMessage =
 export function isTransferControlMessage(msg: unknown): msg is TransferControlMessage {
   if (!msg || typeof msg !== 'object') return false;
   const m = msg as Record<string, unknown>;
-  return (
-    typeof m.type === 'string' &&
-    typeof m.fileId === 'string' &&
-    (m.type === 'TRANSFER_PAUSE' ||
-      m.type === 'TRANSFER_RESUME_REQ' ||
-      m.type === 'TRANSFER_RESUME_SYNC' ||
-      m.type === 'TRANSFER_CANCEL')
-  );
+  if (typeof m.type !== 'string' || typeof m.fileId !== 'string' || m.fileId.length === 0 || m.fileId.length > 160) {
+    return false;
+  }
+  switch (m.type) {
+    case 'TRANSFER_PAUSE':
+      return m.pausedBy === 'sender' || m.pausedBy === 'receiver';
+    case 'TRANSFER_RESUME_REQ':
+      return m.requestedBy === 'sender' || m.requestedBy === 'receiver';
+    case 'TRANSFER_RESUME_SYNC':
+      return typeof m.nextChunkIndex === 'number' && Number.isSafeInteger(m.nextChunkIndex) && m.nextChunkIndex >= 0;
+    case 'TRANSFER_CANCEL':
+      return m.cancelledBy === 'sender' || m.cancelledBy === 'receiver';
+    default:
+      return false;
+  }
 }
 
 export type StateChangeCallback = (
@@ -245,7 +252,9 @@ export class TransferController {
   }
 
   handleResumeSync(nextChunkIndex: number): void {
-    this.nextResumeChunkIndex = nextChunkIndex;
+    if (!Number.isSafeInteger(nextChunkIndex) || nextChunkIndex < 0) return;
+    const clamped = this.totalChunks > 0 ? Math.min(nextChunkIndex, this.totalChunks) : nextChunkIndex;
+    this.nextResumeChunkIndex = clamped;
     this.transition('transferring');
     this.unblockWaiters();
   }

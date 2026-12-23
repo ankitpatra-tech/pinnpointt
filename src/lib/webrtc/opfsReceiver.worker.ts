@@ -6,10 +6,13 @@
  * without blocking the main UI thread or DataChannel event loop.
  */
 
+import { computeBlobSHA256Streaming } from '../sha256Stream';
+
 interface WorkerInitMsg {
   type: 'init';
   transferId: number;
   tempName: string;
+  maxSize?: number;
 }
 
 interface WorkerChunkMsg {
@@ -23,6 +26,7 @@ interface WorkerChunkMsg {
 interface WorkerFinalizeMsg {
   type: 'finalize';
   transferId: number;
+  verifySha256?: boolean;
 }
 
 interface WorkerCleanupMsg {
@@ -41,6 +45,7 @@ interface ActiveOpfsEntry {
   fileHandle: FileSystemFileHandle;
   syncHandle: FileSystemSyncAccessHandle;
   tempName: string;
+  maxSize?: number;
 }
 
 interface PendingChunk {
@@ -61,6 +66,16 @@ function writeChunkSync(
   payloadLength: number,
   buffer: ArrayBuffer,
 ): void {
+  if (
+    !Number.isSafeInteger(byteOffset) ||
+    !Number.isSafeInteger(payloadLength) ||
+    byteOffset < 0 ||
+    payloadLength < 0 ||
+    buffer.byteLength < HEADER_SIZE + payloadLength ||
+    (entry.maxSize !== undefined && byteOffset + payloadLength > entry.maxSize)
+  ) {
+    throw new Error('Invalid OPFS chunk bounds');
+  }
   const payload = new Uint8Array(buffer, HEADER_SIZE, payloadLength);
   entry.syncHandle.write(payload, { at: byteOffset });
 }
@@ -85,7 +100,11 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMsg>) => {
       }
 
       const syncHandle = await createSync.call(fileHandle);
-      const entry: ActiveOpfsEntry = { root, fileHandle, syncHandle, tempName };
+      const maxSize =
+        typeof msg.maxSize === 'number' && Number.isSafeInteger(msg.maxSize) && msg.maxSize >= 0
+          ? msg.maxSize
+          : undefined;
+      const entry: ActiveOpfsEntry = { root, fileHandle, syncHandle, tempName, maxSize };
       entries.set(transferId, entry);
 
       // Flush any chunks buffered while init was awaiting
@@ -150,7 +169,11 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMsg>) => {
       entry.syncHandle.flush();
       entry.syncHandle.close();
       const file = await entry.fileHandle.getFile();
-      self.postMessage({ type: 'finalized', transferId, file });
+      let sha256: string | undefined;
+      if (msg.verifySha256) {
+        sha256 = await computeBlobSHA256Streaming(file);
+      }
+      self.postMessage({ type: 'finalized', transferId, file, sha256 });
     } catch (err) {
       self.postMessage({
         type: 'error',

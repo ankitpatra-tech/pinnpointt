@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, useScroll, useTransform } from 'framer-motion';
+import { motion, useInView, useScroll, useTransform } from 'framer-motion';
 import { Check, Cloud, Copy, Film, Link2, Lock, Wifi } from 'lucide-react';
 import type { PerformanceTier } from '../../hooks/usePerformanceTier';
 import { EditorialHeading } from './EditorialHeading';
@@ -109,6 +109,7 @@ const Crystal4KMiniScene: React.FC<{ animateLoop: boolean }> = ({ animateLoop })
 
 export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) => {
   const sectionRef = useRef<HTMLElement>(null);
+  const isInView = useInView(sectionRef, { amount: 0.1 });
   const [copiedLink, setCopiedLink] = useState(false);
   const [showTyping, setShowTyping] = useState(false);
 
@@ -135,7 +136,6 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
   }, [tier]);
 
   const handleCopy = () => {
-    navigator.clipboard?.writeText('https://maps.link/dinner').catch(() => {});
     setCopiedLink(true);
     window.setTimeout(() => setCopiedLink(false), 1500);
   };
@@ -218,7 +218,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                       >
                         {msg.text}
                       </motion.div>
-                      {msg.id === 'u2' && <PotatoVideoMiniScene animateLoop={tier === 'full'} />}
+                      {msg.id === 'u2' && <PotatoVideoMiniScene animateLoop={tier === 'full' && isInView} />}
                     </React.Fragment>
                   );
                 })}
@@ -262,7 +262,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                       Opened PinnPointt, scan this code real quick 👀
                     </motion.div>
 
-                    <Crystal4KMiniScene animateLoop={tier === 'full'} />
+                    <Crystal4KMiniScene animateLoop={tier === 'full' && isInView} />
 
                     {showTyping && (
                       <div className="self-start inline-flex items-center gap-1 bg-[#F3F2EE] dark:bg-[#1E2028] rounded-full px-3.5 py-2">
@@ -318,7 +318,7 @@ export const ComparisonSection: React.FC<ComparisonSectionProps> = ({ tier }) =>
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-[#E8E6DF] dark:border-white/10 flex items-center justify-between gap-2 text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA]">
-                  <span>Private browser chat + unlimited files. Gone when you close the tab.</span>
+                  <span>Private browser chat + direct files. Gone when you close the tab.</span>
                   <Lock size={14} className="text-[#52555C] dark:text-[#A1A3AA] shrink-0" aria-hidden="true" />
                 </div>
               </div>

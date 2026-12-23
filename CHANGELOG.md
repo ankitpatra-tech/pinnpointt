@@ -1,23 +1,32 @@
 # Changelog
 
-All notable changes to PinnPointt are documented in this file.
+All notable changes to PinnPointt, explained in simple words.
 
-## v1.0.2 - Security Audit Hardening, Server Stability & Streaming Fixes
+## v1.1.0 - Safer Connections, Better QR Codes & Smarter File Checks
 
-- **Signaling Server & Rate-Limit Hardening:** Fixed a duplicate `ipHash` declaration in `server/signaling.ts`, added `tsconfig.server.json` to `npm run typecheck`, dispensed TURN credentials only after a second peer joins, added server-side `relay-packet` rate/session quotas, added Contact webhook timeouts (`AbortSignal.timeout`) and `allowed_mentions` guards, and switched IP throttling to trusted-proxy parsing (`TRUST_PROXY`) + keyed HMAC-SHA256 hashing (`server/clientIp.ts`).
-- **WebRTC & Relay Cryptography:** Bound built-in E2E WebSocket relay keys with `ECDH -> HKDF(SHA-256)` per room code, enabled room-password encryption and 1:1 peer locking on serverless Nostr fallback (`trystero/nostr`), and enabled graceful WS relay fallback when custom TURN relays fail after ICE retries.
-- **Zero-Stall Streaming & OPFS Cleanup:** Added `file-meta-ack` synchronization and 512-frame pre-meta buffering to prevent unordered `file` channel frames from dropping ahead of `file-meta`, added startup cleanup of orphaned OPFS `.part`/`.tmp` files (`cleanupOrphanedOpfsTempFiles`), and extended ObjectURL revocation to 120s for >50 MB OPFS downloads.
-- **Strict CSP, Input Bounds & Accessibility:** Extracted inline theme bootstrap into `public/theme-init.js` and removed `'unsafe-inline'` from `script-src` CSP in `server/signaling.ts` and `vercel.json`, added `COOP`/`CORP`/`HSTS` headers, added receiver-side 3 MB public relay enforcement and chat/username sanitization, expanded JPEG APP metadata stripping with malformed-segment guards, and added shared modal focus trapping (`src/ui/modalFocus.ts`).
+- **QR Codes Fixed:** Fixed a bug that made generated QR codes hard or impossible to scan, especially for longer room links and emojis. QR codes also resize cleanly on small phone screens.
+- **Safer Invite Links & Safety Codes:** QR codes and copied room links now carry a private key that stays in your browser and never passes through our server. Both screens also show a matching 6-digit safety code so you can double-check your connection.
+- **Stronger Privacy on Relayed Connections:** When devices connect through the backup relay, messages use separate send/receive locks and block replayed or tampered data. Entering a 6-character code manually also keeps working during backup-mode outages.
+- **Better Large File Verification:** Large files over 32 MB are now checked piece by piece right inside your browser to confirm they arrived intact without slowing down your device or using extra memory.
+- **Safer Downloads & "Save All" Fix:** Fixed a bug where clicking "Save all" could also download flagged files. Added warnings for more risky file types (like shortcuts, macros, and HTML/SVG files), caught disguised filenames with trailing dots or hidden characters, and protected Windows reserved names.
+- **More Reliable Photo Privacy & Sending:** Fixed edge cases when cleaning hidden location/camera info from JPEGs, blocked oversized image dimensions that could crash a tab, and showed a clear alert if photo cleaning fails.
+- **Server & Contact Form Fixes:** Fixed a bug where long feedback messages failed to send, kept rate limits strict against spoofed requests, tightened allowed origins, and made the server run as a safer non-root user.
+- **Website Accessibility & Honest Copy:** Improved keyboard navigation, screen-reader labels, color contrast on the founder banner, reduced-motion handling, and clearer integrity labels (`Integrity verified` / `Size verified`).
 
-## v1.0.1 - Video Save Fix, Transfer Reliability & Security Hardening
+## v1.0.2 - Stability & Speed Polish
 
-- **Large Video & Media Save Fix:** Fixed large videos over 50 MB appearing as saved before download completed, preserving Save buttons and proper media MIME types.
-- **Folder Drops, Queuing & Relay Polish:** Added recursive folder drop support, automatic mid-transfer file queuing, cleaner pause/resume recovery, and accurate custom relay vs. direct badges.
-- **Mobile Layout, Accessibility & PWA Fixes:** Fixed mobile room scrolling, keyboard modal focus, QR camera cleanup, offline service worker caching, and navigation guards during active transfers.
-- **Security & Safety Hardening:** Added spoofed filename detection and sanitization, incoming transfer size bounds, safe preview URLs, server rate limiting, and tightened browser security headers.
+- **Smoother Connections:** Made pairing more reliable when switching networks or connecting across restricted Wi-Fi.
+- **Cleaner Large File Handling:** Fixed cases where fast bursts of data could drop before file details arrived, and cleaned up leftover temporary browser files automatically on startup.
+- **Stricter Limits & Safety:** Enforced the 3 MB public relay file cap on both ends, cleaned up display names and chat messages, and tightened browser safety rules.
 
-## v1.0.0 - Community Open-Source Edition
+## v1.0.1 - Video Save Fix & Everyday Improvements
 
-- **Smart Direct vs. Relayed Detection:** Added active ICE candidate pair inspection for uncapped direct transfers and a 3 MB public relay guard.
-- **Bring-Your-Own-Relay (Settings):** Added browser-local custom TURN / Metered Open Relay configuration.
-- **Open-Source Release:** Published under the MIT License with multi-stage Docker self-hosting.
+- **Large Video Save Fix:** Fixed videos over 50 MB looking saved before they were actually downloaded. Finished files now keep a clear Save button and the right file type.
+- **Folder Drops & Queuing:** Added folder drag-and-drop, automatic queuing while another file is sending, and smoother pause/resume.
+- **Mobile & Offline Polish:** Fixed mobile room scrolling, keyboard navigation inside popups, QR camera cleanup, and warnings before accidentally closing a tab mid-transfer.
+
+## v1.0.0 - Free Open-Source Release
+
+- **Direct vs. Relayed Detection:** Direct Wi-Fi and hotspot transfers run with no file size limit, while public relayed transfers allow chat, clipboard sync, and files up to 3 MB for free.
+- **Custom Relay Option:** Added Settings where you can paste your own free relay credentials to lift the 3 MB relayed file cap.
+- **Open Source:** Released under the MIT License with easy Docker self-hosting.

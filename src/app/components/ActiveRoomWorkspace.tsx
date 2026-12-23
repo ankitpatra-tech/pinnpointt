@@ -877,8 +877,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
                                   {item.isMine
                                     ? 'Delivered'
                                     : item.fileSize > 32 * 1024 * 1024
-                                      ? 'Verified intact'
-                                      : 'Verified safe'}
+                                      ? 'Size verified'
+                                      : 'Integrity verified'}
                                 </span>
                               </span>
 

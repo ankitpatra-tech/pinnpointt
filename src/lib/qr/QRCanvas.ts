@@ -51,7 +51,9 @@ export class QRCanvas {
     this.canvas.width = physicalSize;
     this.canvas.height = physicalSize;
     this.canvas.style.width = `${cssSize}px`;
-    this.canvas.style.height = `${cssSize}px`;
+    this.canvas.style.maxWidth = '100%';
+    this.canvas.style.height = 'auto';
+    this.canvas.style.aspectRatio = '1 / 1';
 
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {

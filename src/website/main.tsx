@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, MotionConfig, motion, useScroll } from 'framer-motion';
 import { Menu, Moon, Sun, X } from 'lucide-react';
@@ -26,11 +26,15 @@ const FaqFounderFooter = lazy(() =>
   import('./components/FaqFounderFooter').then((m) => ({ default: m.FaqFounderFooter })),
 );
 
-// Preserve direct ?room=XXXX deep-link redirect behavior
+// Preserve direct ?room=XXXXXX (and optional #k=<secret> fragment) deep-link redirect behavior
 const searchParams = new URLSearchParams(window.location.search);
 const incomingRoom = searchParams.get('room');
-if (incomingRoom && /^[A-Za-z0-9]{4,8}$/.test(incomingRoom.replace(/\s+/g, ''))) {
-  window.location.replace(`/app?room=${encodeURIComponent(incomingRoom.replace(/\s+/g, '').toUpperCase())}`);
+const cleanIncomingRoom = incomingRoom ? incomingRoom.replace(/\s+/g, '').toUpperCase() : '';
+if (cleanIncomingRoom && /^[A-Z0-9]{6,8}$/.test(cleanIncomingRoom)) {
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const rawSecret = hashParams.get('k')?.trim() || '';
+  const hashSuffix = /^[A-Za-z0-9_-]{16,64}$/.test(rawSecret) ? `#k=${rawSecret}` : '';
+  window.location.replace(`/app?room=${encodeURIComponent(cleanIncomingRoom)}${hashSuffix}`);
 }
 
 const NAV_ITEMS = [
@@ -47,6 +51,15 @@ const WebsiteShell: React.FC = () => {
   const [wipingToApp, setWipingToApp] = useState(false);
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const [logoHovered, setLogoHovered] = useState(false);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
 
   const navigateToApp = (e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
@@ -114,6 +127,14 @@ const WebsiteShell: React.FC = () => {
         transition={{ duration: tier === 'full' ? 0.28 : 0.14, ease: [0.22, 1, 0.36, 1] }}
       >
 
+      {/* Skip to main content link for keyboard users */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[10000] focus:rounded-full focus:bg-[#111214] focus:text-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:outline-none focus:ring-2 focus:ring-[#FF4F00]"
+      >
+        Skip to main content
+      </a>
+
       {/* Sticky Editorial Glass Navbar */}
       <header className="sticky top-0 z-50 backdrop-blur-md bg-white/85 dark:bg-[#0E0F12]/85 border-b border-[#E8E6DF] dark:border-white/10">
         {tier === 'full' && (
@@ -151,7 +172,7 @@ const WebsiteShell: React.FC = () => {
                   href={href}
                   onMouseEnter={() => setHoveredNav(href)}
                   whileTap={{ scale: 0.96 }}
-                  className="relative px-4 py-1.5 rounded-full text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors"
+                  className="relative px-4 py-1.5 rounded-full text-[14px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] no-underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                 >
                   {isHovered && tier === 'full' && (
                     <motion.span
@@ -222,7 +243,7 @@ const WebsiteShell: React.FC = () => {
               onClick={() => setDrawerOpen((o) => !o)}
               aria-label="Toggle navigation menu"
               aria-expanded={drawerOpen}
-              className="nav-mobile-toggle md:hidden w-9 h-9 rounded-xl bg-white dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer"
+              className="nav-mobile-toggle md:hidden w-9 h-9 rounded-xl bg-white dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
             >
               {drawerOpen ? <X size={17} /> : <Menu size={17} />}
             </button>
@@ -270,7 +291,7 @@ const WebsiteShell: React.FC = () => {
         </AnimatePresence>
       </header>
 
-      <main className="overflow-x-hidden">
+      <main id="main-content" className="overflow-x-hidden">
         <HeroStage tier={tier} onStartSharing={navigateToApp} />
         <MarqueeRibbon tier={tier} />
         <Suspense fallback={<div id="comparison" className="min-h-[420px]" aria-hidden="true" />}>

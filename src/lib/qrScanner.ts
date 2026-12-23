@@ -5,43 +5,77 @@
 
 import jsQR from 'jsqr';
 
-export function extractRoomCode(raw: string): string | null {
+export interface RoomInvite {
+  code: string;
+  secret?: string;
+}
+
+const INVITE_SECRET_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * Extracts both the room code and optional out-of-band #k= invite secret from
+ * a QR payload, invite URL, or raw room code string.
+ */
+export function extractRoomInvite(raw: string): RoomInvite | null {
   if (!raw) return null;
   const str = raw.trim();
 
-  // 1. Direct URL check: URL with room query parameter
+  // Reject explicit dangerous/non-HTTP URI schemes immediately (no regex fallthrough).
+  const schemeMatch = str.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    const isInvitePrefix = scheme === 'room' || scheme === 'pin' || scheme === 'pinnpointt';
+    if (!isInvitePrefix && scheme !== 'http' && scheme !== 'https') {
+      return null;
+    }
+  }
+
+  // 1. Direct URL check: URL with room query parameter and optional #k= fragment secret
   try {
     const url = new URL(str, window.location.origin);
-    const roomParam = url.searchParams.get('room');
-    if (roomParam && /^[A-Za-z0-9]{4,8}$/.test(roomParam.trim())) {
-      return roomParam.trim().toUpperCase();
-    }
     const hash = url.hash.replace(/^#/, '');
     const hashParams = new URLSearchParams(hash);
+    const rawSecret = hashParams.get('k')?.trim() || '';
+    const secret = INVITE_SECRET_PATTERN.test(rawSecret) ? rawSecret : undefined;
+
+    const roomParam = url.searchParams.get('room');
+    if (roomParam && /^[A-Za-z0-9]{6,8}$/.test(roomParam.trim())) {
+      return { code: roomParam.trim().toUpperCase(), secret };
+    }
     const hashRoom = hashParams.get('room');
-    if (hashRoom && /^[A-Za-z0-9]{4,8}$/.test(hashRoom.trim())) {
-      return hashRoom.trim().toUpperCase();
+    if (hashRoom && /^[A-Za-z0-9]{6,8}$/.test(hashRoom.trim())) {
+      return { code: hashRoom.trim().toUpperCase(), secret };
     }
     const pathMatch = url.pathname.match(/\/([A-Za-z0-9]{6})$/);
-    if (pathMatch) return pathMatch[1].toUpperCase();
+    if (pathMatch) return { code: pathMatch[1].toUpperCase(), secret };
   } catch {
     // not a valid full URL
   }
 
-  // 2. Query param string like "room=ABC123" or "?room=ABC123"
-  const paramMatch = str.match(/[?&#]room=([A-Za-z0-9]{4,8})/i);
-  if (paramMatch) return paramMatch[1].toUpperCase();
+  // 2. Query param string like "room=ABC234#k=..."
+  const paramMatch = str.match(/[?&#]room=([A-Za-z0-9]{6,8})/i);
+  if (paramMatch) {
+    const secretMatch = str.match(/[#&]k=([A-Za-z0-9_-]{16,64})/i);
+    return {
+      code: paramMatch[1].toUpperCase(),
+      secret: secretMatch ? secretMatch[1] : undefined,
+    };
+  }
 
-  // 3. Prefix like "ROOM:ABC123" or "PIN:ABC123"
-  const prefixMatch = str.match(/^(?:ROOM|PIN|PINNPOINTT):?\s*([A-Za-z0-9]{4,8})$/i);
-  if (prefixMatch) return prefixMatch[1].toUpperCase();
+  // 3. Prefix like "ROOM:ABC234" or "PIN:ABC234"
+  const prefixMatch = str.match(/^(?:ROOM|PIN|PINNPOINTT):?\s*([A-Za-z0-9]{6,8})$/i);
+  if (prefixMatch) return { code: prefixMatch[1].toUpperCase() };
 
   // 4. Raw 6-character code
   if (/^[A-Za-z0-9]{6}$/.test(str)) {
-    return str.toUpperCase();
+    return { code: str.toUpperCase() };
   }
 
   return null;
+}
+
+export function extractRoomCode(raw: string): string | null {
+  return extractRoomInvite(raw)?.code ?? null;
 }
 
 export interface QRScannerSession {
@@ -50,7 +84,7 @@ export interface QRScannerSession {
 
 export async function startCameraQRScanner(
   videoEl: HTMLVideoElement,
-  onDetected: (code: string) => void,
+  onDetected: (code: string, secret?: string) => void,
   onError: (err: Error) => void,
   isAborted?: () => boolean,
 ): Promise<QRScannerSession> {
@@ -123,11 +157,11 @@ export async function startCameraQRScanner(
         }
 
         if (detectedRaw) {
-          const roomCode = extractRoomCode(detectedRaw);
-          if (roomCode) {
+          const invite = extractRoomInvite(detectedRaw);
+          if (invite) {
             isRunning = false;
             stop();
-            onDetected(roomCode);
+            onDetected(invite.code, invite.secret);
             return;
           }
         }

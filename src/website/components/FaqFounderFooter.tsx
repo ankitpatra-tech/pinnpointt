@@ -113,12 +113,14 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
               return (
                 <div key={item.q} className="border-b border-[#E8E6DF] dark:border-white/10">
                   <motion.button
+                    id={`faq-btn-${idx}`}
                     type="button"
                     whileHover={tier === 'full' ? { x: 4 } : undefined}
                     transition={{ duration: 0.16 }}
                     onClick={() => setOpenIndex(isOpen ? null : idx)}
                     aria-expanded={isOpen}
-                    className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-start bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214] dark:text-[#F5F4F0]"
+                    aria-controls={`faq-panel-${idx}`}
+                    className="w-full py-5 sm:py-6 flex items-center justify-between gap-4 text-start bg-transparent border-0 cursor-pointer text-[16px] sm:text-[17px] font-semibold text-[#111214] dark:text-[#F5F4F0] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
                   >
                     <span>{item.q}</span>
                     <motion.span
@@ -137,6 +139,9 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                   <AnimatePresence initial={false}>
                     {isOpen && (
                       <motion.div
+                        id={`faq-panel-${idx}`}
+                        role="region"
+                        aria-labelledby={`faq-btn-${idx}`}
                         initial={tier === 'full' ? { opacity: 0, y: -4 } : { opacity: 0 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={tier === 'full' ? { opacity: 0, y: -4 } : { opacity: 0 }}
@@ -160,7 +165,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
         <div className="max-w-[1440px] w-[94vw] mx-auto">
           <div
             data-testid="founder-stationery-card"
-            className="rotate-0 relative overflow-hidden bg-[#D65A28]/90 dark:bg-[#B94A1E]/85 backdrop-blur-md text-white border border-white/25 rounded-[2rem] p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-md"
+            className="rotate-0 relative overflow-hidden bg-[#C2410C]/95 dark:bg-[#B94A1E]/85 backdrop-blur-md text-white border border-white/25 rounded-[2rem] p-8 sm:p-10 lg:p-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start shadow-md"
           >
             {/* Left Column: Signal Motif + Serif Moment + Open a room CTA */}
             <div className="relative z-10 lg:col-span-5 flex flex-col items-start gap-6">
@@ -213,7 +218,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 PinnPointt connects your browsers directly. Your data travels straight from device to device at full local speed, completely skipping the cloud. There are no tracking scripts, no ads, and no hidden catches.
               </p>
               <p className="m-0">
-                PinnPointt v1.0.2 is free forever and released as MIT open-source software so anyone can inspect the code, self-host with one command, or add their own relay. Thank you for trying it out and sharing it with others.
+                PinnPointt v1.1.0 is free forever and released as MIT open-source software so anyone can inspect the code, self-host with one command, or add their own relay. Thank you for trying it out and sharing it with others.
               </p>
               <div className="wc-founder-signoff mt-4 pt-5 border-t border-white/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[14.5px] font-bold text-white">
                 <span>Ankit Patra, Founder of PinnPointt</span>
@@ -250,7 +255,7 @@ export const FaqFounderFooter: React.FC<FaqFounderFooterProps> = ({
                 type="button"
                 data-open-modal={tab}
                 onClick={() => onOpenModal(tab)}
-                className="bg-transparent border-0 p-0 text-[13.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer transition-colors"
+                className="bg-transparent border-0 p-0 text-[13.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
               >
                 {label}
               </button>

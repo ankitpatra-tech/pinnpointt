@@ -238,6 +238,7 @@ async function run() {
     let guestType = 'unknown';
     let hostConnected = false;
     let guestConnected = false;
+    const relayEventOrder: string[] = [];
 
     const hostAdapter: SignalingAdapter = {
       mode: 'websocket',
@@ -261,6 +262,10 @@ async function run() {
       {
         onConnected: () => {
           hostConnected = true;
+          relayEventOrder.push('connected');
+        },
+        onSafetyCode: () => {
+          relayEventOrder.push('sas');
         },
         onConnectionTypeChange: (t) => {
           hostType = t;
@@ -337,10 +342,56 @@ async function run() {
       receivedBytes.length === samplePayload.length && receivedBytes[4] === 255 && receivedBytes[6] === 7,
       'Expected exact binary payload over encrypted file relay channel',
     );
+    const hostSafety = hostPeer.getSafetyCode();
+    const guestSafety = guestPeer.getSafetyCode();
+    assert(
+      Boolean(hostSafety && /^\d{3} \d{3}$/.test(hostSafety) && hostSafety === guestSafety),
+      `Expected matching 6-digit relay safety codes, got host="${hostSafety}" guest="${guestSafety}"`,
+    );
+    assert(
+      relayEventOrder.indexOf('connected') >= 0 &&
+        relayEventOrder.indexOf('sas') > relayEventOrder.indexOf('connected'),
+      `Expected onSafetyCode to fire AFTER onConnected so chat reset never clears it (got ${JSON.stringify(relayEventOrder)})`,
+    );
+
+    // Security regression: verify relay rejects replayed, lane-swapped, and reflected packets.
+    let capturedPacket: SignalingMessage | null = null;
+    const origHostSend = hostAdapter.send;
+    hostAdapter.send = (m) => {
+      if (m.type === 'relay-packet') capturedPacket = m;
+      origHostSend(m);
+    };
+    let guestCtrlCount = 0;
+    let guestFileCount = 0;
+    let hostCtrlCount = 0;
+    guestCtrl.addEventListener('message', () => {
+      guestCtrlCount += 1;
+    });
+    guestFile.addEventListener('message', () => {
+      guestFileCount += 1;
+    });
+    hostCtrl.addEventListener('message', () => {
+      hostCtrlCount += 1;
+    });
+
+    hostCtrl.send(JSON.stringify({ type: 'chat-msg', text: 'once-only' }));
+    await new Promise((r) => setTimeout(r, 60));
+    assert(capturedPacket !== null && guestCtrlCount === 1, 'Legitimate message should arrive exactly once');
+    const pkt = capturedPacket!;
+    // 1. Replay exact packet -> must be dropped
+    guestOnMsg(pkt);
+    // 2. Swap lane label ('control' -> 'file') -> AAD mismatch must drop
+    guestOnMsg({ ...pkt, lane: 'file' });
+    // 3. Reflect back to sender -> directional key mismatch must drop
+    hostOnMsg(pkt);
+    await new Promise((r) => setTimeout(r, 60));
+    assert(guestCtrlCount === 1, `Replayed relay packet must be rejected (count=${guestCtrlCount})`);
+    assert(guestFileCount === 0, `Lane-swapped relay packet must be rejected (count=${guestFileCount})`);
+    assert(hostCtrlCount === 0, `Reflected relay packet must be rejected (count=${hostCtrlCount})`);
 
     hostPeer.close();
     guestPeer.close();
-    console.log('✓ Built-in E2E-encrypted WebSocket relay fallback (ECDH + AES-GCM) verified');
+    console.log('✓ Built-in E2E-encrypted WebSocket relay fallback (directional ECDH + AAD + replay guard + SAS) verified');
 
     // 5. Verify replacing an active stale RTCPeerConnection + DataChannels does not fire onDisconnected
     let disconnectCount = 0;
@@ -435,6 +486,67 @@ async function run() {
     peerA.close();
     peerB.close();
     console.log('✓ Stale WebRTC DataChannel close/error isolation & WS relay 3 MB guard verified');
+
+    // 6. Verify #fragment link secret binding AND downgrade-attack rejection
+    let sHostOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let sGuestOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let sHostConnected = false;
+    let sGuestConnected = false;
+    const sharedSecret = 'AbCdEfGhIjKlMnOpQrStUv';
+
+    const sHost = new PeerManager(
+      'ws://mock',
+      { onConnected: () => { sHostConnected = true; } },
+      { mode: 'websocket', connect: async () => {}, send: (m) => setTimeout(() => sGuestOnMsg?.(m), 5), close: () => {} },
+    );
+    const sGuest = new PeerManager(
+      'ws://mock',
+      { onConnected: () => { sGuestConnected = true; } },
+      { mode: 'websocket', connect: async () => {}, send: (m) => setTimeout(() => sHostOnMsg?.(m), 5), close: () => {} },
+    );
+    const sHostAny = sHost as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      activateWsRelayFallback: (g: number) => Promise<void>;
+    };
+    const sGuestAny = sGuest as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+    };
+
+    void sHost.createRoom('SEC001', sharedSecret);
+    void sGuest.joinRoom('SEC001', sharedSecret);
+    const sgH = sHostAny.sessionGeneration;
+    const sgG = sGuestAny.sessionGeneration;
+    sHostOnMsg = (m) => sHostAny.handleSignalingMessage(m, () => {}, () => {}, sgH);
+    sGuestOnMsg = (m) => sGuestAny.handleSignalingMessage(m, () => {}, () => {}, sgG);
+    await sHostAny.activateWsRelayFallback(sgH);
+    await new Promise((r) => setTimeout(r, 120));
+    assert(sHostConnected && sGuestConnected, 'Link-secret bound WS relay peers must connect');
+    assert(sHost.getSafetyCode() === sGuest.getSafetyCode(), 'Link-secret SAS codes must match');
+    sHost.close();
+    sGuest.close();
+
+    // Downgrade test: attacker strips linkSecretBound=true on host's relay-kex -> guest MUST abort!
+    let downgradeError = '';
+    const dGuest = new PeerManager(
+      'ws://mock',
+      { onError: (e) => { downgradeError = e.message; } },
+      { mode: 'websocket', connect: async () => {}, send: () => {}, close: () => {} },
+    );
+    const dGuestAny = dGuest as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+    };
+    void dGuest.joinRoom('SEC002', sharedSecret);
+    const dgG = dGuestAny.sessionGeneration;
+    const fakePk = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const fakeJwk = await crypto.subtle.exportKey('jwk', fakePk.publicKey);
+    dGuestAny.handleSignalingMessage({ type: 'relay-kex', publicKey: fakeJwk, linkSecretBound: false }, () => {}, () => {}, dgG);
+    await new Promise((r) => setTimeout(r, 80));
+    assert(downgradeError.toLowerCase().includes('secret mismatch'), `Expected downgrade error, got "${downgradeError}"`);
+    dGuest.close();
+    console.log('✓ Out-of-band #k= link secret binding & downgrade-attack rejection verified');
   }
 
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');

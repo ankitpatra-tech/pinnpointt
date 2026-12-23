@@ -31,13 +31,14 @@ const SettingsModal = lazy(() =>
 
 interface AppShellProps {
   initialRoomFromUrl: string | null;
+  initialSecretFromUrl?: string | null;
 }
 
-const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
+const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecretFromUrl = null }) => {
   const tier = usePerformanceTier();
   const reduceMotion = useReducedMotion();
   const { theme, toggleTheme } = useTheme();
-  const engine = usePinnPointtEngine(initialRoomFromUrl);
+  const engine = usePinnPointtEngine(initialRoomFromUrl, initialSecretFromUrl);
 
   const [logoHovered, setLogoHovered] = useState(false);
   const [copiedHeaderCode, setCopiedHeaderCode] = useState(false);
@@ -417,6 +418,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                   onStartScanner={engine.startScanner}
                   onStopScanner={engine.stopScanner}
                   extractRoomCode={engine.extractRoomCode}
+                  extractRoomInvite={engine.extractRoomInvite}
                   queuedFiles={engine.queuedFiles}
                   onRemoveQueuedFile={engine.removeQueuedFile}
                 />
@@ -427,7 +429,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
                   <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
                     <span className="footer-credit">Developed by Ankit Patra for the community</span>
                     <span aria-hidden="true">·</span>
-                    <span className="footer-version font-mono-data">v1.0.2</span>
+                    <span className="footer-version font-mono-data">v1.1.0</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4">
@@ -599,11 +601,11 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
   );
 };
 
-export const AppShell: React.FC<AppShellProps> = ({ initialRoomFromUrl }) => {
+export const AppShell: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecretFromUrl = null }) => {
   return (
     <ThemeProvider>
       <MotionConfig reducedMotion="user">
-        <AppContent initialRoomFromUrl={initialRoomFromUrl} />
+        <AppContent initialRoomFromUrl={initialRoomFromUrl} initialSecretFromUrl={initialSecretFromUrl} />
       </MotionConfig>
     </ThemeProvider>
   );

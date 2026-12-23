@@ -51,11 +51,24 @@ const HIGH_RISK_EXTENSIONS = new Set([
   '.sh',
   '.deb',
   '.rpm',
+  '.lnk',
+  '.dmg',
+  '.pkg',
+  '.app',
+  '.docm',
+  '.xlsm',
+  '.pptm',
+  '.dotm',
+  '.svg',
+  '.html',
+  '.htm',
+  '.scf',
+  '.url',
 ]);
 
 // Double extension obfuscation pattern (e.g. "invoice.pdf.exe", "report.docx.scr")
 const DOUBLE_EXTENSION_PATTERN =
-  /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|mp4|mp3|zip|txt)\.(exe|scr|bat|cmd|vbs|vbe|js|jse|wsf|wsh|ps1|apk|msi|pif|reg|hta|lnk|jar|sh|dmg|html?|svg)$/i;
+  /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|webp|mp4|mov|mp3|wav|zip|rar|7z|csv|txt)\.(exe|scr|bat|cmd|vbs|vbe|js|jse|wsf|wsh|ps1|apk|msi|pif|reg|hta|lnk|jar|sh|dmg|pkg|docm|xlsm|pptm|dotm|scf|url|html?|svg)$/i;
 
 // Compact client-side threat signature blocklist (SHA-256 lowercase hex)
 // Known generic malware test vectors (e.g. EICAR standard test payload)
@@ -70,18 +83,26 @@ const KNOWN_THREAT_HASHES = new Set([
  * Evaluates the safety profile of a file by name, size, and optional SHA-256 hash.
  */
 const BIDI_OVERRIDE_PATTERN = /[\u202A-\u202E\u2066-\u2069]/;
+const INVISIBLE_FORMAT_PATTERN = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const WINDOWS_RESERVED_PATTERN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 /**
- * Strips path traversal separators, ASCII control chars, BiDi overrides,
- * and leading dots/whitespace from an untrusted peer-supplied filename.
+ * Strips path traversal separators, ASCII control chars, invisible Unicode/BiDi
+ * overrides, leading dots, trailing dots/spaces, and guards Windows reserved names.
  */
 export function sanitizeFileName(name: string): string {
-  const cleaned = name
-    .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+  let cleaned = name
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(INVISIBLE_FORMAT_PATTERN, '')
     .replace(/[/\\]/g, '_')
     .trim()
-    .replace(/^\.+/, '');
-  return cleaned.length > 0 ? cleaned.slice(0, 255) : 'downloaded-file';
+    .replace(/^\.+/, '')
+    .replace(/[.\s]+$/, '');
+  if (!cleaned) return 'downloaded-file';
+  if (WINDOWS_RESERVED_PATTERN.test(cleaned)) {
+    cleaned = `_${cleaned}`;
+  }
+  return cleaned.slice(0, 255);
 }
 
 export function inspectFileSafety(
@@ -89,7 +110,12 @@ export function inspectFileSafety(
   _fileSize: number,
   sha256Hex?: string
 ): SafetyAssessment {
-  const normalizedName = fileName.trim().toLowerCase();
+  // Normalize away invisible format chars and Windows-stripped trailing dots/spaces before triage.
+  const normalizedName = fileName
+    .replace(INVISIBLE_FORMAT_PATTERN, '')
+    .trim()
+    .replace(/[.\s]+$/, '')
+    .toLowerCase();
   const lastDot = normalizedName.lastIndexOf('.');
   const ext = lastDot !== -1 ? normalizedName.slice(lastDot) : '';
   const hash = sha256Hex?.trim().toLowerCase();
@@ -150,7 +176,7 @@ export function inspectFileSafety(
   const hasRealDigest = Boolean(hash && /^[0-9a-f]{64}$/.test(hash));
   return {
     riskLevel: 'safe',
-    badgeLabel: 'Verified Safe',
+    badgeLabel: hasRealDigest ? 'Integrity Verified' : 'Size Verified',
     reason: hasRealDigest
       ? 'Standard document or media format. Bit-exact SHA-256 checksum verified.'
       : 'Standard document or media format. Byte size integrity verified.',

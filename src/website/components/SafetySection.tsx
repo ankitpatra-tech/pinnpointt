@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useInView } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -38,11 +38,11 @@ const SAMPLES: SafetySample[] = [
     fileName: 'Holiday-Album.pdf',
     size: '14.2 MB',
     dotColor: '#22A06B',
-    statusLabel: 'Verified safe',
+    statusLabel: 'Integrity verified',
     status: 'safe',
-    verdictTitle: 'Looks safe to save',
+    verdictTitle: 'No extension warning',
     reason:
-      'Standard PDF document sent directly between your devices with zero cloud stops and verified intact before saving.',
+      'Standard PDF document sent directly between your devices with zero cloud stops and checked byte-for-byte before saving.',
   },
   {
     id: 'double-ext',
@@ -60,11 +60,11 @@ const SAMPLES: SafetySample[] = [
     fileName: 'Project_Video.zip',
     size: '4.8 GB',
     dotColor: '#22A06B',
-    statusLabel: 'Verified intact',
+    statusLabel: 'Integrity verified',
     status: 'safe',
-    verdictTitle: 'Looks safe to save',
+    verdictTitle: 'No extension warning',
     reason:
-      'Large archive verified piece by piece right inside your browser before saving straight to your device disk.',
+      'Large archive streamed and verified piece by piece right inside your browser before saving to your device.',
   },
   {
     id: 'script',
@@ -123,6 +123,7 @@ const FileInspectionCard: React.FC<FileInspectionCardProps> = ({
     <motion.button
       type="button"
       data-sample={sample.id}
+      aria-pressed={isActive}
       onClick={onSelect}
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
@@ -134,7 +135,7 @@ const FileInspectionCard: React.FC<FileInspectionCardProps> = ({
       whileTap={{ scale: 0.96 }}
       transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
       style={tier === 'full' ? { transformPerspective: 800 } : undefined}
-      className={`sandbox-btn relative overflow-hidden text-start rounded-2xl p-4 sm:p-5 border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-5 ${
+      className={`sandbox-btn relative overflow-hidden text-start rounded-2xl p-4 sm:p-5 border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] ${
         isActive
           ? 'active bg-[#1D1F25] border-white/45 text-white'
           : 'bg-white/[0.03] border-white/10 text-[#A1A3AA] hover:border-white/30 hover:text-white'
@@ -169,7 +170,9 @@ const FileInspectionCard: React.FC<FileInspectionCardProps> = ({
 };
 
 export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
+  const sectionRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const isInView = useInView(sectionRef, { amount: 0.1 });
   const [lensPct, setLensPct] = useState(50);
   const [userInteractedLens, setUserInteractedLens] = useState(false);
   const [mobileEncrypted, setMobileEncrypted] = useState(true);
@@ -181,14 +184,14 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
   const activeSample = SAMPLES.find((s) => s.id === selectedId) ?? SAMPLES[0];
 
   useEffect(() => {
-    if (tier !== 'full' || userInteractedLens) return;
+    if (tier !== 'full' || userInteractedLens || !isInView) return;
     let frame = 0;
     const id = window.setInterval(() => {
       frame += 0.05;
       setLensPct(50 + Math.sin(frame) * 14);
     }, 45);
     return () => window.clearInterval(id);
-  }, [tier, userInteractedLens]);
+  }, [tier, userInteractedLens, isInView]);
 
   const handleTrackMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (tier !== 'full' || !trackRef.current) return;
@@ -197,6 +200,26 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
     const clamped = Math.max(20, Math.min(80, rawPct));
     setUserInteractedLens(true);
     setLensPct(clamped);
+  };
+
+  const handleTrackKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setUserInteractedLens(true);
+      setLensPct((p) => Math.max(20, p - 5));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setUserInteractedLens(true);
+      setLensPct((p) => Math.min(80, p + 5));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setUserInteractedLens(true);
+      setLensPct(20);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setUserInteractedLens(true);
+      setLensPct(80);
+    }
   };
 
   const handleSelectFile = (id: SampleId) => {
@@ -212,6 +235,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
 
   return (
     <section
+      ref={sectionRef}
       id="safety"
       className="bg-[#111214] dark:bg-[#08090B] dark:border-y dark:border-white/10 text-[#F5F4F0] py-20 sm:py-28"
     >
@@ -254,9 +278,16 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
 
           <div
             ref={trackRef}
+            role="slider"
+            tabIndex={0}
+            aria-label="Encryption privacy lens position"
+            aria-valuemin={20}
+            aria-valuemax={80}
+            aria-valuenow={Math.round(lensPct)}
             onPointerMove={handleTrackMove}
+            onKeyDown={handleTrackKeyDown}
             data-testid="xray-track"
-            className="relative py-12 border-t border-b border-white/12 select-none overflow-hidden cursor-ew-resize"
+            className="relative py-12 border-t border-b border-white/12 select-none overflow-hidden cursor-ew-resize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
           >
             {/* Horizontal flow axis */}
             <div
@@ -378,7 +409,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
               data-testid="safety-radar-scanner"
               aria-hidden="true"
               animate={
-                tier !== 'full'
+                tier !== 'full' || !isInView
                   ? undefined
                   : activeSample.id === 'double-ext'
                     ? { x: [0, -4, 4, -3, 3, 0] }
@@ -406,7 +437,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                   stroke="currentColor"
                   strokeWidth="1.5"
                   strokeDasharray="10 6"
-                  animate={tier === 'full' ? { rotate: 360 } : undefined}
+                  animate={tier === 'full' && isInView ? { rotate: 360 } : undefined}
                   transition={{ duration: 4.5, repeat: Infinity, ease: 'linear' }}
                   style={{ originX: '13px', originY: '13px' }}
                 />
@@ -423,7 +454,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
                     cy="13"
                     r="2.4"
                     fill="currentColor"
-                    animate={tier === 'full' ? { scaleY: [1, 1, 0.15, 1, 1] } : undefined}
+                    animate={tier === 'full' && isInView ? { scaleY: [1, 1, 0.15, 1, 1] } : undefined}
                     transition={{ duration: 3.2, repeat: Infinity, times: [0, 0.72, 0.78, 0.84, 1] }}
                     style={{ originX: '13px', originY: '13px' }}
                   />
@@ -455,6 +486,7 @@ export const SafetySection: React.FC<SafetySectionProps> = ({ tier }) => {
 
           <div
             id="sandbox-output"
+            aria-live="polite"
             className="relative overflow-hidden border-t border-b border-white/12 py-6 sm:py-7"
           >
             <AnimatePresence>

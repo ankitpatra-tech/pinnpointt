@@ -23,17 +23,7 @@ export class QREngine {
    * @param ecc - Error correction level (default MEDIUM).
    */
   encode(data: string, minVersion = 2, ecc = Ecc.MEDIUM): boolean[][] {
-    const textBytes: number[] = [];
-    for (let i = 0; i < data.length; i++) {
-      const code = data.charCodeAt(i);
-      if (code < 128) {
-        textBytes.push(code);
-      } else if (code < 2048) {
-        textBytes.push((code >> 6) | 192, (code & 63) | 128);
-      } else {
-        textBytes.push((code >> 12) | 224, ((code >> 6) & 63) | 128, (code & 63) | 128);
-      }
-    }
+    const textBytes = new TextEncoder().encode(data);
 
     // Find the smallest version (between minVersion and 40) that fits the data
     let version = minVersion;
@@ -266,7 +256,8 @@ class QrCode {
     const numShortBlocks = numBlocks - (rawCodewords % numBlocks);
     const shortBlockLen = Math.floor(rawCodewords / numBlocks);
 
-    const blocks: Uint8Array[] = [];
+    const dataBlocks: Uint8Array[] = [];
+    const eccBlocks: Uint8Array[] = [];
     const rs = new ReedSolomonGenerator(blockEccLen);
 
     let k = 0;
@@ -275,19 +266,24 @@ class QrCode {
       const dat = data.slice(k, k + datLen);
       k += datLen;
       const ecc = rs.getRemainder(dat);
-      const fullBlock = new Uint8Array(dat.length + ecc.length);
-      fullBlock.set(dat, 0);
-      fullBlock.set(ecc, dat.length);
-      blocks.push(fullBlock);
+      dataBlocks.push(dat);
+      eccBlocks.push(ecc);
     }
 
+    // ISO/IEC 18004: interleave ALL data codewords across blocks first, THEN all ECC codewords.
     const result = new Uint8Array(rawCodewords);
+    const maxDataLen = shortBlockLen - blockEccLen + 1;
     let idx = 0;
-    for (let i = 0; i < shortBlockLen + 1; i++) {
+    for (let i = 0; i < maxDataLen; i++) {
       for (let j = 0; j < numBlocks; j++) {
-        if (i < blocks[j].length) {
-          result[idx++] = blocks[j][i];
+        if (i < dataBlocks[j].length) {
+          result[idx++] = dataBlocks[j][i];
         }
+      }
+    }
+    for (let i = 0; i < blockEccLen; i++) {
+      for (let j = 0; j < numBlocks; j++) {
+        result[idx++] = eccBlocks[j][i];
       }
     }
     return result;
@@ -447,8 +443,8 @@ function mul(x: number, y: number): number {
   if (x === 0 || y === 0) return 0;
   let z = 0;
   for (let i = 7; i >= 0; i--) {
-    z = (z << 1) ^ (z >= 256 ? 0x11d : 0);
-    if ((y >>> i) & 1) z ^= x;
+    z = (z << 1) ^ ((z >>> 7) * 0x11d);
+    z ^= ((y >>> i) & 1) * x;
   }
   return z;
 }

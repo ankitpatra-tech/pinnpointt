@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { generateSessionSecret } from '../lib/crypto';
 import { QREngine } from '../lib/qr/QREngine';
 import { QRCanvas } from '../lib/qr/QRCanvas';
 import {
@@ -30,7 +31,7 @@ import { openZeroTraceViewer } from '../ui/zeroTraceViewer';
 import { inspectFileSafety } from '../lib/safety';
 import { playConnectSound, playCompleteSound, isSoundMuted, toggleSoundMuted } from '../lib/audioHaptics';
 import { openOnboardingModal, shouldShowOnboardingOnStartup } from '../ui/onboardingModal';
-import { startCameraQRScanner, extractRoomCode, type QRScannerSession } from '../lib/qrScanner';
+import { startCameraQRScanner, extractRoomCode, extractRoomInvite, type QRScannerSession } from '../lib/qrScanner';
 import { extractFilesFromDataTransfer } from '../lib/dropFiles';
 import type { AppConnectionState, ChatFeedEntry, TransferItemState } from './types';
 
@@ -78,7 +79,10 @@ function appendCappedChatEntry(prev: ChatFeedEntry[], next: ChatFeedEntry): Chat
   return [...prev.slice(-(MAX_CHAT_ENTRIES - 1)), next];
 }
 
-export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
+export function usePinnPointtEngine(
+  initialRoomFromUrl: string | null,
+  initialSecretFromUrl: string | null = null,
+) {
   const [state, setState] = useState<AppConnectionState>('creating');
   const [roomCode, setRoomCode] = useState<string>('');
   const [myUsername, setMyUsername] = useState<string>(() => getSavedUsername());
@@ -102,7 +106,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const stateRef = useRef<AppConnectionState>('creating');
   const connectionTypeRef = useRef<ActiveConnectionType>('unknown');
   const usingCustomRelayRef = useRef<boolean>(usingCustomRelay);
-  const lastActionRef = useRef<{ mode: 'host' } | { mode: 'join'; code: string }>({ mode: 'host' });
+  const lastActionRef = useRef<{ mode: 'host' } | { mode: 'join'; code: string; secret?: string }>({ mode: 'host' });
   const peerRef = useRef<PeerManager | null>(null);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
   const fileChannelRef = useRef<RTCDataChannel | null>(null);
@@ -113,9 +117,12 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const peerUsernameRef = useRef<string>('Other Device');
   const myUsernameRef = useRef<string>(myUsername);
   const roomCodeRef = useRef<string>('');
+  const roomSecretRef = useRef<string>('');
   const isSendingRef = useRef<boolean>(false);
   const pendingSendQueueRef = useRef<File[]>([]);
   const queuedFilesRef = useRef<File[]>([]);
+  const transfersRef = useRef<TransferItemState[]>([]);
+  transfersRef.current = transfers;
   const transferManagerRef = useRef<TransferManager>(new TransferManager());
   const controllersByIdRef = useRef<Map<string, TransferController>>(new Map());
   const downloadsByIdRef = useRef<Map<string, () => void>>(new Map());
@@ -196,6 +203,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     dataChannelRef.current = null;
     fileChannelRef.current = null;
     roomCodeRef.current = '';
+    roomSecretRef.current = '';
     setRoomCode('');
     isSendingRef.current = false;
     pendingSendQueueRef.current = [];
@@ -304,11 +312,13 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
               appendSystemNotice(
                 `Could not strip EXIF metadata from "${rawFile.name}"; sent original file.`,
               );
+              showToast(`EXIF strip failed for "${rawFile.name}" — sent original`, 3500);
             }
           } catch {
             appendSystemNotice(
               `Could not strip EXIF metadata from "${rawFile.name}"; sent original file.`,
             );
+            showToast(`EXIF strip failed for "${rawFile.name}" — sent original`, 3500);
           }
         }
 
@@ -428,7 +438,10 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       fileChannel,
       {
         onMeta: (meta) => {
-          if (peerRef.current?.isWsRelayActive() && meta.size > RELAY_FILE_LIMIT_BYTES) {
+          const isPublicRelayed =
+            Boolean(peerRef.current?.isWsRelayActive()) ||
+            (connectionTypeRef.current === 'relayed' && !usingCustomRelayRef.current);
+          if (isPublicRelayed && meta.size > RELAY_FILE_LIMIT_BYTES) {
             meta.controller.cancel(true);
             appendSystemNotice(
               `Blocked incoming file "${meta.name}" (> 3 MB on public relay).`,
@@ -741,6 +754,10 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           usingCustomRelayRef.current = customRelay;
           setUsingCustomRelay(customRelay);
         },
+        onSafetyCode: (code) => {
+          if (!isCurrent()) return;
+          appendSystemNotice(`Session safety code: ${code} — verify both screens match`);
+        },
         onConnected: () => {
           if (!isCurrent()) return;
           if (joinTimeoutRef.current) {
@@ -773,7 +790,9 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       };
 
       peer.setEvents(events);
-      const code = await peer.createRoom();
+      const secret = generateSessionSecret();
+      roomSecretRef.current = secret;
+      const code = await peer.createRoom(undefined, secret);
       if (!isCurrent()) return;
       roomCodeRef.current = code;
       setRoomCode(code);
@@ -789,15 +808,17 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     }
   }, [armJoinWatchdog, attachDataChannel, cleanup, updateAppState]);
 
-  const joinRoom = useCallback(async (rawCode: string) => {
+  const joinRoom = useCallback(async (rawCode: string, secret?: string) => {
     cleanup();
     const myGen = sessionGenRef.current;
     const cleanCode = rawCode.replace(/\s+/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    lastActionRef.current = { mode: 'join', code: cleanCode };
+    const cleanSecret = secret && /^[A-Za-z0-9_-]{16,64}$/.test(secret.trim()) ? secret.trim() : undefined;
+    lastActionRef.current = { mode: 'join', code: cleanCode, secret: cleanSecret };
     const customStatus = getCustomIceServersFromStorage();
     usingCustomRelayRef.current = customStatus.usingCustomRelay;
     setUsingCustomRelay(customStatus.usingCustomRelay);
     roomCodeRef.current = cleanCode;
+    roomSecretRef.current = cleanSecret || '';
     setRoomCode(cleanCode);
     joiningStageRef.current = 'connecting-server';
     setJoiningStageText('Connecting to peer...');
@@ -828,6 +849,10 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
           usingCustomRelayRef.current = customRelay;
           setUsingCustomRelay(customRelay);
         },
+        onSafetyCode: (code) => {
+          if (!isCurrent()) return;
+          appendSystemNotice(`Session safety code: ${code} — verify both screens match`);
+        },
         onConnected: () => {
           if (!isCurrent()) return;
           if (joinTimeoutRef.current) {
@@ -865,7 +890,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
         attachDataChannel(ctrl, fCh);
       });
 
-      await peer.joinRoom(cleanCode);
+      await peer.joinRoom(cleanCode, cleanSecret);
     } catch (e) {
       if (myGen !== sessionGenRef.current) return;
       if (joinTimeoutRef.current) {
@@ -881,7 +906,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const retryConnection = useCallback(() => {
     const last = lastActionRef.current;
     if (last.mode === 'join' && last.code) {
-      void joinRoom(last.code);
+      void joinRoom(last.code, last.secret);
     } else {
       void createRoom();
     }
@@ -1033,10 +1058,11 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     try {
       const qrEngine = new QREngine();
       const origin = window.location.origin || 'http://localhost:5173';
-      const matrix = qrEngine.encode(`${origin}/app?room=${code}`);
+      const fragment = roomSecretRef.current ? `#k=${roomSecretRef.current}` : '';
+      const matrix = qrEngine.encode(`${origin}/app?room=${code}${fragment}`);
       const qrCanvas = new QRCanvas(canvas);
       qrCanvas.render(matrix, {
-        moduleSize: 6,
+        moduleSize: 5,
         quietZone: 2,
         darkColor: '#111214',
         lightColor: '#FFFFFF',
@@ -1056,7 +1082,8 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const copyRoomLink = useCallback(async () => {
     if (!roomCodeRef.current) return false;
     const origin = window.location.origin || 'http://localhost:5173';
-    const ok = await copyTextToClipboard(`${origin}/app?room=${roomCodeRef.current}`);
+    const fragment = roomSecretRef.current ? `#k=${roomSecretRef.current}` : '';
+    const ok = await copyTextToClipboard(`${origin}/app?room=${roomCodeRef.current}${fragment}`);
     if (ok) showToast('Direct room link copied');
     return ok;
   }, [showToast]);
@@ -1078,8 +1105,18 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   }, []);
 
   const downloadAllReady = useCallback(() => {
-    const fns = Array.from(downloadsByIdRef.current.values());
-    fns.forEach((fn) => fn());
+    // Only batch-download files verified as safe and unblocked (never warning/danger/blocked payloads).
+    for (const t of transfersRef.current) {
+      if (
+        !t.dismissed &&
+        t.status === 'completed' &&
+        t.hasDownload &&
+        !t.isBlockedHash &&
+        t.riskLevel === 'safe'
+      ) {
+        downloadsByIdRef.current.get(t.id)?.();
+      }
+    }
   }, []);
 
   const dismissTransfer = useCallback((fileId: string) => {
@@ -1101,7 +1138,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
   const startScanner = useCallback(
     async (
       videoEl: HTMLVideoElement,
-      onDetected: (code: string) => void,
+      onDetected: (code: string, secret?: string) => void,
       onScannerError: (msg: string) => void,
     ) => {
       scannerSessionGenRef.current += 1;
@@ -1112,11 +1149,11 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       }
       const session = await startCameraQRScanner(
         videoEl,
-        (code) => {
+        (code, secret) => {
           showToast(`QR detected. Connecting to room ${code}.`);
           qrScannerRef.current?.stop();
           qrScannerRef.current = null;
-          onDetected(code);
+          onDetected(code, secret);
         },
         () => {
           if (myScannerGen !== scannerSessionGenRef.current) return;
@@ -1148,7 +1185,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     void cleanupOrphanedOpfsTempFiles();
     if (initialRoomFromUrl) {
       localStorage.setItem('pinnpointt_onboarding_dismissed', '1');
-      void joinRoom(initialRoomFromUrl);
+      void joinRoom(initialRoomFromUrl, initialSecretFromUrl || undefined);
     } else {
       void createRoom();
       if (shouldShowOnboardingOnStartup()) {
@@ -1157,7 +1194,7 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
       }
     }
     return undefined;
-  }, [createRoom, initialRoomFromUrl, joinRoom]);
+  }, [createRoom, initialRoomFromUrl, initialSecretFromUrl, joinRoom]);
 
   // Warn before closing or refreshing tab while a file transfer is actively streaming
   useEffect(() => {
@@ -1310,5 +1347,6 @@ export function usePinnPointtEngine(initialRoomFromUrl: string | null) {
     startScanner,
     stopScanner,
     extractRoomCode,
+    extractRoomInvite,
   };
 }

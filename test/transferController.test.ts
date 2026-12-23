@@ -676,6 +676,150 @@ async function runTests() {
     console.log('✓ Out-of-order >64 frames buffered and finalized cleanly with file-meta-ack');
   }
 
+  // -------------------------------------------------------------------------
+  // Test 9: Reject unaligned / overlapping chunks so bytesReceived cannot double-count
+  // -------------------------------------------------------------------------
+  console.log('Test 9: Reject unaligned/overlapping chunks');
+  {
+    const { createFileReceiveSession } = await import('../src/lib/webrtc/BinaryStreamer');
+    const ch = new MockDataChannel('control', 0, true);
+    const size = 2048;
+    const chunkSize = 1024;
+    const session = createFileReceiveSession(
+      {
+        type: 'file-meta',
+        fileId: 'tx-align-check',
+        transferId: 88888,
+        name: 'aligned.bin',
+        size,
+        chunkSize,
+        totalChunks: 2,
+        sha256: 'stream-aligned',
+      },
+      ch as unknown as RTCDataChannel,
+      { options: { forceMemory: true } },
+    );
+
+    const frame0 = new ArrayBuffer(16 + chunkSize);
+    new Uint8Array(frame0, 16).fill(0xaa);
+    // Valid chunk 0 at offset 0
+    session.pushBinaryBuffer(frame0, 0, chunkSize);
+    // Malicious overlapping chunk at offset 1 (unaligned!) -> MUST be ignored
+    const overlapFrame = new ArrayBuffer(16 + chunkSize);
+    new Uint8Array(overlapFrame, 16).fill(0xbb);
+    session.pushBinaryBuffer(overlapFrame, 1, chunkSize);
+    // Truncated chunk at offset 1024 (wrong length!) -> MUST be ignored
+    session.pushBinaryBuffer(new ArrayBuffer(16 + 100), 1024, 100);
+
+    let finalizedPrematurely = false;
+    session.promise.then(() => {
+      finalizedPrematurely = true;
+    }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 20));
+    if (finalizedPrematurely) {
+      throw new Error('Overlapping/unaligned chunk prematurely finalized receive session!');
+    }
+
+    // Now supply valid chunk 1 at offset 1024
+    const frame1 = new ArrayBuffer(16 + chunkSize);
+    new Uint8Array(frame1, 16).fill(0xcc);
+    session.pushBinaryBuffer(frame1, 1024, chunkSize);
+    const done = await session.promise;
+    const out = new Uint8Array(await done.blob.arrayBuffer());
+    if (out[0] !== 0xaa || out[1] !== 0xaa || out[1024] !== 0xcc) {
+      throw new Error('Unaligned frame corrupted received bytes!');
+    }
+    console.log('✓ Unaligned/overlapping and wrong-length chunks rejected cleanly');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 10: Streaming SHA-256 verification on >32 MB transfer (pass + tamper fail)
+  // -------------------------------------------------------------------------
+  console.log('Test 10: Streaming SHA-256 verification on >32 MB file');
+  {
+    const { createFileReceiveSession, STREAM_VERIFY_THRESHOLD } = await import('../src/lib/webrtc/BinaryStreamer');
+    const { Sha256Stream } = await import('../src/lib/sha256Stream');
+    const size = STREAM_VERIFY_THRESHOLD + 65520; // just over 32 MB
+    const chunkSize = 65520;
+    const totalChunks = Math.ceil(size / chunkSize);
+    const hasher = new Sha256Stream();
+    const chunkProto = new Uint8Array(16 + chunkSize);
+    chunkProto.fill(0x5a, 16);
+
+    for (let i = 0; i < totalChunks; i++) {
+      const len = Math.min(chunkSize, size - i * chunkSize);
+      hasher.update(chunkProto.subarray(16, 16 + len));
+    }
+    const trueDigest = hasher.digestHex();
+
+    const ch = new MockDataChannel('control', 0, true);
+    const session = createFileReceiveSession(
+      {
+        type: 'file-meta',
+        fileId: 'tx-big-sha-bad',
+        transferId: 91001,
+        name: 'big_tampered.bin',
+        size,
+        chunkSize,
+        totalChunks,
+        sha256: 'stream-deferred',
+      },
+      ch as unknown as RTCDataChannel,
+      { options: { forceMemory: true } },
+    );
+    for (let i = 0; i < totalChunks; i++) {
+      const len = Math.min(chunkSize, size - i * chunkSize);
+      session.pushBinaryBuffer(chunkProto.slice(0, 16 + len).buffer, i * chunkSize, len);
+    }
+    // Send a WRONG digest in file-done -> MUST reject!
+    session.markFileDone({
+      type: 'file-done',
+      fileId: 'tx-big-sha-bad',
+      transferId: 91001,
+      bytesTransferred: size,
+      sha256: '0'.repeat(64),
+    });
+    let rejected = false;
+    await session.promise.catch(() => {
+      rejected = true;
+    });
+    if (!rejected) {
+      throw new Error('Expected >32 MB transfer with mismatched streaming SHA-256 to reject!');
+    }
+
+    // Now send matching digest -> MUST verify!
+    const sessionOk = createFileReceiveSession(
+      {
+        type: 'file-meta',
+        fileId: 'tx-big-sha-ok',
+        transferId: 91002,
+        name: 'big_ok.bin',
+        size,
+        chunkSize,
+        totalChunks,
+        sha256: 'stream-deferred',
+      },
+      ch as unknown as RTCDataChannel,
+      { options: { forceMemory: true } },
+    );
+    for (let i = 0; i < totalChunks; i++) {
+      const len = Math.min(chunkSize, size - i * chunkSize);
+      sessionOk.pushBinaryBuffer(chunkProto.slice(0, 16 + len).buffer, i * chunkSize, len);
+    }
+    sessionOk.markFileDone({
+      type: 'file-done',
+      fileId: 'tx-big-sha-ok',
+      transferId: 91002,
+      bytesTransferred: size,
+      sha256: trueDigest,
+    });
+    const okRes = await sessionOk.promise;
+    if (!okRes.verified || okRes.sha256 !== trueDigest) {
+      throw new Error(`Expected verified >32 MB streaming SHA-256 match, got verified=${okRes.verified}`);
+    }
+    console.log('✓ Streaming SHA-256 >32 MB tamper rejection & match verified');
+  }
+
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');
 }
 

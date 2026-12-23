@@ -26,21 +26,24 @@ if ('serviceWorker' in navigator) {
   }
 }
 
-function getRoomFromURL(): string | null {
+function getInviteFromURL(): { roomCode: string; roomSecret?: string } | null {
   const params = new URLSearchParams(window.location.search);
-  const qRoom = params.get('room')?.replace(/\s+/g, '').toUpperCase();
-  if (qRoom && /^[A-Z0-9]{4,8}$/.test(qRoom)) {
-    return qRoom;
-  }
   const hash = window.location.hash.replace(/^#/, '');
-  if (hash) {
-    const hashParams = new URLSearchParams(hash);
+  const hashParams = hash ? new URLSearchParams(hash) : null;
+  const rawSecret = hashParams?.get('k')?.trim() || '';
+  const roomSecret = /^[A-Za-z0-9_-]{16,64}$/.test(rawSecret) ? rawSecret : undefined;
+
+  const qRoom = params.get('room')?.replace(/\s+/g, '').toUpperCase();
+  if (qRoom && /^[A-Z0-9]{6,8}$/.test(qRoom)) {
+    return { roomCode: qRoom, roomSecret };
+  }
+  if (hashParams) {
     const hRoom = hashParams.get('room')?.replace(/\s+/g, '').toUpperCase();
-    if (hRoom && /^[A-Z0-9]{4,8}$/.test(hRoom)) {
-      return hRoom;
+    if (hRoom && /^[A-Z0-9]{6,8}$/.test(hRoom)) {
+      return { roomCode: hRoom, roomSecret };
     }
     const directMatch = hash.replace(/\s+/g, '').match(/^([A-Za-z0-9]{6})$/);
-    if (directMatch) return directMatch[1].toUpperCase();
+    if (directMatch) return { roomCode: directMatch[1].toUpperCase() };
   }
   return null;
 }
@@ -56,10 +59,15 @@ if (rootEl) {
     // Ignore sessionStorage restrictions
   }
 
-  const roomCode = getRoomFromURL();
-  if (roomCode) {
+  const invite = getInviteFromURL();
+  if (invite) {
     window.history.replaceState({}, '', window.location.pathname);
   }
 
-  createRoot(rootEl).render(React.createElement(AppShell, { initialRoomFromUrl: roomCode }));
+  createRoot(rootEl).render(
+    React.createElement(AppShell, {
+      initialRoomFromUrl: invite?.roomCode ?? null,
+      initialSecretFromUrl: invite?.roomSecret ?? null,
+    }),
+  );
 }
