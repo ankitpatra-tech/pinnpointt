@@ -1122,6 +1122,323 @@ async function runTests() {
     console.log('✓ Legacy compat, missing-digest reject, queue-full retry & honest safety badges verified');
   }
 
+  // -------------------------------------------------------------------------
+  // Test 14: Global in-memory receive byte cap (OOM protection)
+  // -------------------------------------------------------------------------
+  console.log('Test 14: Global in-memory receive byte cap & OPFS upgrade');
+  {
+    const {
+      createFileReceiveSession,
+      getActiveInMemoryReceiveBytes,
+      getMaxGlobalInMemoryReceiveBytes,
+      MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_DESKTOP,
+      MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_MOBILE,
+      CHUNK_SIZE,
+    } = await import('../src/lib/webrtc/BinaryStreamer');
+
+    if (
+      MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_DESKTOP !== 128 * 1024 * 1024 ||
+      MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_MOBILE !== 64 * 1024 * 1024
+    ) {
+      throw new Error('Unexpected global in-memory receive cap constants');
+    }
+
+    const cap = getMaxGlobalInMemoryReceiveBytes();
+    const sliceSize = 48 * 1024 * 1024; // 48 MB each (<= 50 MB OPFS threshold)
+    const ch = new MockDataChannel('control', 0, true);
+    const sessions = [];
+
+    try {
+      // Open sessions up to cap (2 x 48 MB = 96 MB on desktop 128 MB cap)
+      const countToFit = Math.floor(cap / sliceSize);
+      for (let i = 0; i < countToFit; i++) {
+        const s = createFileReceiveSession(
+          {
+            type: 'file-meta',
+            fileId: `tx-oom-fit-${i}`,
+            transferId: 94000 + i,
+            name: `fit-${i}.bin`,
+            size: sliceSize,
+            chunkSize: CHUNK_SIZE,
+            totalChunks: Math.ceil(sliceSize / CHUNK_SIZE),
+            sha256: 'stream-fit',
+          },
+          ch as unknown as RTCDataChannel,
+          { options: { forceMemory: true } },
+        );
+        sessions.push(s);
+      }
+      if (getActiveInMemoryReceiveBytes() !== countToFit * sliceSize) {
+        throw new Error(`Expected tracked RAM bytes ${countToFit * sliceSize}, got ${getActiveInMemoryReceiveBytes()}`);
+      }
+
+      // Next 48 MB in-memory session MUST be rejected cleanly before allocation
+      let threwCapError = false;
+      try {
+        createFileReceiveSession(
+          {
+            type: 'file-meta',
+            fileId: 'tx-oom-overflow',
+            transferId: 94099,
+            name: 'overflow.bin',
+            size: sliceSize,
+            chunkSize: CHUNK_SIZE,
+            totalChunks: Math.ceil(sliceSize / CHUNK_SIZE),
+            sha256: 'stream-overflow',
+          },
+          ch as unknown as RTCDataChannel,
+          { options: { forceMemory: true } },
+        );
+      } catch (err) {
+        threwCapError =
+          err instanceof Error && err.message.toLowerCase().includes('combined browser memory limit');
+      }
+      if (!threwCapError) {
+        throw new Error('Expected global in-memory receive cap to reject overflowing session');
+      }
+
+      // Without forceMemory and with Worker present, overflow should upgrade transparently to OPFS worker
+      let upgradedWorkerInited = false;
+      class UpgradeOpfsWorker {
+        private listeners = new Set<(ev: { data: unknown }) => void>();
+        addEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+          if (type === 'message') this.listeners.add(cb);
+        }
+        removeEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+          if (type === 'message') this.listeners.delete(cb);
+        }
+        postMessage(msg: { type: string; transferId: number }) {
+          if (msg.type === 'init') {
+            upgradedWorkerInited = true;
+            queueMicrotask(() => {
+              for (const cb of this.listeners) {
+                cb({ data: { type: 'ready', transferId: msg.transferId, supported: true } });
+              }
+            });
+          } else if (msg.type === 'cleanup') {
+            queueMicrotask(() => {
+              for (const cb of this.listeners) {
+                cb({ data: { type: 'cleaned', transferId: msg.transferId } });
+              }
+            });
+          }
+        }
+        terminate() {}
+      }
+
+      const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+      (globalThis as { Worker?: unknown }).Worker = UpgradeOpfsWorker;
+      try {
+        const upgraded = createFileReceiveSession(
+          {
+            type: 'file-meta',
+            fileId: 'tx-oom-opfs-upgrade',
+            transferId: 94100,
+            name: 'upgrade.bin',
+            size: sliceSize,
+            chunkSize: CHUNK_SIZE,
+            totalChunks: Math.ceil(sliceSize / CHUNK_SIZE),
+            sha256: 'stream-upgrade',
+          },
+          ch as unknown as RTCDataChannel,
+        );
+        sessions.push(upgraded);
+        if (!upgradedWorkerInited) {
+          throw new Error('Expected overflowing non-OPFS-sized file to upgrade to OPFS worker');
+        }
+      } finally {
+        (globalThis as { Worker?: unknown }).Worker = prevWorker;
+      }
+    } finally {
+      for (const s of sessions) {
+        await s.abort('test cleanup').catch(() => {});
+        await s.promise.catch(() => {});
+      }
+    }
+
+    if (getActiveInMemoryReceiveBytes() !== 0) {
+      throw new Error(`Expected activeInMemoryReceiveBytes to return to 0, got ${getActiveInMemoryReceiveBytes()}`);
+    }
+    console.log('✓ Global in-memory receive byte cap & OPFS auto-upgrade verified');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 15: Delayed OPFS file-meta-ack until worker ready + 500ms fallback
+  // -------------------------------------------------------------------------
+  console.log('Test 15: Delayed OPFS file-meta-ack (ready gate & 500ms fallback)');
+  {
+    const { registerIncomingFileReceiver, OPFS_WORKER_THRESHOLD, CHUNK_SIZE } = await import(
+      '../src/lib/webrtc/BinaryStreamer'
+    );
+
+    const makeDelayedWorkerClass = (delayMs: number | null) =>
+      class DelayedOpfsWorker {
+        private listeners = new Set<(ev: { data: unknown }) => void>();
+        private timer: ReturnType<typeof setTimeout> | null = null;
+        addEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+          if (type === 'message') this.listeners.add(cb);
+        }
+        removeEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+          if (type === 'message') this.listeners.delete(cb);
+        }
+        postMessage(msg: { type: string; transferId: number }) {
+          if (msg.type === 'init' && delayMs !== null) {
+            this.timer = setTimeout(() => {
+              for (const cb of this.listeners) {
+                cb({ data: { type: 'ready', transferId: msg.transferId, supported: true } });
+              }
+            }, delayMs);
+          } else if (msg.type === 'cleanup') {
+            if (this.timer) clearTimeout(this.timer);
+            queueMicrotask(() => {
+              for (const cb of this.listeners) {
+                cb({ data: { type: 'cleaned', transferId: msg.transferId } });
+              }
+            });
+          }
+        }
+        terminate() {
+          if (this.timer) clearTimeout(this.timer);
+        }
+      };
+
+    const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+    const bigSize = OPFS_WORKER_THRESHOLD + 4096;
+
+    // 15a. Worker becomes ready after 120ms -> ack must wait for ready
+    (globalThis as { Worker?: unknown }).Worker = makeDelayedWorkerClass(120);
+    try {
+      const ctrl = new MockDataChannel('control', 0, true);
+      let ackTime = 0;
+      const startTime = Date.now();
+      ctrl.send = (d) => {
+        if (typeof d === 'string' && d.includes('file-meta-ack')) {
+          ackTime = Date.now() - startTime;
+        }
+      };
+      const dispose = registerIncomingFileReceiver(ctrl as unknown as RTCDataChannel, null, {});
+      ctrl.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'file-meta',
+            fileId: 'tx-opfs-ack-1',
+            transferId: 95001,
+            name: 'big1.mp4',
+            size: bigSize,
+            chunkSize: CHUNK_SIZE,
+            totalChunks: Math.ceil(bigSize / CHUNK_SIZE),
+            sha256: 'stream-ack1',
+          }),
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      if (ackTime !== 0) {
+        throw new Error(`Expected file-meta-ack to wait for OPFS worker ready, but fired at ${ackTime}ms`);
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      dispose();
+      if (ackTime < 90) {
+        throw new Error(`Expected file-meta-ack after ~120ms worker ready, got ${ackTime}ms`);
+      }
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = prevWorker;
+    }
+
+    // 15b. Worker hangs (never emits ready) -> ack must fire via 500ms fallback
+    (globalThis as { Worker?: unknown }).Worker = makeDelayedWorkerClass(null);
+    try {
+      const ctrl = new MockDataChannel('control', 0, true);
+      let ackTime = 0;
+      const startTime = Date.now();
+      ctrl.send = (d) => {
+        if (typeof d === 'string' && d.includes('file-meta-ack')) {
+          ackTime = Date.now() - startTime;
+        }
+      };
+      const dispose = registerIncomingFileReceiver(ctrl as unknown as RTCDataChannel, null, {});
+      ctrl.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'file-meta',
+            fileId: 'tx-opfs-ack-2',
+            transferId: 95002,
+            name: 'big2.mp4',
+            size: bigSize,
+            chunkSize: CHUNK_SIZE,
+            totalChunks: Math.ceil(bigSize / CHUNK_SIZE),
+            sha256: 'stream-ack2',
+          }),
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 250));
+      if (ackTime !== 0) {
+        throw new Error(`Expected fallback ack around 500ms, got early ack at ${ackTime}ms`);
+      }
+      await new Promise((r) => setTimeout(r, 350));
+      dispose();
+      if (ackTime < 450) {
+        throw new Error(`Expected fallback ack at ~500ms, got ${ackTime}ms`);
+      }
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = prevWorker;
+    }
+    console.log('✓ Delayed OPFS file-meta-ack (ready gate & 500ms fallback) verified');
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 16: downloadFile() returns ObjectURL without fixed premature revoke
+  // -------------------------------------------------------------------------
+  console.log('Test 16: downloadFile() returns ObjectURL for deterministic revocation');
+  {
+    const { downloadFile } = await import('../src/lib/webrtc/BinaryStreamer');
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    let revokeCount = 0;
+    const mockUrl = 'blob:http://localhost/test-object-url';
+    const fakeAnchor = {
+      href: '',
+      download: '',
+      style: { display: '' },
+      parentNode: null as unknown,
+      click() {},
+    };
+    const mockBody = {
+      appendChild: (el: typeof fakeAnchor) => {
+        el.parentNode = mockBody;
+      },
+      removeChild: (el: typeof fakeAnchor) => {
+        el.parentNode = null;
+      },
+    };
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => fakeAnchor,
+      body: mockBody,
+    };
+    URL.createObjectURL = () => mockUrl;
+    URL.revokeObjectURL = () => {
+      revokeCount += 1;
+    };
+    try {
+      const returnedUrl = downloadFile(new Blob(['hello']), 'hello.txt');
+      if (returnedUrl !== mockUrl) {
+        throw new Error(`Expected downloadFile to return "${mockUrl}", got "${returnedUrl}"`);
+      }
+      if (revokeCount !== 0) {
+        throw new Error(`Expected downloadFile not to revoke ObjectURL prematurely (count=${revokeCount})`);
+      }
+      await new Promise((r) => setTimeout(r, 280));
+      if (revokeCount !== 0) {
+        throw new Error(`Expected downloadFile not to auto-revoke ObjectURL after anchor removal (count=${revokeCount})`);
+      }
+      console.log('✓ downloadFile() returns ObjectURL cleanly for caller-managed revocation');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+    }
+  }
+
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');
 }
 

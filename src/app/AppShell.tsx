@@ -15,8 +15,7 @@ import {
 import { ThemeProvider, useTheme } from '../context/ThemeProvider';
 import { usePerformanceTier } from '../hooks/usePerformanceTier';
 import { PinnPointtLogo } from '../components/PinnPointtLogo';
-import { openDocModal, type DocTab } from '../ui/legalModal';
-import { openOnboardingModal } from '../ui/onboardingModal';
+import type { DocTab } from '../ui/legalModal';
 import { usePinnPointtEngine } from './usePinnPointtEngine';
 
 const PairingLobby = lazy(() =>
@@ -136,10 +135,10 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
       data-performance-tier={tier}
       className={`${
         engine.state === 'connected' ? 'h-dvh overflow-hidden' : 'min-h-screen'
-      } flex flex-col bg-[#FAF9F5] dark:bg-[#0E0F12] text-[#111214] dark:text-[#F5F4F0]`}
+      } flex flex-col bg-[var(--ds-canvas)] text-[var(--ds-ink)]`}
     >
       {/* Full-Width Top Workspace Bar (h-14, mathematically centered 3-column grid when connected) */}
-      <header className="sticky top-0 z-50 h-14 w-full backdrop-blur-md bg-white/90 dark:bg-[#0E0F12]/90 border-b border-[#E8E6DF] dark:border-white/10">
+      <header className="sticky top-0 z-50 h-14 w-full backdrop-blur-md bg-[var(--ds-bg)]/90 border-b border-[var(--ds-border)]">
         <div
           className={
             engine.state === 'connected'
@@ -153,7 +152,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
             onClick={handleBrandClick}
             onMouseEnter={() => setLogoHovered(true)}
             onMouseLeave={() => setLogoHovered(false)}
-            className="justify-self-start inline-flex items-center gap-2 text-[#111214] dark:text-[#F5F4F0] no-underline shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            className="justify-self-start inline-flex items-center gap-2 text-[var(--ds-ink)] no-underline shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)]"
           >
             <PinnPointtLogo
               size={26}
@@ -168,7 +167,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
           {/* Center column: Live connection pill locked to mathematical viewport center */}
           {engine.state === 'connected' && (
             <div className="justify-self-center hidden sm:flex items-center justify-center min-w-0">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/12 px-3.5 h-9 min-w-0">
+              <div className="inline-flex items-center gap-2 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] px-3.5 h-9 min-w-0">
                 <span
                   style={{ backgroundColor: 'var(--ds-success)' }}
                   className={`status-dot connected w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -176,10 +175,10 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                   }`}
                   aria-hidden="true"
                 />
-                <span className="peer-name text-[13px] font-semibold text-[#111214] dark:text-[#F5F4F0] truncate max-w-[180px]">
+                <span className="peer-name text-[13px] font-semibold text-[var(--ds-ink)] truncate max-w-[180px]">
                   {engine.peerUsername}
                 </span>
-                <span className="text-[#52555C]/50 dark:text-white/25" aria-hidden="true">
+                <span className="text-[var(--ds-ink-muted)]/50" aria-hidden="true">
                   ·
                 </span>
                 <button
@@ -187,7 +186,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                   onClick={handleHeaderCodeCopy}
                   title="Copy room code"
                   aria-label={`Copy room code ${formattedCode}`}
-                  className="room-code-chip inline-flex items-center gap-1.5 font-mono-data text-[12px] font-bold text-[#111214] dark:text-[#F5F4F0] bg-transparent border-0 p-0 cursor-pointer hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-[color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
+                  className="room-code-chip inline-flex items-center gap-1.5 font-mono-data text-[12px] font-bold text-[var(--ds-ink)] bg-transparent border-0 p-0 cursor-pointer hover:text-[var(--ds-accent-text)] transition-[color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)] rounded"
                 >
                   <span>{formattedCode}</span>
                   <AnimatePresence initial={false} mode="popLayout">
@@ -223,7 +222,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
               aria-label={engine.soundMuted ? 'Sound effects (muted)' : 'Sound effects (on)'}
               aria-pressed={!engine.soundMuted}
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="w-9 h-9 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] text-[var(--ds-ink-muted)] hover:text-[var(--ds-ink)] hover:bg-[var(--ds-surface-hover)] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)]"
             >
               <AnimatePresence initial={false} mode="popLayout">
                 <motion.span
@@ -245,14 +244,16 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
 
             <motion.button
               type="button"
-              onClick={() => openOnboardingModal()}
+              onClick={() => {
+                void import('../ui/onboardingModal').then((m) => m.openOnboardingModal());
+              }}
               whileTap={{ scale: 0.97 }}
               transition={{ duration: 0.15, ease: 'easeOut' }}
               data-testid="app-help-trigger"
               title="Room help"
               aria-label="Room help"
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="w-9 h-9 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] text-[var(--ds-ink-muted)] hover:text-[var(--ds-ink)] hover:bg-[var(--ds-surface-hover)] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)]"
             >
               <HelpCircle size={15} strokeWidth={1.9} aria-hidden="true" />
             </motion.button>
@@ -266,7 +267,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
               title="Relay & network settings"
               aria-label="Settings"
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="w-9 h-9 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/10 text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] relative"
+              className="w-9 h-9 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] text-[var(--ds-ink-muted)] hover:text-[var(--ds-ink)] hover:bg-[var(--ds-surface-hover)] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)] relative"
             >
               <Settings size={15} strokeWidth={1.9} aria-hidden="true" />
               {engine.usingCustomRelay && (
@@ -288,7 +289,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
               aria-label={theme === 'dark' ? 'Toggle theme (currently dark)' : 'Toggle theme (currently light)'}
               title="Toggle theme"
               style={{ WebkitTapHighlightColor: 'transparent' }}
-              className="btn-theme-toggle w-9 h-9 rounded-full bg-[#F3EFE6] dark:bg-[#191A20] border border-[#E8E6DF] dark:border-white/10 text-[#111214] dark:text-[#F5F4F0] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+              className="btn-theme-toggle w-9 h-9 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] text-[var(--ds-ink)] hover:bg-[var(--ds-surface-hover)] inline-flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)]"
             >
               <AnimatePresence mode="wait" initial={false}>
                 {theme === 'dark' ? (
@@ -326,7 +327,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                 title="Leave room"
                 aria-label="Leave room"
                 style={{ WebkitTapHighlightColor: 'transparent' }}
-                className="btn-leave-room inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#15171C] border border-[#E8E6DF] dark:border-white/12 hover:border-[#FF4F00]/60 dark:hover:border-[#FF5E1A]/60 hover:text-[#C83D00] dark:hover:text-[#FF5E1A] text-[#111214] dark:text-[#F5F4F0] w-9 sm:w-auto px-0 sm:ps-3 sm:pe-3.5 h-9 text-[12.5px] font-semibold cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+                className="btn-leave-room inline-flex items-center justify-center gap-1.5 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] hover:border-[var(--ds-focus)]/60 hover:text-[var(--ds-focus)] text-[var(--ds-ink)] w-9 sm:w-auto px-0 sm:ps-3 sm:pe-3.5 h-9 text-[12.5px] font-semibold cursor-pointer transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)]"
               >
                 <LogOut size={14} strokeWidth={2} aria-hidden="true" />
                 <span className="hidden sm:inline">Leave room</span>
@@ -340,7 +341,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
       {engine.state === 'connected' && (
         <div
           data-testid="mobile-peer-bar"
-          className="sm:hidden bg-white dark:bg-[#15171C] border-b border-[#E8E6DF] dark:border-white/10 px-4 py-2 flex flex-wrap items-center justify-between gap-2"
+          className="sm:hidden bg-[var(--ds-bg)] border-b border-[var(--ds-border)] px-4 py-2 flex flex-wrap items-center justify-between gap-2"
         >
           <div className="flex items-center gap-2 min-w-0">
             <span
@@ -348,10 +349,10 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${tier === 'full' ? 'animate-pulse' : ''}`}
               aria-hidden="true"
             />
-            <span className="text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] shrink-0">
+            <span className="text-[12.5px] font-medium text-[var(--ds-ink-muted)] shrink-0">
               Connected to
             </span>
-            <span className="mobile-peer-name text-[12.5px] font-bold text-[#111214] dark:text-[#F5F4F0] break-words">
+            <span className="mobile-peer-name text-[12.5px] font-bold text-[var(--ds-ink)] break-words">
               {engine.peerUsername}
             </span>
           </div>
@@ -360,7 +361,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
             onClick={handleHeaderCodeCopy}
             title="Copy room code"
             aria-label={`Copy room code ${formattedCode}`}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF9F5] dark:bg-[#0E0F12] border border-[#E8E6DF] dark:border-white/12 px-2.5 py-1 font-mono-data text-[11.5px] font-bold text-[#111214] dark:text-[#F5F4F0] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00]"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ds-surface)] border border-[var(--ds-border)] px-2.5 py-1 font-mono-data text-[11.5px] font-bold text-[var(--ds-ink)] shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ds-focus)]"
           >
             <span>{formattedCode}</span>
             <AnimatePresence initial={false} mode="popLayout">
@@ -403,6 +404,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                 peerUsername={engine.peerUsername}
                 connectionType={engine.connectionType}
                 usingCustomRelay={engine.usingCustomRelay}
+                safetyCode={engine.safetyCode}
+                linkSecretBound={engine.linkSecretBound}
                 relayLimitNotice={engine.relayLimitNotice}
                 onDismissRelayLimitNotice={engine.dismissRelayLimitNotice}
                 onOpenSettings={handleOpenSettings}
@@ -454,7 +457,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                   <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
                     <span className="footer-credit">Developed by Ankit Patra for the community</span>
                     <span aria-hidden="true">·</span>
-                    <span className="footer-version font-mono-data">v1.2.0</span>
+                    <span className="footer-version font-mono-data">v1.2.2</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4">
@@ -476,7 +479,9 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                       <button
                         key={tab}
                         type="button"
-                        onClick={() => openDocModal(tab)}
+                        onClick={() => {
+                          void import('../ui/legalModal').then((m) => m.openDocModal(tab));
+                        }}
                         className="footer-link bg-transparent border-0 p-0 text-[12.5px] font-medium text-[#52555C] dark:text-[#A1A3AA] hover:text-[#111214] dark:hover:text-[#F5F4F0] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF4F00] rounded"
                       >
                         {label}
@@ -612,7 +617,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.96 }}
             transition={{ duration: 0.18 }}
-            className="pinnpointt-toast visible fixed bottom-5 left-1/2 -translate-x-1/2 z-[9997] inline-flex items-center gap-2 rounded-full bg-[#111214] dark:bg-[#F5F4F0] text-white dark:text-[#0E0F12] px-4 py-2 text-[12.5px] font-semibold shadow-xl pointer-events-none"
+            className="pinnpointt-toast visible fixed bottom-5 left-1/2 -translate-x-1/2 z-[9997] inline-flex items-center gap-2 rounded-full bg-[var(--ds-ink)] text-[var(--ds-bg)] px-4 py-2 text-[12.5px] font-semibold shadow-xl pointer-events-none"
           >
             <span
               style={{ backgroundColor: 'var(--ds-success)' }}

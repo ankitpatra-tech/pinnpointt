@@ -43,6 +43,7 @@ export interface SignalingAdapter {
   readonly mode: SignalingMode;
   connect(roomCode: string, isCreate: boolean, roomSecret?: string): Promise<void>;
   send(msg: SignalingMessage): void;
+  getBufferedAmount?(): number;
   close(): void;
 }
 
@@ -209,6 +210,10 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     }
+  }
+
+  getBufferedAmount(): number {
+    return this.ws && this.ws.readyState === WebSocket.OPEN ? this.ws.bufferedAmount : 0;
   }
 
   close(): void {
@@ -505,6 +510,10 @@ export class HybridSignalingAdapter implements SignalingAdapter {
     if (this.activeAdapter) {
       this.activeAdapter.send(msg);
     }
+  }
+
+  getBufferedAmount(): number {
+    return this.activeAdapter?.getBufferedAmount?.() ?? 0;
   }
 
   close(): void {

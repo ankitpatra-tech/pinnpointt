@@ -335,7 +335,21 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Simple notes on what is new and what we fixed, from v1.2.0 back through our early beta builds.</p>
+        <p>Simple notes on what is new and what we fixed, from v1.2.2 back through our early beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.2.2</span>
+            <span class="changelog-date">Smoother Transfers, Safer Rooms &amp; Lighter App</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Smoother Transfers &amp; Chat:</strong> Separated the room panels so fast progress updates never slow down typing or scrolling in chat, and paused jittery card resizing while files move.</li>
+            <li><strong>Safety Code Always Within Reach:</strong> Tap the connection pill at the top of Transfers on desktop or mobile to see your 6-digit safety code, with a clear reminder when joining by room code on a relayed connection.</li>
+            <li><strong>Honest Checkmarks &amp; Cleaner Popovers:</strong> Outgoing messages show a single check when sent and a double check once confirmed received. Connection popovers close reliably on outside tap or Escape, and stay open if you hover then click.</li>
+            <li><strong>Safer &amp; More Reliable Saving:</strong> Save all spaces downloads apart so browsers are less likely to block them, large downloads reuse one link until dismissed, and memory limits protect phone tabs.</li>
+            <li><strong>Clearer Server Limits &amp; Lighter Startup:</strong> Added daily relay safety limits with clear error notices if a cap is reached, tightened production connection rules, fixed room reconnect bugs, loaded heavy popups only when opened, and unified workspace colors.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

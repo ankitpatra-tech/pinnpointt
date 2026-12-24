@@ -113,11 +113,20 @@ html.dark .bg-dot-grid {
 
 /* MIT Design System Foundation Tokens (non-destructive) */
 :root {
+  --ds-canvas: #F1F2F4;
   --ds-bg: #FFFFFF;
   --ds-surface: #FAFAFA;
+  --ds-surface-hover: #F2F3F5;
+  --ds-header: rgba(255, 255, 255, 0.78);
   --ds-border: #E5E5E5;
+  --ds-border-strong: #D4D4D8;
   --ds-ink: #111111;
-  --ds-ink-muted: #666666;
+  --ds-ink-muted: #5C5F66;
+  --ds-accent: #2563EB;
+  --ds-accent-hover: #1D4ED8;
+  --ds-accent-text: #2563EB;
+  --ds-accent-soft: rgba(37, 99, 235, 0.08);
+  --ds-focus: #FF4F00;
   --ds-success: #22A06B;
   --ds-success-soft: #ECFDF5;
   --ds-warning: #D9822B;
@@ -130,11 +139,20 @@ html.dark .bg-dot-grid {
 }
 
 .dark {
+  --ds-canvas: #0B0C10;
   --ds-bg: #0F1115;
   --ds-surface: #16181D;
+  --ds-surface-hover: #1E2128;
+  --ds-header: rgba(22, 24, 29, 0.78);
   --ds-border: #262930;
+  --ds-border-strong: #343842;
   --ds-ink: #F5F5F5;
   --ds-ink-muted: #9CA3AF;
+  --ds-accent: #2563EB;
+  --ds-accent-hover: #1D4ED8;
+  --ds-accent-text: #60A5FA;
+  --ds-accent-soft: rgba(59, 130, 246, 0.12);
+  --ds-focus: #FF4F00;
   --ds-success: #34D399;
   --ds-success-soft: rgba(34, 160, 107, 0.14);
   --ds-warning: #F59E0B;

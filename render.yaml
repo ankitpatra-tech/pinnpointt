@@ -16,5 +16,19 @@ services:
         generateValue: true
       - key: TRUST_PROXY
         value: "true"
+      - key: TRUST_PROXY_HEADER
+        value: "cf"
       - key: ENABLE_HSTS
         value: "true"
+      - key: ENABLE_SELF_KEEPALIVE
+        value: "false"
+      - key: RELAY_GLOBAL_DAILY_BYTES
+        value: "157286400"
+      - key: RELAY_IP_DAILY_BYTES
+        value: "33554432"
+      - key: RELAY_ALLOW_FILE_LANE
+        value: "true"
+      - key: CLOUDFLARE_TURN_KEY_ID
+        sync: false
+      - key: CLOUDFLARE_TURN_API_TOKEN
+        sync: false

@@ -30,13 +30,64 @@ import { getSavedUsername, saveUsername, generateDefaultUsername } from '../lib/
 import { wakeLock } from '../lib/wakeLock';
 import { stripImageMetadata, isMetadataStrippable } from '../lib/privacyShield';
 import { TransferController, TransferManager } from '../lib/webrtc/transferController';
-import { openZeroTraceViewer } from '../ui/zeroTraceViewer';
 import { inspectFileSafety } from '../lib/safety';
 import { playConnectSound, playCompleteSound, isSoundMuted, toggleSoundMuted } from '../lib/audioHaptics';
-import { openOnboardingModal, shouldShowOnboardingOnStartup } from '../ui/onboardingModal';
-import { startCameraQRScanner, extractRoomCode, extractRoomInvite, type QRScannerSession } from '../lib/qrScanner';
+import type { QRScannerSession, RoomInvite } from '../lib/qrScanner';
 import { extractFilesFromDataTransfer } from '../lib/dropFiles';
 import type { AppConnectionState, ChatFeedEntry, TransferItemState } from './types';
+
+const INVITE_SECRET_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** Lightweight room-invite parser kept in the engine so the camera QR scanner loads lazily. */
+function parseRoomInvite(raw: string): RoomInvite | null {
+  if (!raw) return null;
+  const str = raw.trim();
+  const schemeMatch = str.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    const isInvitePrefix = scheme === 'room' || scheme === 'pin' || scheme === 'pinnpointt';
+    if (!isInvitePrefix && scheme !== 'http' && scheme !== 'https') {
+      return null;
+    }
+  }
+  try {
+    const url = new URL(str, window.location.origin);
+    const hash = url.hash.replace(/^#/, '');
+    const hashParams = new URLSearchParams(hash);
+    const rawSecret = hashParams.get('k')?.trim() || '';
+    const secret = INVITE_SECRET_PATTERN.test(rawSecret) ? rawSecret : undefined;
+    const roomParam = url.searchParams.get('room');
+    if (roomParam && /^[A-Za-z0-9]{6,8}$/.test(roomParam.trim())) {
+      return { code: roomParam.trim().toUpperCase(), secret };
+    }
+    const hashRoom = hashParams.get('room');
+    if (hashRoom && /^[A-Za-z0-9]{6,8}$/.test(hashRoom.trim())) {
+      return { code: hashRoom.trim().toUpperCase(), secret };
+    }
+    const pathMatch = url.pathname.match(/\/([A-Za-z0-9]{6})$/);
+    if (pathMatch) return { code: pathMatch[1].toUpperCase(), secret };
+  } catch {
+    // Not a full URL
+  }
+  const paramMatch = str.match(/[?&#]room=([A-Za-z0-9]{6,8})/i);
+  if (paramMatch) {
+    const secretMatch = str.match(/[#&]k=([A-Za-z0-9_-]{16,64})/i);
+    return {
+      code: paramMatch[1].toUpperCase(),
+      secret: secretMatch ? secretMatch[1] : undefined,
+    };
+  }
+  const prefixMatch = str.match(/^(?:ROOM|PIN|PINNPOINTT):?\s*([A-Za-z0-9]{6,8})$/i);
+  if (prefixMatch) return { code: prefixMatch[1].toUpperCase() };
+  if (/^[A-Za-z0-9]{6}$/.test(str)) {
+    return { code: str.toUpperCase() };
+  }
+  return null;
+}
+
+function parseRoomCode(raw: string): string | null {
+  return parseRoomInvite(raw)?.code ?? null;
+}
 
 const getSignalUrl = (): string => {
   const env = (import.meta as unknown as { env?: { VITE_SIGNALING_URL?: string; VITE_SIGNAL_URL?: string } }).env;
@@ -107,6 +158,8 @@ export function usePinnPointtEngine(
     () => getCustomIceServersFromStorage().usingCustomRelay,
   );
   const [relayLimitNotice, setRelayLimitNotice] = useState<string | null>(null);
+  const [safetyCode, setSafetyCode] = useState<string | null>(null);
+  const [linkSecretBound, setLinkSecretBound] = useState<boolean>(false);
 
   const stateRef = useRef<AppConnectionState>('creating');
   const connectionTypeRef = useRef<ActiveConnectionType>('unknown');
@@ -119,6 +172,7 @@ export function usePinnPointtEngine(
   const disposeFileReceiverRef = useRef<(() => void) | null>(null);
   const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const joinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const coldStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const joiningStageRef = useRef<string>('connecting-server');
   const peerUsernameRef = useRef<string>('Other Device');
   const myUsernameRef = useRef<string>(myUsername);
@@ -132,8 +186,12 @@ export function usePinnPointtEngine(
   const transferManagerRef = useRef<TransferManager>(new TransferManager());
   const controllersByIdRef = useRef<Map<string, TransferController>>(new Map());
   const downloadsByIdRef = useRef<Map<string, () => void>>(new Map());
+  const objectUrlsByIdRef = useRef<Map<string, string>>(new Map());
+  const relayBlockedReasonRef = useRef<Map<string, string>>(new Map());
+  const lastRelayErrToastAtRef = useRef<number>(0);
   const cleanupsByIdRef = useRef<Map<string, () => Promise<void>>>(new Map());
-  const cleanupsRef = useRef<Array<() => Promise<void>>>([]);
+  const saveAllTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const didInitRef = useRef<boolean>(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragCounterRef = useRef<number>(0);
   const qrScannerRef = useRef<QRScannerSession | null>(null);
@@ -176,18 +234,51 @@ export function usePinnPointtEngine(
     }
   }, []);
 
+  const clearColdStartTimer = useCallback(() => {
+    if (coldStartTimerRef.current) {
+      clearTimeout(coldStartTimerRef.current);
+      coldStartTimerRef.current = null;
+    }
+  }, []);
+
+  const armColdStartTimer = useCallback((isCurrent: () => boolean) => {
+    clearColdStartTimer();
+    coldStartTimerRef.current = setTimeout(() => {
+      coldStartTimerRef.current = null;
+      if (
+        isCurrent() &&
+        stateRef.current === 'joining' &&
+        joiningStageRef.current === 'connecting-server'
+      ) {
+        setJoiningStageText('Waking pairing server. This can take a few seconds...');
+      }
+    }, 4_000);
+  }, [clearColdStartTimer]);
+
   const cleanup = useCallback(() => {
     sessionGenRef.current += 1;
+    clearColdStartTimer();
+    while (saveAllTimersRef.current.length > 0) {
+      const t = saveAllTimersRef.current.pop();
+      if (t) clearTimeout(t);
+    }
     if (disposeFileReceiverRef.current) {
       disposeFileReceiverRef.current();
       disposeFileReceiverRef.current = null;
     }
     void wakeLock.releaseAll();
 
-    while (cleanupsRef.current.length > 0) {
-      const fn = cleanupsRef.current.pop();
-      if (fn) void fn().catch(() => {});
+    for (const url of objectUrlsByIdRef.current.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
     }
+    objectUrlsByIdRef.current.clear();
+
+    for (const fn of cleanupsByIdRef.current.values()) {
+      void fn().catch(() => {});
+    }
+    cleanupsByIdRef.current.clear();
 
     if (joinTimeoutRef.current) {
       clearTimeout(joinTimeoutRef.current);
@@ -217,11 +308,13 @@ export function usePinnPointtEngine(
     transferManagerRef.current.clear();
     controllersByIdRef.current.clear();
     downloadsByIdRef.current.clear();
-    cleanupsByIdRef.current.clear();
+    relayBlockedReasonRef.current.clear();
     connectionTypeRef.current = 'unknown';
     setConnectionType('unknown');
     setRelayLimitNotice(null);
-  }, []);
+    setSafetyCode(null);
+    setLinkSecretBound(false);
+  }, [clearColdStartTimer]);
 
   const patchTransfer = useCallback((id: string, updater: (prev: TransferItemState) => TransferItemState) => {
     setTransfers((prev) => prev.map((t) => (t.id === id ? updater(t) : t)));
@@ -276,7 +369,7 @@ export function usePinnPointtEngine(
         appendSystemNotice(
           `Skipped ${label} (> 3 MB on public relay). Same Wi-Fi/hotspot or custom relay removes this limit.`,
         );
-        showToast('Public relay allows files up to 3 MB — add your free relay in Settings');
+        showToast('Public relay allows files up to 3 MB. Add your free relay in Settings.');
       }
 
       return allowed;
@@ -334,13 +427,13 @@ export function usePinnPointtEngine(
               appendSystemNotice(
                 `Could not strip EXIF metadata from "${rawFile.name}"; sent original file.`,
               );
-              showToast(`EXIF strip failed for "${rawFile.name}" — sent original`, 3500);
+              showToast(`EXIF strip failed for "${rawFile.name}". Sent original.`, 3500);
             }
           } catch {
             appendSystemNotice(
               `Could not strip EXIF metadata from "${rawFile.name}"; sent original file.`,
             );
-            showToast(`EXIF strip failed for "${rawFile.name}" — sent original`, 3500);
+            showToast(`EXIF strip failed for "${rawFile.name}". Sent original.`, 3500);
           }
         }
 
@@ -391,6 +484,7 @@ export function usePinnPointtEngine(
               pausedBy: undefined,
             }));
           } else if (ctrlState === 'cancelled') {
+            if (relayBlockedReasonRef.current.has(fileId)) return;
             patchTransfer(fileId, (t) => ({
               ...t,
               status: 'cancelled',
@@ -451,7 +545,15 @@ export function usePinnPointtEngine(
           }));
           playCompleteSound();
         } catch (err) {
-          if (controller.isCancelled()) {
+          const relayErr = relayBlockedReasonRef.current.get(fileId);
+          if (relayErr) {
+            relayBlockedReasonRef.current.delete(fileId);
+            patchTransfer(fileId, (t) => ({
+              ...t,
+              status: 'error',
+              error: relayErr,
+            }));
+          } else if (controller.isCancelled()) {
             patchTransfer(fileId, (t) => ({ ...t, status: 'cancelled', cancelledBy: 'you' }));
           } else {
             patchTransfer(fileId, (t) => ({
@@ -461,6 +563,7 @@ export function usePinnPointtEngine(
             }));
           }
         } finally {
+          relayBlockedReasonRef.current.delete(fileId);
           transferManagerRef.current.remove(fileId);
           controllersByIdRef.current.delete(fileId);
         }
@@ -469,7 +572,7 @@ export function usePinnPointtEngine(
       isSendingRef.current = false;
       void wakeLock.release('transfer');
     }
-  }, [filterFilesForRelayLimit, patchTransfer, sendJSON, showToast]);
+  }, [appendSystemNotice, filterFilesForRelayLimit, patchTransfer, sendJSON, showToast]);
 
   const attachIncomingFiles = useCallback((controlChannel: RTCDataChannel, fileChannel: RTCDataChannel | null) => {
     if (disposeFileReceiverRef.current) disposeFileReceiverRef.current();
@@ -555,7 +658,6 @@ export function usePinnPointtEngine(
           controllersByIdRef.current.delete(fileId);
 
           if (received.cleanup) {
-            cleanupsRef.current.push(received.cleanup);
             cleanupsByIdRef.current.set(fileId, received.cleanup);
           }
 
@@ -568,17 +670,33 @@ export function usePinnPointtEngine(
 
           const triggerDownload = () => {
             if (received.isZeroTrace) {
-              void openZeroTraceViewer({
-                blob: received.blob,
-                fileName: received.name,
-                onClose: () => {
-                  cleanupsByIdRef.current.delete(fileId);
-                  if (received.cleanup) void received.cleanup();
-                },
-              });
+              void import('../ui/zeroTraceViewer').then(({ openZeroTraceViewer }) =>
+                openZeroTraceViewer({
+                  blob: received.blob,
+                  fileName: received.name,
+                  onClose: () => {
+                    cleanupsByIdRef.current.delete(fileId);
+                    if (received.cleanup) void received.cleanup();
+                  },
+                }),
+              );
               return;
             }
-            downloadFile(received.blob, received.name);
+            const cachedUrl = objectUrlsByIdRef.current.get(fileId);
+            if (cachedUrl) {
+              const anchor = document.createElement('a');
+              anchor.href = cachedUrl;
+              anchor.download = received.name;
+              anchor.style.display = 'none';
+              document.body.appendChild(anchor);
+              anchor.click();
+              setTimeout(() => anchor.parentNode?.removeChild(anchor), 250);
+              return;
+            }
+            const url = downloadFile(received.blob, received.name);
+            if (url) {
+              objectUrlsByIdRef.current.set(fileId, url);
+            }
           };
 
           if (!received.isDirectDiskSave) {
@@ -737,7 +855,21 @@ export function usePinnPointtEngine(
               isMine: false,
             }),
           );
+          if (typeof msg.id === 'string' && msg.id.length > 0 && msg.id.length <= 128) {
+            sendJSON({ type: 'chat-ack', id: safeMsgId });
+          }
           setUnreadChatCount((c) => c + 1);
+        } else if (msg.type === 'chat-ack') {
+          if (typeof msg.id === 'string' && msg.id.length > 0 && msg.id.length <= 128) {
+            const ackId = msg.id;
+            setChatEntries((prev) =>
+              prev.map((entry) =>
+                entry.kind === 'message' && entry.isMine && entry.id === ackId && !entry.delivered
+                  ? { ...entry, delivered: true }
+                  : entry,
+              ),
+            );
+          }
         } else if (msg.type === 'username-update') {
           const oldName = peerUsernameRef.current;
           const newName = sanitizeDisplayName(msg.username, 'Other Device');
@@ -780,6 +912,43 @@ export function usePinnPointtEngine(
     }
   }, [appendSystemNotice, attachIncomingFiles, sendFilesInternal, sendJSON, updateAppState]);
 
+  const handleConnectedSignalingError = useCallback(
+    (err: Error) => {
+      const msg = err.message || '';
+      const lower = msg.toLowerCase();
+      if (
+        lower.includes('relay') ||
+        lower.includes('bandwidth') ||
+        lower.includes('daily') ||
+        lower.includes('file transfers are disabled') ||
+        lower.includes('rate limit')
+      ) {
+        const now = Date.now();
+        if (now - lastRelayErrToastAtRef.current < 3000) return;
+        lastRelayErrToastAtRef.current = now;
+        showToast(msg, 4500);
+        appendSystemNotice(msg);
+        if (lower.includes('limit') || lower.includes('disabled')) {
+          setRelayLimitNotice(msg);
+          if (peerRef.current?.isWsRelayActive()) {
+            for (const t of transfersRef.current) {
+              if (t.isMine && (t.status === 'transferring' || t.status === 'paused')) {
+                relayBlockedReasonRef.current.set(t.id, msg);
+                controllersByIdRef.current.get(t.id)?.cancel(true);
+                patchTransfer(t.id, (prev) => ({
+                  ...prev,
+                  status: 'error',
+                  error: msg,
+                }));
+              }
+            }
+          }
+        }
+      }
+    },
+    [appendSystemNotice, patchTransfer, showToast],
+  );
+
   const createRoom = useCallback(async () => {
     cleanup();
     lastActionRef.current = { mode: 'host' };
@@ -820,12 +989,17 @@ export function usePinnPointtEngine(
           usingCustomRelayRef.current = customRelay;
           setUsingCustomRelay(customRelay);
         },
-        onSafetyCode: (code) => {
+        onSafetyCode: (code, meta) => {
           if (!isCurrent()) return;
-          appendSystemNotice(`Session safety code: ${code} — verify both screens match`);
+          setSafetyCode(code);
+          const bound = Boolean(meta?.linkSecretBound);
+          setLinkSecretBound(bound);
+          const suffix = meta?.viaRelay && !bound ? ' (joined by code without invite secret)' : '';
+          appendSystemNotice(`Session safety code: ${code}${suffix}. Verify both screens match.`);
         },
         onConnected: () => {
           if (!isCurrent()) return;
+          clearColdStartTimer();
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -844,7 +1018,11 @@ export function usePinnPointtEngine(
         },
         onError: (err: Error) => {
           if (!isCurrent()) return;
-          if (stateRef.current === 'connected') return;
+          if (stateRef.current === 'connected') {
+            handleConnectedSignalingError(err);
+            return;
+          }
+          clearColdStartTimer();
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -872,7 +1050,7 @@ export function usePinnPointtEngine(
       setErrorMessage(e instanceof Error ? e.message : 'Failed to create room.');
       updateAppState('error');
     }
-  }, [armJoinWatchdog, attachDataChannel, cleanup, updateAppState]);
+  }, [appendSystemNotice, armJoinWatchdog, attachDataChannel, cleanup, clearColdStartTimer, handleConnectedSignalingError, updateAppState]);
 
   const joinRoom = useCallback(async (rawCode: string, secret?: string) => {
     cleanup();
@@ -897,11 +1075,17 @@ export function usePinnPointtEngine(
       peerRef.current = peer;
 
       const isCurrent = () => myGen === sessionGenRef.current && peerRef.current === peer;
+      armColdStartTimer(isCurrent);
       const events: PeerEvents = {
         onStageChange: (stage, label) => {
           if (!isCurrent()) return;
           joiningStageRef.current = stage;
           setJoiningStageText(label);
+          if (stage === 'connecting-server') {
+            armColdStartTimer(isCurrent);
+          } else {
+            clearColdStartTimer();
+          }
           if (stateRef.current === 'joining') armJoinWatchdog();
         },
         onTelemetry: (line) => {
@@ -915,12 +1099,17 @@ export function usePinnPointtEngine(
           usingCustomRelayRef.current = customRelay;
           setUsingCustomRelay(customRelay);
         },
-        onSafetyCode: (code) => {
+        onSafetyCode: (code, meta) => {
           if (!isCurrent()) return;
-          appendSystemNotice(`Session safety code: ${code} — verify both screens match`);
+          setSafetyCode(code);
+          const bound = Boolean(meta?.linkSecretBound);
+          setLinkSecretBound(bound);
+          const suffix = meta?.viaRelay && !bound ? ' (joined by code without invite secret)' : '';
+          appendSystemNotice(`Session safety code: ${code}${suffix}. Verify both screens match.`);
         },
         onConnected: () => {
           if (!isCurrent()) return;
+          clearColdStartTimer();
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -939,7 +1128,11 @@ export function usePinnPointtEngine(
         },
         onError: (err: Error) => {
           if (!isCurrent()) return;
-          if (stateRef.current === 'connected') return;
+          if (stateRef.current === 'connected') {
+            handleConnectedSignalingError(err);
+            return;
+          }
+          clearColdStartTimer();
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -959,6 +1152,7 @@ export function usePinnPointtEngine(
       await peer.joinRoom(cleanCode, cleanSecret);
     } catch (e) {
       if (myGen !== sessionGenRef.current) return;
+      clearColdStartTimer();
       if (joinTimeoutRef.current) {
         clearTimeout(joinTimeoutRef.current);
         joinTimeoutRef.current = null;
@@ -967,7 +1161,7 @@ export function usePinnPointtEngine(
       cleanup();
       updateAppState('error');
     }
-  }, [armJoinWatchdog, attachDataChannel, cleanup, updateAppState]);
+  }, [appendSystemNotice, armColdStartTimer, armJoinWatchdog, attachDataChannel, cleanup, clearColdStartTimer, handleConnectedSignalingError, updateAppState]);
 
   const retryConnection = useCallback(() => {
     const last = lastActionRef.current;
@@ -1021,7 +1215,7 @@ export function usePinnPointtEngine(
       timestamp,
     });
     if (!sent) {
-      showToast('Message could not be sent — connection not ready');
+      showToast('Message could not be sent. Connection not ready.');
       return;
     }
     setChatEntries((prev) =>
@@ -1032,6 +1226,7 @@ export function usePinnPointtEngine(
         text: clean,
         timestamp,
         isMine: true,
+        delivered: false,
       }),
     );
   }, [appendSystemNotice, sendFilesInternal, sendJSON, showToast]);
@@ -1053,7 +1248,7 @@ export function usePinnPointtEngine(
       sender: myUsernameRef.current,
     };
     if (!sendJSON({ type: 'clipboard-sync', item })) {
-      showToast('Clipboard sync failed — connection not ready');
+      showToast('Clipboard sync failed. Connection not ready.');
       return;
     }
     setChatEntries((prev) =>
@@ -1172,21 +1367,41 @@ export function usePinnPointtEngine(
 
   const downloadAllReady = useCallback(() => {
     // Only batch-download files verified as safe and unblocked (never warning/danger/blocked payloads).
-    for (const t of transfersRef.current) {
-      if (
-        !t.dismissed &&
-        t.status === 'completed' &&
-        t.hasDownload &&
-        !t.isBlockedHash &&
-        t.riskLevel === 'safe'
-      ) {
-        downloadsByIdRef.current.get(t.id)?.();
-      }
+    const eligibleIds = transfersRef.current
+      .filter(
+        (t) =>
+          !t.dismissed &&
+          t.status === 'completed' &&
+          t.hasDownload &&
+          !t.isBlockedHash &&
+          t.riskLevel === 'safe',
+      )
+      .map((t) => t.id);
+    if (eligibleIds.length === 0) return;
+
+    if (eligibleIds.length >= 2) {
+      showToast(`Saving ${eligibleIds.length} files. Allow multiple downloads if prompted.`, 4000);
     }
-  }, []);
+
+    const myGen = sessionGenRef.current;
+    eligibleIds.forEach((id, index) => {
+      const timer = setTimeout(() => {
+        if (myGen !== sessionGenRef.current) return;
+        downloadsByIdRef.current.get(id)?.();
+      }, index * 300);
+      saveAllTimersRef.current.push(timer);
+    });
+  }, [showToast]);
 
   const dismissTransfer = useCallback((fileId: string) => {
     downloadsByIdRef.current.delete(fileId);
+    const url = objectUrlsByIdRef.current.get(fileId);
+    if (url) {
+      objectUrlsByIdRef.current.delete(fileId);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    }
     const cleanupFn = cleanupsByIdRef.current.get(fileId);
     if (cleanupFn) {
       cleanupsByIdRef.current.delete(fileId);
@@ -1213,6 +1428,8 @@ export function usePinnPointtEngine(
         qrScannerRef.current.stop();
         qrScannerRef.current = null;
       }
+      const { startCameraQRScanner } = await import('../lib/qrScanner');
+      if (myScannerGen !== scannerSessionGenRef.current) return;
       const session = await startCameraQRScanner(
         videoEl,
         (code, secret) => {
@@ -1248,6 +1465,8 @@ export function usePinnPointtEngine(
 
   // Initialize room on mount or auto-join URL code (and sweep stale OPFS temp files)
   useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
     void cleanupOrphanedOpfsTempFiles();
     const idleTimer = setTimeout(() => {
       preloadServerlessSignaling();
@@ -1258,8 +1477,10 @@ export function usePinnPointtEngine(
       void joinRoom(initialRoomFromUrl, initialSecretFromUrl || undefined);
     } else {
       void createRoom();
-      if (shouldShowOnboardingOnStartup()) {
-        onboardingTimer = setTimeout(() => openOnboardingModal(), 350);
+      if (localStorage.getItem('pinnpointt_onboarding_dismissed') !== '1') {
+        onboardingTimer = setTimeout(() => {
+          void import('../ui/onboardingModal').then((m) => m.openOnboardingModal());
+        }, 350);
       }
     }
     return () => {
@@ -1374,6 +1595,9 @@ export function usePinnPointtEngine(
     return () => window.removeEventListener('paste', onPaste);
   }, [dispatchClipboardSync, handleQueueOrSendFiles, showToast]);
 
+  const dismissRelayLimitNotice = useCallback(() => setRelayLimitNotice(null), []);
+  const clearUnreadChat = useCallback(() => setUnreadChatCount(0), []);
+
   return {
     state,
     roomCode,
@@ -1392,9 +1616,11 @@ export function usePinnPointtEngine(
     connectionType,
     usingCustomRelay,
     relayLimitNotice,
-    dismissRelayLimitNotice: () => setRelayLimitNotice(null),
+    safetyCode,
+    linkSecretBound,
+    dismissRelayLimitNotice,
     refreshCustomRelayStatus,
-    clearUnreadChat: () => setUnreadChatCount(0),
+    clearUnreadChat,
     showToast,
     createRoom,
     joinRoom,
@@ -1418,7 +1644,7 @@ export function usePinnPointtEngine(
     toggleSound,
     startScanner,
     stopScanner,
-    extractRoomCode,
-    extractRoomInvite,
+    extractRoomCode: parseRoomCode,
+    extractRoomInvite: parseRoomInvite,
   };
 }

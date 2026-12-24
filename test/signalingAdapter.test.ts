@@ -1,10 +1,22 @@
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import WebSocket from 'ws';
 import {
   HybridSignalingAdapter,
   ServerlessSignalingAdapter,
   type SignalingAdapter,
   type SignalingMessage,
 } from '../src/lib/webrtc/signalingAdapter';
-import { PeerManager } from '../src/lib/webrtc/PeerConnection';
+import {
+  PeerManager,
+  WS_RELAY_FALLBACK_MS,
+  WS_RELAY_FALLBACK_TURN_MS,
+  WS_RELAY_BACKPRESSURE_HIGH_WATER,
+  type SafetyCodeMeta,
+} from '../src/lib/webrtc/PeerConnection';
+import { extractClientIp, hashClientIp, isTrustedProxyEnabled } from '../server/clientIp';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -547,6 +559,585 @@ async function run() {
     assert(downgradeError.toLowerCase().includes('secret mismatch'), `Expected downgrade error, got "${downgradeError}"`);
     dGuest.close();
     console.log('✓ Out-of-band #k= link secret binding & downgrade-attack rejection verified');
+  }
+
+  // 7. Client IP extraction & X-Forwarded-For spoofing defense
+  console.log('Test 7: Reverse-proxy client IP extraction & spoofing defense');
+  {
+    const prevTrust = process.env['TRUST_PROXY'];
+    const prevHeader = process.env['TRUST_PROXY_HEADER'];
+    const prevHops = process.env['TRUST_PROXY_HOPS'];
+    const prevRender = process.env['RENDER'];
+    const prevRenderUrl = process.env['RENDER_EXTERNAL_URL'];
+
+    const makeReq = (headers: http.IncomingHttpHeaders, remoteAddress = '10.0.0.1'): http.IncomingMessage =>
+      ({ headers, socket: { remoteAddress } }) as unknown as http.IncomingMessage;
+
+    try {
+      delete process.env['RENDER'];
+      delete process.env['RENDER_EXTERNAL_URL'];
+      delete process.env['TRUST_PROXY_HEADER'];
+      delete process.env['TRUST_PROXY_HOPS'];
+
+      process.env['TRUST_PROXY'] = 'false';
+      assert(!isTrustedProxyEnabled(), 'TRUST_PROXY=false must disable proxy trust');
+      assert(
+        extractClientIp(makeReq({ 'x-forwarded-for': '203.0.113.99' }, '198.51.100.7')) === '198.51.100.7',
+        'Disabled TRUST_PROXY must ignore X-Forwarded-For',
+      );
+
+      process.env['TRUST_PROXY'] = 'true';
+      assert(isTrustedProxyEnabled(), 'TRUST_PROXY=true must enable proxy trust');
+      assert(
+        extractClientIp(makeReq({ 'x-forwarded-for': '1.2.3.4, 203.0.113.10' })) === '203.0.113.10',
+        'Default XFF mode must use rightmost hop (ignore spoofed leftmost entry)',
+      );
+      assert(
+        extractClientIp(makeReq({ 'x-forwarded-for': ['1.2.3.4', '198.51.100.20'] })) === '198.51.100.20',
+        'Array X-Forwarded-For headers must join all lines and pick rightmost hop',
+      );
+      assert(
+        extractClientIp(makeReq({ 'x-forwarded-for': 'not-an-ip' }, '10.0.0.9')) === '10.0.0.9',
+        'Invalid X-Forwarded-For value must fall back to socket remoteAddress',
+      );
+
+      const hV4 = hashClientIp(makeReq({ 'x-forwarded-for': '203.0.113.10' }));
+      const hMapped = hashClientIp(makeReq({ 'x-forwarded-for': '::ffff:203.0.113.10' }));
+      assert(hV4 === hMapped, 'IPv4-mapped IPv6 address must hash identically to IPv4');
+
+      process.env['TRUST_PROXY_HOPS'] = '2';
+      assert(
+        extractClientIp(makeReq({ 'x-forwarded-for': '9.9.9.9, 203.0.113.42, 10.1.0.5' })) === '203.0.113.42',
+        'TRUST_PROXY_HOPS=2 must skip 2 rightmost proxy hops',
+      );
+
+      delete process.env['TRUST_PROXY_HOPS'];
+      process.env['TRUST_PROXY_HEADER'] = 'cf';
+      assert(
+        extractClientIp(makeReq({ 'cf-connecting-ip': '203.0.113.55', 'x-forwarded-for': '1.1.1.1, 2.2.2.2' })) ===
+          '203.0.113.55',
+        'TRUST_PROXY_HEADER=cf must read CF-Connecting-IP',
+      );
+
+      delete process.env['TRUST_PROXY'];
+      process.env['RENDER'] = 'true';
+      assert(isTrustedProxyEnabled(), 'RENDER=true must auto-enable trusted proxy mode');
+      console.log('✓ Reverse-proxy client IP extraction & spoofing defense verified');
+    } finally {
+      if (prevTrust === undefined) delete process.env['TRUST_PROXY']; else process.env['TRUST_PROXY'] = prevTrust;
+      if (prevHeader === undefined) delete process.env['TRUST_PROXY_HEADER']; else process.env['TRUST_PROXY_HEADER'] = prevHeader;
+      if (prevHops === undefined) delete process.env['TRUST_PROXY_HOPS']; else process.env['TRUST_PROXY_HOPS'] = prevHops;
+      if (prevRender === undefined) delete process.env['RENDER']; else process.env['RENDER'] = prevRender;
+      if (prevRenderUrl === undefined) delete process.env['RENDER_EXTERNAL_URL']; else process.env['RENDER_EXTERNAL_URL'] = prevRenderUrl;
+    }
+  }
+
+  // Helpers for live signaling server hardening tests
+  const getFreePort = (): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const srv = net.createServer();
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        srv.close(() => {
+          if (addr && typeof addr === 'object') resolve(addr.port);
+          else reject(new Error('Failed to obtain free port'));
+        });
+      });
+      srv.on('error', reject);
+    });
+
+  const startServer = async (extraEnv: Record<string, string | undefined>) => {
+    const port = await getFreePort();
+    const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
+    let stdout = '';
+    let stderr = '';
+    const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port) };
+    for (const [k, v] of Object.entries(extraEnv)) {
+      if (v === undefined) delete env[k];
+      else env[k] = v;
+    }
+    const child = spawn(process.execPath, [tsxCli, path.resolve('server/signaling.ts')], {
+      cwd: process.cwd(),
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout?.on('data', (d) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d) => { stderr += d.toString(); });
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const req = http.get(`http://127.0.0.1:${port}/health`, (res) => {
+          res.resume();
+          resolve(res.statusCode === 200);
+        });
+        req.on('error', () => resolve(false));
+        req.setTimeout(500, () => { req.destroy(); resolve(false); });
+      });
+      if (ok) return { child, port, getStdout: () => stdout, getStderr: () => stderr };
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    child.kill('SIGTERM');
+    throw new Error(`Signaling server failed to start on port ${port}: ${stderr}`);
+  };
+
+  const stopServer = async (child: ChildProcess) => {
+    if (child.exitCode !== null) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve();
+      }, 2000);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      child.kill('SIGTERM');
+    });
+  };
+
+  const connectWs = (url: string, headers: Record<string, string> = {}): Promise<WebSocket> =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, { headers });
+      ws.once('open', () => resolve(ws));
+      ws.once('error', reject);
+      ws.once('unexpected-response', (_req, res) => {
+        res.resume();
+        reject(new Error(`HTTP ${res.statusCode}`));
+      });
+    });
+
+  const probeWsStatus = (url: string, headers: Record<string, string> = {}): Promise<number> =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(url, { headers });
+      ws.once('open', () => {
+        ws.close();
+        resolve(101);
+      });
+      ws.once('unexpected-response', (_req, res) => {
+        res.resume();
+        resolve(res.statusCode || 0);
+      });
+      ws.once('error', () => resolve(0));
+    });
+
+  const createMsgQueue = (ws: WebSocket) => {
+    const queue: Array<Record<string, unknown>> = [];
+    const waiters: Array<{
+      pred: (m: Record<string, unknown>) => boolean;
+      resolve: (m: Record<string, unknown>) => void;
+      reject: (e: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }> = [];
+    ws.on('message', (data) => {
+      const msg = JSON.parse(data.toString()) as Record<string, unknown>;
+      if (msg.type === 'pong') return;
+      const idx = waiters.findIndex((w) => w.pred(msg));
+      if (idx >= 0) {
+        const [waiter] = waiters.splice(idx, 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(msg);
+      } else {
+        queue.push(msg);
+      }
+    });
+    const waitFor = (pred: (m: Record<string, unknown>) => boolean, label: string, timeoutMs = 4000) => {
+      const qIdx = queue.findIndex(pred);
+      if (qIdx >= 0) {
+        return Promise.resolve(queue.splice(qIdx, 1)[0]);
+      }
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const i = waiters.findIndex((w) => w.resolve === resolve);
+          if (i >= 0) waiters.splice(i, 1);
+          reject(new Error(`Timed out waiting for ${label}`));
+        }, timeoutMs);
+        waiters.push({ pred, resolve, reject, timer });
+      });
+    };
+    return { waitFor, queue };
+  };
+
+  // 8. Room lifecycle fixes (multi-room socket leak, re-claim stranding, relay-kex reconnect replay, keep-alive opt-in)
+  console.log('Test 8: Signaling server room-lifecycle fixes & opt-in keep-alive');
+  {
+    const srv = await startServer({
+      NODE_ENV: 'development',
+      TRUST_PROXY: 'true',
+      RENDER_EXTERNAL_URL: 'https://example.onrender.com',
+      ENABLE_SELF_KEEPALIVE: undefined,
+      RELAY_IP_DAILY_BYTES: '180',
+      RELAY_GLOBAL_DAILY_BYTES: '400',
+      RELAY_ALLOW_FILE_LANE: 'true',
+    });
+    const wsUrl = `ws://127.0.0.1:${srv.port}`;
+    try {
+      assert(
+        srv.getStdout().includes('Self keep-alive is disabled'),
+        'Expected keep-alive to remain disabled when ENABLE_SELF_KEEPALIVE is not true',
+      );
+
+      // 8a. Multi-room socket cleanup on create -> create and create -> join
+      const wsA = await connectWs(wsUrl, { 'x-forwarded-for': '203.0.113.1' });
+      const wsB = await connectWs(wsUrl, { 'x-forwarded-for': '203.0.113.2' });
+      const qA = createMsgQueue(wsA);
+      const qB = createMsgQueue(wsB);
+
+      wsA.send(JSON.stringify({ type: 'create', room: 'ROOM01' }));
+      await qA.waitFor((m) => m.type === 'room-created' && m.room === 'ROOM01', 'room-created ROOM01');
+      wsB.send(JSON.stringify({ type: 'join', room: 'ROOM01' }));
+      await qB.waitFor((m) => m.type === 'room-joined' && m.room === 'ROOM01', 'room-joined ROOM01');
+      await qA.waitFor((m) => m.type === 'peer-joined' && m.room === 'ROOM01', 'peer-joined ROOM01');
+
+      // 8b. Re-claim must NOT destroy room or strand second active peer
+      wsA.send(JSON.stringify({ type: 'create', room: 'ROOM01' }));
+      const reclaimErr = await qA.waitFor((m) => m.type === 'error', 'reclaim rejection error');
+      assert(
+        String(reclaimErr.message).includes('Room already exists'),
+        `Expected Room already exists error, got ${JSON.stringify(reclaimErr)}`,
+      );
+      // Verify Room ROOM01 is still intact and B receives A's signaling message
+      wsA.send(JSON.stringify({ type: 'offer', sdp: 'v=0 still-alive' }));
+      const offerMsg = await qB.waitFor((m) => m.type === 'offer', 'offer after refused reclaim');
+      assert(offerMsg.sdp === 'v=0 still-alive', 'Second peer must remain connected after refused reclaim');
+
+      // Switching wsA to create ROOM02 must remove wsA from ROOM01 and notify wsB with peer-left
+      wsA.send(JSON.stringify({ type: 'create', room: 'ROOM02' }));
+      await qB.waitFor((m) => m.type === 'peer-left', 'peer-left in ROOM01 after wsA creates ROOM02');
+      await qA.waitFor((m) => m.type === 'room-created' && m.room === 'ROOM02', 'room-created ROOM02');
+
+      // Switching wsB to join ROOM02 removes wsB from ROOM01 cleanly
+      wsB.send(JSON.stringify({ type: 'join', room: 'ROOM02' }));
+      await qB.waitFor((m) => m.type === 'room-joined' && m.room === 'ROOM02', 'room-joined ROOM02');
+      await qA.waitFor((m) => m.type === 'peer-joined' && m.room === 'ROOM02', 'peer-joined ROOM02');
+
+      // 8c. relay-kex sent while other peer is absent during 15s grace window must replay on reconnect
+      wsB.close();
+      await qA.waitFor((m) => m.type === 'peer-left', 'peer-left when wsB disconnects');
+
+      const pk = { kty: 'EC', crv: 'P-256', x: 'AAAAAAAAAAAAAAAAAAAAAA', y: 'BBBBBBBBBBBBBBBBBBBBBB' };
+      wsA.send(JSON.stringify({ type: 'relay-kex', publicKey: pk, linkSecretBound: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const unexpectedErr = qA.queue.find((m) => m.type === 'error');
+      assert(!unexpectedErr, `relay-kex while peer absent must not lock out or error, got ${JSON.stringify(unexpectedErr)}`);
+
+      const wsB2 = await connectWs(wsUrl, { 'x-forwarded-for': '203.0.113.2' });
+      const qB2 = createMsgQueue(wsB2);
+      wsB2.send(JSON.stringify({ type: 'join', room: 'ROOM02' }));
+      await qB2.waitFor((m) => m.type === 'room-joined' && m.room === 'ROOM02', 'wsB2 room-joined');
+      await qA.waitFor((m) => m.type === 'peer-joined' && m.room === 'ROOM02', 'wsA peer-joined after reconnect');
+      const replayedKex = await qB2.waitFor((m) => m.type === 'relay-kex', 'replayed relay-kex on rejoin');
+      const replayedPk = replayedKex.publicKey as { x?: string; y?: string };
+      assert(
+        replayedPk.x === pk.x && replayedPk.y === pk.y && replayedKex.linkSecretBound === true,
+        `Expected exact replayed relay-kex, got ${JSON.stringify(replayedKex)}`,
+      );
+
+      // Once delivered, a second relay-kex from wsA MUST be rejected
+      wsA.send(JSON.stringify({ type: 'relay-kex', publicKey: pk }));
+      const dupKexErr = await qA.waitFor((m) => m.type === 'error', 'duplicate relay-kex rejection');
+      assert(
+        String(dupKexErr.message).toLowerCase().includes('already sent'),
+        `Expected duplicate relay-kex error, got ${JSON.stringify(dupKexErr)}`,
+      );
+
+      // Post-handshake reconnect: wsB2 disconnects and wsB3 rejoins -> wsA must be allowed a fresh relay-kex
+      wsB2.close();
+      await qA.waitFor((m) => m.type === 'peer-left', 'peer-left when wsB2 disconnects');
+      const wsB3 = await connectWs(wsUrl, { 'x-forwarded-for': '203.0.113.2' });
+      const qB3 = createMsgQueue(wsB3);
+      wsB3.send(JSON.stringify({ type: 'join', room: 'ROOM02' }));
+      await qB3.waitFor((m) => m.type === 'room-joined' && m.room === 'ROOM02', 'wsB3 room-joined');
+      await qA.waitFor((m) => m.type === 'peer-joined' && m.room === 'ROOM02', 'wsA peer-joined after post-handshake reconnect');
+      wsA.send(JSON.stringify({ type: 'relay-kex', publicKey: pk }));
+      const freshKex = await qB3.waitFor((m) => m.type === 'relay-kex', 'fresh relay-kex after post-handshake reconnect');
+      assert((freshKex.publicKey as { x?: string }).x === pk.x, 'Expected fresh relay-kex delivered after reconnect');
+
+      // 8d. Per-IP daily WS relay cap (180 wire bytes limit; each 40-char packet JSON is ~125 bytes)
+      const iv = 'AAAAAAAAAAAAAAAA';
+      const data40 = 'A'.repeat(40);
+      wsA.send(JSON.stringify({ type: 'relay-packet', lane: 'control', seq: 0, iv, data: data40 }));
+      await qB3.waitFor((m) => m.type === 'relay-packet' && m.seq === 0, 'first relay packet within IP cap');
+
+      wsA.send(JSON.stringify({ type: 'relay-packet', lane: 'control', seq: 1, iv, data: data40 }));
+      const ipCapErr = await qA.waitFor((m) => m.type === 'error', 'per-IP daily cap error');
+      assert(
+        String(ipCapErr.message).toLowerCase().includes('daily websocket relay limit reached for your ip'),
+        `Expected per-IP daily cap error, got ${JSON.stringify(ipCapErr)}`,
+      );
+
+      // Async static route 404 check (nonexistent path must return 404)
+      const status404 = await new Promise<number>((resolve) => {
+        http.get(`http://127.0.0.1:${srv.port}/definitely-does-not-exist.xyz`, (res) => {
+          res.resume();
+          resolve(res.statusCode || 0);
+        });
+      });
+      assert(status404 === 404, `Expected 404 for missing static file, got ${status404}`);
+
+      wsA.close();
+      wsB3.close();
+      console.log('✓ Multi-room cleanup, safe re-claim, relay-kex reconnect replay, IP daily cap & opt-in keep-alive verified');
+    } finally {
+      await stopServer(srv.child);
+    }
+  }
+
+  // 9. Global daily WS relay cap & RELAY_ALLOW_FILE_LANE=false
+  console.log('Test 9: Global daily WS relay cap & RELAY_ALLOW_FILE_LANE=false');
+  {
+    const srv = await startServer({
+      NODE_ENV: 'development',
+      TRUST_PROXY: 'true',
+      RELAY_IP_DAILY_BYTES: '1000',
+      RELAY_GLOBAL_DAILY_BYTES: '180',
+      RELAY_ALLOW_FILE_LANE: 'false',
+    });
+    const wsUrl = `ws://127.0.0.1:${srv.port}`;
+    try {
+      const wsA = await connectWs(wsUrl, { 'x-forwarded-for': '198.51.100.10' });
+      const wsB = await connectWs(wsUrl, { 'x-forwarded-for': '198.51.100.20' });
+      const qA = createMsgQueue(wsA);
+      const qB = createMsgQueue(wsB);
+
+      wsA.send(JSON.stringify({ type: 'create', room: 'GLOB01' }));
+      await qA.waitFor((m) => m.type === 'room-created', 'room-created GLOB01');
+      wsB.send(JSON.stringify({ type: 'join', room: 'GLOB01' }));
+      await qB.waitFor((m) => m.type === 'room-joined', 'room-joined GLOB01');
+      await qA.waitFor((m) => m.type === 'peer-joined', 'peer-joined GLOB01');
+
+      const iv = 'BBBBBBBBBBBBBBBB';
+      const data40 = 'B'.repeat(40);
+
+      // File lane disabled -> clear error
+      wsA.send(JSON.stringify({ type: 'relay-packet', lane: 'file', seq: 0, iv, data: data40 }));
+      const fileLaneErr = await qA.waitFor((m) => m.type === 'error', 'file lane disabled error');
+      assert(
+        String(fileLaneErr.message).toLowerCase().includes('file transfers are disabled'),
+        `Expected file lane disabled error, got ${JSON.stringify(fileLaneErr)}`,
+      );
+
+      // Control lane from IP A succeeds (40 / 60 global)
+      wsA.send(JSON.stringify({ type: 'relay-packet', lane: 'control', seq: 0, iv, data: data40 }));
+      await qB.waitFor((m) => m.type === 'relay-packet' && m.seq === 0, 'control packet from IP A');
+
+      // Control lane from distinct IP B hits global daily cap (40 + 40 > 60)
+      wsB.send(JSON.stringify({ type: 'relay-packet', lane: 'control', seq: 0, iv, data: data40 }));
+      const globalCapErr = await qB.waitFor((m) => m.type === 'error', 'global daily cap error');
+      assert(
+        String(globalCapErr.message).toLowerCase().includes('global daily websocket relay limit reached'),
+        `Expected global daily cap error, got ${JSON.stringify(globalCapErr)}`,
+      );
+
+      wsA.close();
+      wsB.close();
+      console.log('✓ Global daily WS relay cap & RELAY_ALLOW_FILE_LANE=false verified');
+    } finally {
+      await stopServer(srv.child);
+    }
+  }
+
+  // 10. Production fail-closed WebSocket origin checks
+  console.log('Test 10: Production fail-closed WebSocket origin checks');
+  {
+    // 10a. Neither ALLOWED_WS_ORIGINS nor ALLOWED_ORIGINS set -> same-host only
+    const srvSameHost = await startServer({
+      NODE_ENV: 'production',
+      ALLOWED_WS_ORIGINS: undefined,
+      ALLOWED_ORIGINS: undefined,
+    });
+    try {
+      const url = `ws://127.0.0.1:${srvSameHost.port}`;
+      assert(
+        (await probeWsStatus(url, { origin: 'https://evil.example' })) === 403,
+        'Foreign origin must be rejected with 403 in production when allowlists are unset',
+      );
+      assert(
+        (await probeWsStatus(url)) === 403,
+        'Missing Origin header must be rejected with 403 in production when allowlists are unset',
+      );
+      assert(
+        (await probeWsStatus(url, { origin: `http://127.0.0.1:${srvSameHost.port}` })) === 101,
+        'Same-host Origin must be allowed in production when allowlists are unset',
+      );
+    } finally {
+      await stopServer(srvSameHost.child);
+    }
+
+    // 10b. Fallback to ALLOWED_ORIGINS when ALLOWED_WS_ORIGINS is unset
+    const srvFallback = await startServer({
+      NODE_ENV: 'production',
+      ALLOWED_WS_ORIGINS: undefined,
+      ALLOWED_ORIGINS: 'https://pinnpointt.app',
+    });
+    try {
+      const url = `ws://127.0.0.1:${srvFallback.port}`;
+      assert(
+        (await probeWsStatus(url, { origin: 'https://pinnpointt.app' })) === 101,
+        'Origin listed in ALLOWED_ORIGINS fallback must be allowed',
+      );
+      assert(
+        (await probeWsStatus(url, { origin: 'https://evil.example' })) === 403,
+        'Unlisted origin must be rejected with 403 when falling back to ALLOWED_ORIGINS',
+      );
+    } finally {
+      await stopServer(srvFallback.child);
+    }
+
+    // 10c. Explicit ALLOWED_WS_ORIGINS takes precedence (case-insensitive origin matching)
+    const srvExplicit = await startServer({
+      NODE_ENV: 'production',
+      ALLOWED_WS_ORIGINS: 'https://WS.PinnPointt.app',
+      ALLOWED_ORIGINS: 'https://other.example',
+    });
+    try {
+      const url = `ws://127.0.0.1:${srvExplicit.port}`;
+      assert(
+        (await probeWsStatus(url, { origin: 'https://ws.pinnpointt.app' })) === 101,
+        'Origin listed in ALLOWED_WS_ORIGINS must be allowed',
+      );
+      assert(
+        (await probeWsStatus(url, { origin: 'https://other.example' })) === 403,
+        'Origin only in ALLOWED_ORIGINS must be rejected when ALLOWED_WS_ORIGINS is explicitly set',
+      );
+    } finally {
+      await stopServer(srvExplicit.child);
+    }
+    console.log('✓ Production fail-closed WebSocket origin checks verified');
+  }
+
+  // 11. v1.2.1 WebRTC transport fixes: TURN-to-WS 20s fallback, WS backpressure, safety code meta
+  console.log('Test 11: TURN-to-WS 20s fallback timer, WS relay backpressure & safety code meta');
+  {
+    assert(WS_RELAY_FALLBACK_MS === 12_000, `Expected 12s non-TURN fallback, got ${WS_RELAY_FALLBACK_MS}`);
+    assert(WS_RELAY_FALLBACK_TURN_MS === 20_000, `Expected 20s TURN fallback, got ${WS_RELAY_FALLBACK_TURN_MS}`);
+
+    // 11a. armWsRelayFallbackTimer must still arm a 20s timer when hasTurnConfigured === true
+    const origSetTimeout = globalThis.setTimeout;
+    const capturedDelays: number[] = [];
+    const timerAdapter: SignalingAdapter = {
+      mode: 'websocket',
+      connect: async () => {},
+      send: () => {},
+      getBufferedAmount: () => 0,
+      close: () => {},
+    };
+    const turnPeer = new PeerManager('ws://mock', {}, timerAdapter);
+    const tpAny = turnPeer as unknown as {
+      hasTurnConfigured: boolean;
+      wsRelayFallbackTimer: ReturnType<typeof setTimeout> | null;
+      sessionGeneration: number;
+      armWsRelayFallbackTimer: (gen: number) => void;
+    };
+    try {
+      globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+        if (typeof ms === 'number' && ms >= 10_000) capturedDelays.push(ms);
+        return origSetTimeout(fn, ms, ...rest);
+      }) as typeof setTimeout;
+      tpAny.hasTurnConfigured = true;
+      tpAny.armWsRelayFallbackTimer(tpAny.sessionGeneration);
+      assert(tpAny.wsRelayFallbackTimer !== null, 'Fallback timer must be armed even when TURN is configured');
+      assert(
+        capturedDelays.includes(WS_RELAY_FALLBACK_TURN_MS),
+        `Expected 20000ms fallback timer with TURN configured, got ${JSON.stringify(capturedDelays)}`,
+      );
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      turnPeer.close();
+    }
+
+    // 11b. RelayedDataChannel genuine backpressure via SignalingAdapter.getBufferedAmount()
+    // & onSafetyCode metadata (linkSecretBound + viaRelay)
+    let simulatedBuffered = WS_RELAY_BACKPRESSURE_HIGH_WATER + 64 * 1024;
+    let bpHostOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let bpGuestOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let hostMeta: SafetyCodeMeta | undefined;
+    let guestMeta: SafetyCodeMeta | undefined;
+
+    const bpHost = new PeerManager(
+      'ws://mock',
+      {
+        onSafetyCode: (_code, meta) => {
+          hostMeta = meta;
+        },
+      },
+      {
+        mode: 'websocket',
+        connect: async () => {},
+        send: (m) => setTimeout(() => bpGuestOnMsg?.(m), 5),
+        getBufferedAmount: () => simulatedBuffered,
+        close: () => {},
+      },
+    );
+    const bpGuest = new PeerManager(
+      'ws://mock',
+      {
+        onSafetyCode: (_code, meta) => {
+          guestMeta = meta;
+        },
+      },
+      {
+        mode: 'websocket',
+        connect: async () => {},
+        send: (m) => setTimeout(() => bpHostOnMsg?.(m), 5),
+        getBufferedAmount: () => 0,
+        close: () => {},
+      },
+    );
+    const bpHostAny = bpHost as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      activateWsRelayFallback: (g: number) => Promise<void>;
+    };
+    const bpGuestAny = bpGuest as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+    };
+
+    const secret = 'ZyXwVuTsRqPoNmLkJiHgFe';
+    void bpHost.createRoom('BP0001', secret);
+    void bpGuest.joinRoom('BP0001', secret);
+    bpHostOnMsg = (m) => bpHostAny.handleSignalingMessage(m, () => {}, () => {}, bpHostAny.sessionGeneration);
+    bpGuestOnMsg = (m) => bpGuestAny.handleSignalingMessage(m, () => {}, () => {}, bpGuestAny.sessionGeneration);
+    await bpHostAny.activateWsRelayFallback(bpHostAny.sessionGeneration);
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert(
+      hostMeta?.linkSecretBound === true && hostMeta?.viaRelay === true,
+      `Expected host safety meta linkSecretBound=true & viaRelay=true, got ${JSON.stringify(hostMeta)}`,
+    );
+    assert(
+      guestMeta?.linkSecretBound === true && guestMeta?.viaRelay === true && bpHost.isLinkSecretBound() === true,
+      `Expected guest safety meta linkSecretBound=true & viaRelay=true, got ${JSON.stringify(guestMeta)}`,
+    );
+
+    const bpFile = bpHost.getFileChannel()!;
+    let drainedEvent = false;
+    bpFile.addEventListener('bufferedamountlow', () => {
+      drainedEvent = true;
+    });
+    bpFile.send(new Uint8Array(1024));
+    await new Promise((r) => setTimeout(r, 90));
+    assert(
+      bpFile.bufferedAmount > 0 && !drainedEvent,
+      `Expected backpressure to hold bufferedAmount while WS bufferedAmount > 512 KB (got ${bpFile.bufferedAmount}, drained=${drainedEvent})`,
+    );
+
+    simulatedBuffered = 0;
+    await new Promise((r) => setTimeout(r, 100));
+    assert(
+      bpFile.bufferedAmount === 0 && drainedEvent,
+      `Expected bufferedAmount to drain and emit bufferedamountlow once WS buffer clears (got ${bpFile.bufferedAmount}, drained=${drainedEvent})`,
+    );
+
+    bpHost.close();
+    bpGuest.close();
+
+    // 11c. Verify HybridSignalingAdapter exposes getBufferedAmount()
+    const hybridCheck = new HybridSignalingAdapter('ws://127.0.0.1:59998', {});
+    assert(hybridCheck.getBufferedAmount() === 0, 'HybridSignalingAdapter.getBufferedAmount() should default to 0');
+    hybridCheck.close();
+
+    console.log('✓ TURN-to-WS 20s fallback timer, WS backpressure & safety code meta verified');
   }
 
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');

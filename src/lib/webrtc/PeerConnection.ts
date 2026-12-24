@@ -51,6 +51,11 @@ export interface PeerTelemetry {
   connectionType?: ActiveConnectionType;
 }
 
+export interface SafetyCodeMeta {
+  linkSecretBound: boolean;
+  viaRelay: boolean;
+}
+
 export interface PeerEvents {
   onConnected?: () => void;
   onDisconnected?: () => void;
@@ -58,7 +63,7 @@ export interface PeerEvents {
   onStageChange?: (stage: PeerConnectionStage, label: string) => void;
   onTelemetry?: (line: string, data: PeerTelemetry) => void;
   onConnectionTypeChange?: (connectionType: ActiveConnectionType, usingCustomRelay: boolean) => void;
-  onSafetyCode?: (safetyCode: string) => void;
+  onSafetyCode?: (safetyCode: string, meta?: SafetyCodeMeta) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +256,10 @@ function extractCandidateType(candidateStr?: string): string | null {
 
 const CONTROL_CHANNEL_LABEL = 'control';
 const FILE_CHANNEL_LABEL = 'file';
-const WS_RELAY_FALLBACK_MS = 12000;
+export const WS_RELAY_FALLBACK_MS = 12000;
+export const WS_RELAY_FALLBACK_TURN_MS = 20000;
+export const WS_RELAY_BACKPRESSURE_HIGH_WATER = 512 * 1024;
+const WS_RELAY_BACKPRESSURE_POLL_MS = 25;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const MAX_RELAY_CIPHERTEXT_CHARS = 250_000;
 
@@ -462,6 +470,7 @@ export class PeerManager {
   private relayRecvMaxSeq = -1;
   private relayRecvSeen = new Set<number>();
   private relaySafetyCode: string | null = null;
+  private relayLinkSecretBound = false;
   private pendingRemoteRelayKey: JsonWebKey | null = null;
   private remoteLinkSecretBound: boolean | null = null;
   private pendingRelayPackets: Array<{ lane: 'control' | 'file'; seq: number; ivB64: string; dataB64: string }> = [];
@@ -538,6 +547,10 @@ export class PeerManager {
 
   getSafetyCode(): string | null {
     return this.relaySafetyCode;
+  }
+
+  isLinkSecretBound(): boolean {
+    return this.relayLinkSecretBound;
   }
 
   /** Register a handler for when the control channel is established (legacy compat). */
@@ -1079,6 +1092,7 @@ export class PeerManager {
     this.relayRecvMaxSeq = -1;
     this.relayRecvSeen.clear();
     this.relaySafetyCode = null;
+    this.relayLinkSecretBound = false;
     this.pendingRemoteRelayKey = null;
     this.remoteLinkSecretBound = null;
     this.pendingRelayPackets = [];
@@ -1102,20 +1116,26 @@ export class PeerManager {
       this.wsRelayFallbackTimer ||
       this.isRelayFallbackActive ||
       this.hasNotifiedChannels ||
-      this.hasTurnConfigured ||
       this.adapter?.mode !== 'websocket'
     ) {
       return;
     }
+    // Keep 12s fallback without TURN; allow 20s when TURN is configured so stalled or blocked
+    // TURN servers still degrade cleanly to encrypted WS relay before the 32s join watchdog.
+    const delayMs = this.hasTurnConfigured ? WS_RELAY_FALLBACK_TURN_MS : WS_RELAY_FALLBACK_MS;
     this.wsRelayFallbackTimer = setTimeout(() => {
       this.wsRelayFallbackTimer = null;
       if (!this.isActiveGeneration(gen) || this.hasNotifiedChannels || this.isRelayFallbackActive) {
         return;
       }
       if (this.pc?.connectionState === 'connected') return;
-      console.log('[PeerConnection] Direct P2P timed out on this network. Engaging encrypted WebSocket relay fallback...');
+      console.log(
+        this.hasTurnConfigured
+          ? '[PeerConnection] TURN relay timed out on this network. Engaging encrypted WebSocket relay fallback...'
+          : '[PeerConnection] Direct P2P timed out on this network. Engaging encrypted WebSocket relay fallback...',
+      );
       void this.activateWsRelayFallback(gen, this.relayOnReady || undefined);
-    }, WS_RELAY_FALLBACK_MS);
+    }, delayMs);
   }
 
   private async activateWsRelayFallback(
@@ -1306,6 +1326,7 @@ export class PeerManager {
     this.relaySendKey = isAnswerer ? a2oKey : o2aKey;
     this.relayRecvKey = isAnswerer ? o2aKey : a2oKey;
     this.relaySafetyCode = safetyCode;
+    this.relayLinkSecretBound = useLinkSecret;
     this.isRelayFallbackActive = true;
 
     const stalePc = this.pc;
@@ -1344,6 +1365,14 @@ export class PeerManager {
         iv: bytesToBase64(iv),
         data: dataB64,
       });
+      // Apply genuine backpressure when the underlying WebSocket send buffer is saturated.
+      while (
+        this.isActiveGeneration(gen) &&
+        this.relaySendKey &&
+        (this.adapter?.getBufferedAmount?.() ?? 0) > WS_RELAY_BACKPRESSURE_HIGH_WATER
+      ) {
+        await new Promise<void>((resolve) => setTimeout(resolve, WS_RELAY_BACKPRESSURE_POLL_MS));
+      }
       onFlushed();
     };
 
@@ -1377,7 +1406,7 @@ export class PeerManager {
     this.emitTelemetry();
     this.maybeNotifyConnected();
     // Emit safety code AFTER channelsReady/attachDataChannel so chat reset never clears the SAS notice.
-    this.events.onSafetyCode?.(safetyCode);
+    this.events.onSafetyCode?.(safetyCode, { linkSecretBound: useLinkSecret, viaRelay: true });
 
     if (this.pendingRelayPackets.length > 0) {
       const early = this.pendingRelayPackets;
@@ -1799,7 +1828,8 @@ export class PeerManager {
     const code = await deriveSafetyCode(`pinnpointt-dtls-v1|${roomLabel}|${offererFp}|${answererFp}`);
     if (!this.isActiveGeneration(gen) || this.isRelayFallbackActive) return;
     this.relaySafetyCode = code;
-    this.events.onSafetyCode?.(code);
+    this.relayLinkSecretBound = false;
+    this.events.onSafetyCode?.(code, { linkSecretBound: false, viaRelay: false });
   }
 
   private maybeNotifyConnected(): void {

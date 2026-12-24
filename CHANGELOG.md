@@ -2,6 +2,15 @@
 
 All notable changes to PinnPointt, explained in simple words.
 
+## v1.2.2 - Smoother Transfers, Safer Rooms & Lighter App
+
+- **Smoother Transfers & Chat:** Split the room workspace so rapid file progress updates never slow down typing or scrolling in chat, and turned off jittery card resizing while files are actively moving.
+- **Safety Code Always Within Reach:** Tap the connection pill at the top of Transfers on desktop or mobile to see your 6-digit safety code. When someone joins by typing a room code on a relayed connection without the invite link key, the popover gently reminds both devices to match the code.
+- **Honest Message Checkmarks & Cleaner Popovers:** Outgoing messages now show a single check when sent and a double check once the other device confirms it arrived (older v1.1.0/v1.2.0 peers stay on a single check). Connection popovers close reliably on outside tap or Escape, and hovering then clicking keeps the popover open.
+- **Safer & More Reliable File Saving:** "Save all" spaces out downloads so browsers are less likely to block them, large downloads reuse one link cleanly until dismissed or leaving the room, memory caps protect phone tabs from oversized bursts, and stalled relay setups fall back smoothly instead of getting stuck.
+- **Clearer Server Limits & Error Feedback:** Added daily and room safety limits to protect free-tier hosting (counting real wire bytes), configured Cloudflare visitor IP hashing on Render, made automatic self-pings opt-in, tightened production origin checks, fixed room reconnect bugs, and stopped active relayed transfers cleanly with a clear notice if a server limit is reached.
+- **Lighter Startup & Consistent Colors:** Heavy popups (Legal, Help, Zero-Trace Viewer, and Camera QR Scanner) load only when opened, workspace header and card colors are unified across light and dark modes, and minor copy and mobile layout rough edges are cleaned up.
+
 ## v1.2.0 - Faster Transfers, Local Fonts & Stronger Safety
 
 - **Much Faster Large Files:** Big files are now checked in quick 1 MB blocks right in your browser, making transfers noticeably faster while keeping memory use low.

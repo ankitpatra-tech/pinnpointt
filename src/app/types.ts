@@ -43,6 +43,7 @@ export type ChatFeedEntry =
       text: string;
       timestamp: number;
       isMine: boolean;
+      delivered?: boolean;
     }
   | {
       kind: 'clipboard';

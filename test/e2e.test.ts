@@ -1149,6 +1149,21 @@ async function run(): Promise<void> {
     await pageReceiver.waitForSelector('.pinnpointt-toast.visible', { timeout: 5000 });
     console.log('✓ Whisper glass toast confirmed on note copy.');
 
+    // Verify safety code popover opens via status pill and closes on Escape + outside click
+    await pageSender.click('[data-testid="room-status-pill"]');
+    await pageSender.waitForSelector('[data-testid="room-safety-code"]', { timeout: 3000 });
+    const popoverSafetyCode = await pageSender.$eval('[data-testid="room-safety-code"]', (el) => el.textContent?.trim() || '');
+    if (!/^\d{3} \d{3}$/.test(popoverSafetyCode)) {
+      throw new Error(`Expected 6-digit safety code in status popover, got "${popoverSafetyCode}"`);
+    }
+    await pageSender.keyboard.press('Escape');
+    await pageSender.waitForSelector('[data-testid="room-safety-code"]', { hidden: true, timeout: 2000 });
+    await pageSender.click('[data-testid="room-status-pill"]');
+    await pageSender.waitForSelector('[data-testid="room-safety-code"]', { timeout: 3000 });
+    await pageSender.click('.chat-feed');
+    await pageSender.waitForSelector('[data-testid="room-safety-code"]', { hidden: true, timeout: 2000 });
+    console.log(`✓ Verified safety code popover (${popoverSafetyCode}) closes on Escape and outside click.`);
+
     try {
       await pageSender.screenshot({ path: path.join(artifactDir, 'app_phase4_live_notes_desktop_1440p.png') });
       await pageReceiver.screenshot({ path: path.join(artifactDir, 'app_phase4_whisper_toast.png') });

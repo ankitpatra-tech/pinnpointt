@@ -28,10 +28,17 @@ interface EcJwkPublicKey {
   [key: string]: unknown;
 }
 
+interface PendingRelayKex {
+  publicKey: EcJwkPublicKey;
+  linkSecretBound?: boolean;
+}
+
 interface Room {
   peers: WebSocket[];
-  /** Tracks which peers have already submitted a relay-kex public key in this room. */
+  /** Tracks which peers have already had a relay-kex public key delivered to the other peer. */
   relayKexSent: Set<WebSocket>;
+  /** Holds a peer's single relay-kex JWK when the other peer is temporarily absent (e.g. reconnect grace). */
+  pendingRelayKex: Map<WebSocket, PendingRelayKex>;
   /** Timer handle for the auto-expiry timeout. */
   expiryTimer: ReturnType<typeof setTimeout>;
   /** Total ciphertext characters relayed in this room session. */
@@ -40,6 +47,11 @@ interface Room {
   relayWindowStart: number;
   /** Ciphertext characters relayed during the current 1-minute window. */
   relayWindowBytes: number;
+}
+
+interface DailyByteCounter {
+  dayKey: string;
+  bytes: number;
 }
 
 interface IncomingMessage {
@@ -55,10 +67,82 @@ interface IncomingMessage {
   data?: string;
 }
 
+function parseNonNegativeIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return parsed;
+}
+
+function isRelayFileLaneAllowed(): boolean {
+  const raw = process.env['RELAY_ALLOW_FILE_LANE']?.trim().toLowerCase();
+  if (raw === 'false' || raw === '0' || raw === 'no' || raw === 'off') return false;
+  return true;
+}
+
+function parseOriginList(raw: string | undefined): string[] {
+  return (raw || '')
+    .split(',')
+    .map((s) => {
+      const cleaned = s.trim().replace(/\/+$/, '');
+      if (!cleaned) return '';
+      if (cleaned === '*') return '*';
+      try {
+        return new URL(cleaned).origin;
+      } catch {
+        return cleaned.toLowerCase();
+      }
+    })
+    .filter(Boolean);
+}
+
+function isSameHostOrigin(origin: string, hostHeader: string | undefined): boolean {
+  const rawHost = hostHeader?.trim();
+  if (!rawHost || /[\s\\/?#@]/.test(rawHost)) return false;
+  try {
+    const originUrl = new URL(origin);
+    if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false;
+    const hostUrl = new URL(`${originUrl.protocol}//${rawHost}`);
+    return hostUrl.origin === originUrl.origin;
+  } catch {
+    return false;
+  }
+}
+
+function isWsOriginAllowed(origin: string | undefined, hostHeader: string | undefined): boolean {
+  const isProd = process.env['NODE_ENV'] === 'production';
+  const explicitWsOrigins = parseOriginList(process.env['ALLOWED_WS_ORIGINS']);
+  const fallbackOrigins = parseOriginList(process.env['ALLOWED_ORIGINS']);
+  const allowlist = explicitWsOrigins.length > 0 ? explicitWsOrigins : fallbackOrigins;
+
+  if (allowlist.length > 0) {
+    if (!isProd && allowlist.includes('*')) return true;
+    if (!origin) return false;
+    let normalizedOrigin = origin.trim().replace(/\/+$/, '').toLowerCase();
+    try {
+      normalizedOrigin = new URL(origin.trim()).origin;
+    } catch {
+      return false;
+    }
+    return allowlist.filter((entry) => entry !== '*').includes(normalizedOrigin);
+  }
+
+  // Keep localhost/dev ergonomic when NODE_ENV !== 'production'.
+  if (!isProd) {
+    return true;
+  }
+
+  // Fail closed in production: only allow same-host origins when no allowlist is configured.
+  if (!origin) return false;
+  return isSameHostOrigin(origin, hostHeader);
+}
+
 const MAX_RELAY_PACKET_CHARS = 262_144; // 256 KB ceiling per encrypted relay frame
 const MAX_RELAY_BYTES_PER_MINUTE = 16 * 1024 * 1024;
-const MAX_RELAY_BYTES_PER_ROOM =
-  parseInt(process.env['RELAY_ROOM_QUOTA_BYTES'] ?? String(64 * 1024 * 1024), 10) || 64 * 1024 * 1024;
+const MAX_RELAY_BYTES_PER_ROOM = parseNonNegativeIntEnv('RELAY_ROOM_QUOTA_BYTES', 64 * 1024 * 1024);
+const MAX_RELAY_IP_DAILY_BYTES = parseNonNegativeIntEnv('RELAY_IP_DAILY_BYTES', 32 * 1024 * 1024);
+const MAX_RELAY_GLOBAL_DAILY_BYTES = parseNonNegativeIntEnv('RELAY_GLOBAL_DAILY_BYTES', 150 * 1024 * 1024);
 const MAX_WS_PAYLOAD_BYTES = 384 * 1024; // 384 KB WebSocket frame cap to prevent OOM
 const MAX_SDP_CHARS = 65_536;
 const MAX_ACTIVE_ROOMS = 5000;
@@ -85,7 +169,7 @@ const BASE64_IV_PATTERN = /^[A-Za-z0-9+/]{16}$/;
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.2.0';
+const SERVER_VERSION = 'v1.2.2';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -219,6 +303,30 @@ const activeConnsByIp = new Map<string, number>();
 const roomCreateRateMap = new Map<string, number[]>();
 const roomJoinRateMap = new Map<string, number[]>();
 const turnIssueRateMap = new Map<string, number[]>();
+/** UTC-day WebSocket relay byte counters (per hashed IP and server-wide global). */
+const relayDailyBytesByIp = new Map<string, DailyByteCounter>();
+
+function getUtcDayKey(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+let relayGlobalDailyCounter: DailyByteCounter = {
+  dayKey: getUtcDayKey(),
+  bytes: 0,
+};
+
+function sweepDailyRelayCounters(now = Date.now()): string {
+  const today = getUtcDayKey(now);
+  if (relayGlobalDailyCounter.dayKey !== today) {
+    relayGlobalDailyCounter = { dayKey: today, bytes: 0 };
+  }
+  for (const [key, entry] of relayDailyBytesByIp) {
+    if (entry.dayKey !== today) {
+      relayDailyBytesByIp.delete(key);
+    }
+  }
+  return today;
+}
 
 function isRateLimited(
   map: Map<string, number[]>,
@@ -260,6 +368,7 @@ const rateSweepTimer = setInterval(() => {
   sweepRateMap(roomCreateRateMap, RATE_WINDOW_MS, now);
   sweepRateMap(roomJoinRateMap, RATE_WINDOW_MS, now);
   sweepRateMap(turnIssueRateMap, TURN_ISSUE_WINDOW_MS, now);
+  sweepDailyRelayCounters(now);
 }, 10 * 60_000);
 rateSweepTimer.unref();
 
@@ -348,7 +457,8 @@ function removePeer(ws: WebSocket): void {
   if (!room) return;
 
   room.peers = room.peers.filter((p) => p !== ws);
-  room.relayKexSent.delete(ws);
+  room.relayKexSent.clear();
+  room.pendingRelayKex.delete(ws);
 
   // Notify remaining peer.
   for (const peer of room.peers) {
@@ -410,8 +520,9 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
       if (rooms.has(code)) {
         const existing = rooms.get(code)!;
         existing.peers = existing.peers.filter((p) => p.readyState === WebSocket.OPEN);
-        if (existing.peers.length === 0 || existing.peers.includes(ws)) {
-          // Re-claiming an empty or own room (e.g. after mobile background/network reconnect)
+        if (existing.peers.length === 0 || (existing.peers.length === 1 && existing.peers[0] === ws)) {
+          // Re-claiming an empty or sole-self room (e.g. after mobile background/network reconnect).
+          // Never destroy a room while another active peer is inside it.
           clearTimeout(existing.expiryTimer);
           rooms.delete(code);
         } else {
@@ -425,6 +536,11 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         return;
       }
 
+      const currentRoom = peerRooms.get(ws);
+      if (currentRoom && currentRoom !== code) {
+        removePeer(ws);
+      }
+
       const expiryTimer = setTimeout(() => {
         log(`Room ${formatRoomForLog(code)} expired due to inactivity`);
         destroyRoom(code);
@@ -433,6 +549,7 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
       rooms.set(code, {
         peers: [ws],
         relayKexSent: new Set<WebSocket>(),
+        pendingRelayKex: new Map<WebSocket, PendingRelayKex>(),
         expiryTimer,
         relayBytesTotal: 0,
         relayWindowStart: Date.now(),
@@ -484,6 +601,11 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         return;
       }
 
+      const currentRoom = peerRooms.get(ws);
+      if (currentRoom && currentRoom !== code) {
+        removePeer(ws);
+      }
+
       if (!room.peers.includes(ws)) {
         room.peers.push(ws);
       }
@@ -494,6 +616,9 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
 
       // Explicit join ACK (with any configured TURN relays, rate-limited per IP) + peer-joined signal.
       const turn = await resolveServerTurnServers();
+      if (rooms.get(code) !== room || ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
       const canIssueTurn =
         turn.hasTurn && !isRateLimited(turnIssueRateMap, ipHash, MAX_TURN_ISSUES_PER_HOUR, TURN_ISSUE_WINDOW_MS);
       const issuedServers = canIssueTurn ? turn.iceServers : [];
@@ -505,6 +630,21 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
             room: code,
             iceServers: peer !== ws ? issuedServers : undefined,
             hasTurn: turn.hasTurn,
+          });
+        }
+      }
+
+      // Replay any pending relay-kex sent by the other peer while this peer was absent/reconnecting.
+      for (const [sender, pending] of Array.from(room.pendingRelayKex.entries())) {
+        if (sender !== ws && sender.readyState === WebSocket.OPEN) {
+          room.pendingRelayKex.delete(sender);
+          room.relayKexSent.add(sender);
+          sendJSON(ws, {
+            type: 'relay-kex',
+            publicKey: pending.publicKey,
+            ...(typeof pending.linkSecretBound === 'boolean'
+              ? { linkSecretBound: pending.linkSecretBound }
+              : {}),
           });
         }
       }
@@ -623,16 +763,29 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         sendJSON(ws, { type: 'error', message: 'Relay key exchange already sent for this peer' });
         return;
       }
-      room.relayKexSent.add(ws);
       resetRoomExpiry(code);
 
+      const sanitizedPk: EcJwkPublicKey = { kty: 'EC', crv: 'P-256', x: pk.x, y: pk.y };
+      const pendingPayload: PendingRelayKex = {
+        publicKey: sanitizedPk,
+        ...(typeof msg.linkSecretBound === 'boolean' ? { linkSecretBound: msg.linkSecretBound } : {}),
+      };
+
       const other = getOtherPeer(room, ws);
-      if (other) {
+      if (other && other.readyState === WebSocket.OPEN) {
+        // Only lock out further relay-kex submissions once delivered to the active peer.
+        room.relayKexSent.add(ws);
+        room.pendingRelayKex.delete(ws);
         sendJSON(other, {
           type: 'relay-kex',
-          publicKey: { kty: 'EC', crv: 'P-256', x: pk.x, y: pk.y },
-          ...(typeof msg.linkSecretBound === 'boolean' ? { linkSecretBound: msg.linkSecretBound } : {}),
+          publicKey: pendingPayload.publicKey,
+          ...(typeof pendingPayload.linkSecretBound === 'boolean'
+            ? { linkSecretBound: pendingPayload.linkSecretBound }
+            : {}),
         });
+      } else {
+        // Peer is temporarily absent (e.g. 15s reconnect grace window); stash for replay on rejoin.
+        room.pendingRelayKex.set(ws, pendingPayload);
       }
       break;
     }
@@ -654,6 +807,15 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         sendJSON(ws, { type: 'error', message: 'Relay frame invalid or exceeds maximum frame size' });
         return;
       }
+      const lane = msg.lane === 'file' ? 'file' : 'control';
+      if (lane === 'file' && !isRelayFileLaneAllowed()) {
+        sendJSON(ws, {
+          type: 'error',
+          message: 'File transfers are disabled on the public WebSocket relay. Please use direct WebRTC or a TURN server.',
+        });
+        return;
+      }
+
       const code = peerRooms.get(ws);
       if (!code) {
         sendJSON(ws, { type: 'error', message: 'Not in a room' });
@@ -664,11 +826,24 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
       resetRoomExpiry(code);
 
       const now = Date.now();
+      const today = getUtcDayKey(now);
+      if (relayGlobalDailyCounter.dayKey !== today) {
+        relayGlobalDailyCounter = { dayKey: today, bytes: 0 };
+      }
+
+      const ipHash = peerIpHashes.get(ws) || 'unknown';
+      const existingIpDaily = relayDailyBytesByIp.get(ipHash);
+      const ipDaily: DailyByteCounter =
+        existingIpDaily && existingIpDaily.dayKey === today
+          ? existingIpDaily
+          : { dayKey: today, bytes: 0 };
+
       if (now - room.relayWindowStart >= RATE_WINDOW_MS) {
         room.relayWindowStart = now;
         room.relayWindowBytes = 0;
       }
       const packetChars = msg.data.length;
+      const packetWireBytes = Buffer.byteLength(raw, 'utf8');
       if (
         room.relayWindowBytes + packetChars > MAX_RELAY_BYTES_PER_MINUTE ||
         room.relayBytesTotal + packetChars > MAX_RELAY_BYTES_PER_ROOM
@@ -676,19 +851,46 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         sendJSON(ws, { type: 'error', message: 'Public relay bandwidth limit reached for this room.' });
         return;
       }
-      room.relayWindowBytes += packetChars;
-      room.relayBytesTotal += packetChars;
+      if (ipDaily.bytes + packetWireBytes > MAX_RELAY_IP_DAILY_BYTES) {
+        sendJSON(ws, {
+          type: 'error',
+          message: 'Daily WebSocket relay limit reached for your IP address. Please try again tomorrow or use direct WebRTC.',
+        });
+        return;
+      }
+      if (relayGlobalDailyCounter.bytes + packetWireBytes > MAX_RELAY_GLOBAL_DAILY_BYTES) {
+        sendJSON(ws, {
+          type: 'error',
+          message: 'Global daily WebSocket relay limit reached. Please try again tomorrow or use direct WebRTC.',
+        });
+        return;
+      }
 
       const other = getOtherPeer(room, ws);
-      if (other) {
-        sendJSON(other, {
-          type: 'relay-packet',
-          lane: msg.lane === 'file' ? 'file' : 'control',
-          seq: msg.seq,
-          iv: msg.iv,
-          data: msg.data,
-        });
+      if (!other || other.readyState !== WebSocket.OPEN) {
+        return;
       }
+
+      if (!relayDailyBytesByIp.has(ipHash) && relayDailyBytesByIp.size >= MAX_RATE_MAP_ENTRIES) {
+        sweepDailyRelayCounters(now);
+        if (relayDailyBytesByIp.size >= MAX_RATE_MAP_ENTRIES) {
+          const oldestKey = relayDailyBytesByIp.keys().next().value;
+          if (oldestKey !== undefined) relayDailyBytesByIp.delete(oldestKey);
+        }
+      }
+      room.relayWindowBytes += packetChars;
+      room.relayBytesTotal += packetChars;
+      ipDaily.bytes += packetWireBytes;
+      relayDailyBytesByIp.set(ipHash, ipDaily);
+      relayGlobalDailyCounter.bytes += packetWireBytes;
+
+      sendJSON(other, {
+        type: 'relay-packet',
+        lane,
+        seq: msg.seq,
+        iv: msg.iv,
+        data: msg.data,
+      });
       break;
     }
 
@@ -769,8 +971,26 @@ function streamFileSafely(filePath: string, res: http.ServerResponse, headOnly: 
   stream.pipe(res);
 }
 
-function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): boolean {
-  if ((req.method !== 'GET' && req.method !== 'HEAD') || !fs.existsSync(distDir)) {
+async function isExistingFile(targetPath: string): Promise<boolean> {
+  try {
+    const stat = await fs.promises.stat(targetPath);
+    return stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function isExistingDir(targetPath: string): Promise<boolean> {
+  try {
+    const stat = await fs.promises.stat(targetPath);
+    return stat.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !(await isExistingDir(distDir))) {
     return false;
   }
   const headOnly = req.method === 'HEAD';
@@ -812,7 +1032,7 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
     return true;
   }
 
-  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+  if (await isExistingFile(filePath)) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
     const noCache = ext === '.html' || pathname === '/sw.js' || pathname === '/manifest.json' || pathname === '/theme-init.js';
@@ -833,7 +1053,7 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse): b
       pathname.startsWith('/webapp/');
     if (isAppRoute) {
       const fallbackFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(fallbackFile)) {
+      if (await isExistingFile(fallbackFile)) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -895,7 +1115,7 @@ const server = http.createServer(async (req, res) => {
           status: 'healthy',
           service: 'pinnpointt',
           version: SERVER_VERSION,
-          appVersion: '1.2.0',
+          appVersion: '1.2.2',
           activeRooms: rooms.size,
           uptimeSeconds: Math.floor(process.uptime()),
         })
@@ -903,7 +1123,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (serveStaticFile(req, res)) {
+    if (await serveStaticFile(req, res)) {
       return;
     }
   } catch (err) {
@@ -922,7 +1142,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.2.0',
+        version: '1.2.2',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -942,11 +1162,7 @@ const wss = new WebSocketServer({
   server,
   maxPayload: MAX_WS_PAYLOAD_BYTES,
   verifyClient: ({ origin, req }, done) => {
-    const allowedWsOrigins = (process.env['ALLOWED_WS_ORIGINS'] || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (allowedWsOrigins.length > 0 && !allowedWsOrigins.includes(origin || '')) {
+    if (!isWsOriginAllowed(origin, req.headers.host)) {
       done(false, 403, 'Forbidden');
       return;
     }
@@ -1073,15 +1289,20 @@ server.listen(PORT, '0.0.0.0', () => {
     log('[Security] Notice: ALLOWED_ORIGINS is not set in production; cross-origin API CORS is disabled (same-origin only).');
   }
   if (process.env['NODE_ENV'] === 'production' && !(process.env['ALLOWED_WS_ORIGINS'] || '').trim()) {
-    log('[Security] Warning: ALLOWED_WS_ORIGINS is not set in production; WebSocket connections from any origin are currently allowed.');
+    if ((process.env['ALLOWED_ORIGINS'] || '').trim()) {
+      log('[Security] Notice: ALLOWED_WS_ORIGINS is not set in production; falling back to ALLOWED_ORIGINS for WebSocket origin checks.');
+    } else {
+      log('[Security] Notice: ALLOWED_WS_ORIGINS and ALLOWED_ORIGINS are not set in production; WebSocket upgrades are restricted to same-host origins only.');
+    }
   }
 
   // -------------------------------------------------------------------------
-  // Render Free-Tier Auto Keep-Alive (Prevents 15-Minute Inactivity Sleep)
+  // Render Free-Tier Auto Keep-Alive (Opt-in via ENABLE_SELF_KEEPALIVE=true)
   // -------------------------------------------------------------------------
   let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+  const selfKeepAliveEnabled = process.env['ENABLE_SELF_KEEPALIVE']?.trim().toLowerCase() === 'true';
   const externalUrl = process.env['RENDER_EXTERNAL_URL'] || process.env['KEEP_ALIVE_URL'];
-  if (externalUrl) {
+  if (selfKeepAliveEnabled && externalUrl) {
     const pingIntervalMs = 12 * 60 * 1000; // 12 minutes (safely inside Render's 15-min idle window)
     const cleanUrl = externalUrl.replace(/\/+$/, '');
     log(`[Keep-Alive] Armed automatic keep-alive for ${cleanUrl}/health every 12 minutes`);
@@ -1094,6 +1315,8 @@ server.listen(PORT, '0.0.0.0', () => {
         log(`[Keep-Alive] Heartbeat ping notice: ${(err as Error).message}`);
       }
     }, pingIntervalMs);
+  } else if (externalUrl) {
+    log('[Keep-Alive] Self keep-alive is disabled (set ENABLE_SELF_KEEPALIVE=true to opt in).');
   }
 
   let shuttingDown = false;

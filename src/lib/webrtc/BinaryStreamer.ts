@@ -88,20 +88,38 @@ const MAX_PRE_INIT_FRAMES = 2048;
 const MAX_PRE_INIT_BYTES = 64 * 1024 * 1024;
 const MAX_MEMORY_FALLBACK_BYTES = 512 * 1024 * 1024;
 const MAX_MOBILE_MEMORY_FALLBACK_BYTES = 192 * 1024 * 1024;
+export const MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_DESKTOP = 128 * 1024 * 1024; // 128 MB combined non-OPFS RAM cap
+export const MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_MOBILE = 64 * 1024 * 1024; // 64 MB combined non-OPFS RAM cap
 
-function getMaxMemoryFallbackBytes(): number {
-  if (typeof navigator === 'undefined') return MAX_MEMORY_FALLBACK_BYTES;
+function isLowMemoryOrMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
   const nav = navigator as Navigator & { deviceMemory?: number };
   const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || '');
-  if (isMobileUa || (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4)) {
-    return MAX_MOBILE_MEMORY_FALLBACK_BYTES;
-  }
-  return MAX_MEMORY_FALLBACK_BYTES;
+  return isMobileUa || (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4);
 }
+
+function getMaxMemoryFallbackBytes(): number {
+  return isLowMemoryOrMobileDevice() ? MAX_MOBILE_MEMORY_FALLBACK_BYTES : MAX_MEMORY_FALLBACK_BYTES;
+}
+
+export function getMaxGlobalInMemoryReceiveBytes(): number {
+  return isLowMemoryOrMobileDevice()
+    ? MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_MOBILE
+    : MAX_GLOBAL_IN_MEMORY_RECEIVE_BYTES_DESKTOP;
+}
+
+let activeInMemoryReceiveBytes = 0;
+
+export function getActiveInMemoryReceiveBytes(): number {
+  return activeInMemoryReceiveBytes;
+}
+
 const MAX_PENDING_FRAME_TRANSFERS = 16;
 const MAX_PENDING_FRAMES_PER_TRANSFER = 512;
 const MAX_GLOBAL_PRE_META_BYTES = 16 * 1024 * 1024;
-const META_ACK_WAIT_MS = 120;
+const META_ACK_WAIT_MS = 450;
+const OPFS_META_ACK_FALLBACK_MS = 500;
+const DONE_WAIT_TIMEOUT_MS = 30_000;
 
 /**
  * Removes orphaned OPFS temporary files left behind by crashed or closed tabs.
@@ -774,6 +792,7 @@ export function createFileReceiveSession(
   controlChannel: RTCDataChannel,
   callbacks?: {
     onProgress?: (progress: TransferProgress) => void;
+    onOpfsReady?: () => void;
     existingController?: TransferController;
     options?: ReceiveSessionOptions;
   },
@@ -794,11 +813,14 @@ export function createFileReceiveSession(
     });
   controller.start();
 
-  const useWorkerOpfs =
+  const canUseWorkerOpfs =
     !callbacks?.options?.forceMemory &&
     !meta.isZeroTrace &&
-    meta.size > OPFS_WORKER_THRESHOLD &&
     typeof Worker !== 'undefined';
+  const exceedsGlobalInMemoryBudget =
+    activeInMemoryReceiveBytes + meta.size > getMaxGlobalInMemoryReceiveBytes();
+  const useWorkerOpfs =
+    canUseWorkerOpfs && (meta.size > OPFS_WORKER_THRESHOLD || exceedsGlobalInMemoryBudget);
 
   // Bitset prevents duplicate chunk arrivals from double-counting bytesReceived
   const receivedBitset = new Uint8Array(Math.ceil(totalChunks / 8));
@@ -814,6 +836,7 @@ export function createFileReceiveSession(
   const speedEstimator = new RollingSpeedEstimator(1500);
 
   let memoryBuffer: Uint8Array | null = null;
+  let reservedMemoryBytes = 0;
   let worker: Worker | null = null;
   let opfsState: 'pending' | 'ready' | 'fallback' = useWorkerOpfs ? 'pending' : 'fallback';
   const preInitFrames: Array<{ byteOffset: number; payloadLength: number; buffer: ArrayBuffer }> = [];
@@ -827,12 +850,27 @@ export function createFileReceiveSession(
     rejectPromise = reject;
   });
 
+  const releaseMemoryReservation = () => {
+    if (reservedMemoryBytes > 0) {
+      activeInMemoryReceiveBytes = Math.max(0, activeInMemoryReceiveBytes - reservedMemoryBytes);
+      reservedMemoryBytes = 0;
+    }
+    memoryBuffer = null;
+  };
+
   const allocateMemoryBuffer = () => {
     if (!memoryBuffer) {
       if (meta.size > getMaxMemoryFallbackBytes()) {
         throw new RangeError('File exceeds maximum safe in-memory transfer limit for this device');
       }
+      if (activeInMemoryReceiveBytes + meta.size > getMaxGlobalInMemoryReceiveBytes()) {
+        throw new RangeError(
+          'Incoming file exceeds the safe combined browser memory limit for concurrent transfers',
+        );
+      }
       memoryBuffer = new Uint8Array(meta.size);
+      reservedMemoryBytes = meta.size;
+      activeInMemoryReceiveBytes += meta.size;
     }
     return memoryBuffer;
   };
@@ -842,10 +880,10 @@ export function createFileReceiveSession(
       allocateMemoryBuffer();
     } catch (err) {
       const reason =
-        err instanceof RangeError
-          ? 'Incoming file is too large for browser memory'
-          : err instanceof Error
-            ? err.message
+        err instanceof Error && err.message
+          ? err.message
+          : err instanceof RangeError
+            ? 'Incoming file is too large for browser memory'
             : 'Memory allocation failed';
       throw new Error(reason);
     }
@@ -901,6 +939,7 @@ export function createFileReceiveSession(
       clearTimeout(doneWaitTimer);
       doneWaitTimer = null;
     }
+    releaseMemoryReservation();
     await cleanupWorker();
     await wakeLock.release(`recv-${fileId}`).catch(() => {});
     rejectPromise(err);
@@ -912,14 +951,15 @@ export function createFileReceiveSession(
     const allBytesReceived = meta.size === 0 ? senderMarkedDone || chunksReceived >= 1 : bytesReceived >= meta.size;
     if (!allBytesReceived) return;
 
-    // For large files using deferred streaming SHA-256, wait briefly for file-done to carry the final digest.
+    // For large files using deferred streaming SHA-256, wait up to 30s for file-done so
+    // briefly backgrounded mobile senders flushing final SCTP buffers aren't discarded.
     if (meta.sha256 === 'stream-deferred' && !senderMarkedDone) {
       if (!doneWaitTimer) {
         doneWaitTimer = setTimeout(() => {
           doneWaitTimer = null;
           senderMarkedDone = true;
           void tryFinalize();
-        }, 12_000);
+        }, DONE_WAIT_TIMEOUT_MS);
       }
       return;
     }
@@ -1043,6 +1083,8 @@ export function createFileReceiveSession(
         }
       }
 
+      releaseMemoryReservation();
+
       if (!verified) {
         if (cleanupFn) await cleanupFn().catch(() => {});
         throw new Error(
@@ -1067,6 +1109,7 @@ export function createFileReceiveSession(
         cleanup: cleanupFn,
       });
     } catch (err) {
+      releaseMemoryReservation();
       await cleanupWorker();
       await wakeLock.release(`recv-${fileId}`).catch(() => {});
       rejectPromise(err instanceof Error ? err : new Error(String(err)));
@@ -1094,6 +1137,7 @@ export function createFileReceiveSession(
       if (!msg || msg.transferId !== transferId) return;
 
       if (msg.type === 'ready') {
+        callbacks?.onOpfsReady?.();
         if (msg.supported) {
           opfsState = 'ready';
           for (const f of preInitFrames) {
@@ -1376,13 +1420,30 @@ export function registerIncomingFileReceiver(
         return;
       }
 
-      if (controlChannel.readyState === 'open') {
-        try {
-          controlChannel.send(JSON.stringify({ type: 'file-meta-ack', transferId }));
-        } catch {
-          // Non-fatal if control channel closed simultaneously
+      let metaAckSent = false;
+      let metaAckTimer: ReturnType<typeof setTimeout> | null = null;
+      const sendMetaAck = () => {
+        if (metaAckSent || disposed) return;
+        metaAckSent = true;
+        if (metaAckTimer !== null) {
+          clearTimeout(metaAckTimer);
+          metaAckTimer = null;
         }
-      }
+        if (controlChannel.readyState === 'open') {
+          try {
+            controlChannel.send(JSON.stringify({ type: 'file-meta-ack', transferId }));
+          } catch {
+            // Non-fatal if control channel closed simultaneously
+          }
+        }
+      };
+
+      const willInitOpfsWorker =
+        !callbacks.options?.forceMemory &&
+        !meta.isZeroTrace &&
+        typeof Worker !== 'undefined' &&
+        (meta.size > OPFS_WORKER_THRESHOLD ||
+          activeInMemoryReceiveBytes + meta.size > getMaxGlobalInMemoryReceiveBytes());
 
       let session: FileReceiveSession;
       try {
@@ -1392,15 +1453,26 @@ export function registerIncomingFileReceiver(
           {
             options: callbacks.options,
             onProgress: (p) => callbacks.onProgress?.(session.fileId, p),
+            onOpfsReady: sendMetaAck,
           },
           peerConnection,
         );
       } catch (err) {
+        if (metaAckTimer !== null) {
+          clearTimeout(metaAckTimer);
+          metaAckTimer = null;
+        }
         callbacks.onError?.(
           meta.fileId || `tx-${transferId}`,
           err instanceof Error ? err : new Error('Failed to start incoming transfer'),
         );
         return;
+      }
+
+      if (!willInitOpfsWorker) {
+        sendMetaAck();
+      } else if (!metaAckSent) {
+        metaAckTimer = setTimeout(sendMetaAck, OPFS_META_ACK_FALLBACK_MS);
       }
 
       sessionsByTransferId.set(transferId, session);
@@ -1584,8 +1656,10 @@ export function receiveFile(
 
 /**
  * Triggers a browser file download from a Blob or OPFS File handle.
+ * Returns the created ObjectURL so callers can revoke it deterministically
+ * (on dismiss, room leave, or unmount) without truncating large OS downloads.
  */
-export function downloadFile(blob: Blob | File, filename: string): void {
+export function downloadFile(blob: Blob | File, filename: string): string {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -1596,14 +1670,8 @@ export function downloadFile(blob: Blob | File, filename: string): void {
   anchor.click();
 
   setTimeout(() => {
-    if (anchor.parentNode) {
-      document.body.removeChild(anchor);
-    }
+    anchor.parentNode?.removeChild(anchor);
   }, 250);
 
-  // Keep ObjectURL alive longer for large OPFS-backed video downloads so OS copies are never truncated.
-  const revokeDelayMs = blob.size > OPFS_WORKER_THRESHOLD ? 120_000 : 30_000;
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, revokeDelayMs);
+  return url;
 }
