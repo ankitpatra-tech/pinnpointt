@@ -466,9 +466,8 @@ export function usePinnPointtEngine(
     }
     const allowedFiles = filterFilesForRelayLimit(files);
     if (allowedFiles.length === 0) return;
-    if (allowedFiles.some((f) => f.size >= 5 * 1024 * 1024)) {
-      ensureMultiPeerPool(false);
-    }
+    // Note: Keep a single direct RTCPeerConnection by default — opening 3 parallel PCs
+    // floods shared phone-hotspot Wi-Fi radios and triggers SCTP packet-loss collapse.
     if (isSendingRef.current) {
       pendingSendQueueRef.current.push(...allowedFiles);
       showToast(
@@ -602,8 +601,8 @@ export function usePinnPointtEngine(
                 peerRef.current?.refreshLinkMetrics();
                 return peerRef.current?.getEstimatedRttMs() ?? null;
               },
-              getFileChannels: () => multiPeerPoolRef.current?.getOpenChannels() ?? [],
-              useSenderWorker: true,
+              getFileChannels: () => [],
+              useSenderWorker: false,
               supportsTreeHash: peerSupportsTreeHashRef.current && isWebCryptoDigestAvailable(),
               fileId,
               controller,

@@ -2,6 +2,12 @@
 
 All notable changes to PinnPointt, explained in simple words.
 
+## v1.2.5 - Hotspot Speed Fix & Layout Glitch Fix
+
+- **Restored Fast Phone Hotspot Speeds:** Stopped opening multiple competing links at once and returned direct buffers to the hotspot-safe 2 MB baseline (with a 4 MB ceiling and automatic step-down to 1 MB if a link drops below 1.5 MB/s). Eliminates packet-loss stalls that could crush large video transfers from 10+ MB/s down to under 200 KB/s.
+- **Smoother Mobile Sending:** Uses the lighter zero-copy single-thread reader by default so phones avoid extra memory copies while sending large videos.
+- **Fixed Screen Shift After Connecting:** Moved the reconnect status bar outside the main two-column layout so a brief pause right after pairing can never push the panels out of place or change the screen aspect ratio.
+
 ## v1.2.4 - Faster Pairing, Stronger Connections & Hotspot Fixes
 
 - **Faster, More Reliable Pairing:** Retries brief hiccups automatically before switching to backup mode, waits cleanly for a waking server, and keeps retrying for a few seconds if a host is still creating a room. Also kept the pairing server warm and added a silent wake ping on app open so QR joins feel instant.

@@ -60,27 +60,27 @@ export const HEADER_SIZE = BINARY_HEADER_SIZE;
 /** Default chunk payload size (65,520 bytes so header + payload = 65,536 bytes). */
 export const CHUNK_SIZE = FAST_CHUNK_SIZE;
 
-/** Backpressure watermarks: larger window on direct P2P & custom TURN; tightest on public WS relay. */
+/** Backpressure watermarks: tuned to avoid bufferbloat/packet-loss collapse on phone hotspots while staying fast on Wi-Fi. */
 export const HIGH_WATER_MARK = 512 * 1024; // 512 KB (default / public WS relay-safe)
 export const BUFFERED_AMOUNT_LOW = 128 * 1024; // 128 KB (default / public WS relay-safe)
-export const TURN_HIGH_WATER_MARK = 3 * 1024 * 1024; // 3 MB for custom TURN relays
-export const TURN_BUFFERED_AMOUNT_LOW = 768 * 1024; // 768 KB low threshold for custom TURN
-export const TURN_MAX_HIGH_WATER_MARK = 8 * 1024 * 1024; // 8 MB RTT-scaled cap for custom TURN
-export const DIRECT_HIGH_WATER_MARK = 4 * 1024 * 1024; // 4 MB for direct WebRTC links
-export const DIRECT_BUFFERED_AMOUNT_LOW = 1024 * 1024; // 1 MB low threshold for direct links
-export const DIRECT_MAX_HIGH_WATER_MARK = 12 * 1024 * 1024; // 12 MB RTT-scaled cap for direct links
+export const TURN_HIGH_WATER_MARK = 1536 * 1024; // 1.5 MB for custom TURN relays
+export const TURN_BUFFERED_AMOUNT_LOW = 384 * 1024; // 384 KB low threshold for custom TURN
+export const TURN_MAX_HIGH_WATER_MARK = 4 * 1024 * 1024; // 4 MB RTT-scaled cap for custom TURN
+export const DIRECT_HIGH_WATER_MARK = 2 * 1024 * 1024; // 2 MB hotspot-safe direct WebRTC baseline
+export const DIRECT_BUFFERED_AMOUNT_LOW = 512 * 1024; // 512 KB low threshold for direct links
+export const DIRECT_MAX_HIGH_WATER_MARK = 4 * 1024 * 1024; // 4 MB RTT-scaled cap (avoids mobile UDP drops)
 export const BUFFERED_AMOUNT_HIGH = HIGH_WATER_MARK;
 export const BUFFERED_AMOUNT_THRESHOLD = HIGH_WATER_MARK;
 
 /** Read 16 frames (~1 MB) per file.slice().arrayBuffer() IPC call (exact match to TREE_BLOCK_SIZE). */
 const SUPER_CHUNK_SIZE = TREE_BLOCK_SIZE; // 1,048,320 bytes
-const MAX_INFLIGHT_BLOCK_HASHES = 8;
+const MAX_INFLIGHT_BLOCK_HASHES = 4;
 
 /** Files <= 256 KB compute upfront SHA-256; larger files stream-hash on the fly for instant start. */
 const UPFRONT_HASH_THRESHOLD = 256 * 1024;
 
-/** Safety race timeout so a missed bufferedamountlow event never deadlocks or stalls throughput. */
-const BACKPRESSURE_SAFETY_MS = 10;
+/** Safety race timeout so a missed bufferedamountlow event never deadlocks or spins CPU on mobile. */
+const BACKPRESSURE_SAFETY_MS = 20;
 
 /** Maximum allowed chunk payload (1 MB) and bitset chunk count (~130 GB at 64 KB chunks). */
 const MAX_CHUNK_SIZE = 1_048_576;
@@ -559,10 +559,10 @@ export async function sendFile(
     await metaAckPromise;
   }
 
-  // Continuous BDP-driven adaptive backpressure window:
-  //   - Direct P2P: clamp(4 MB, 2 * BDP, 12 MB) (falls back to RTT tiers before speed warms up)
-  //   - Custom TURN: clamp(3 MB, 2 * BDP, 8 MB)
-  //   - Public WS relay or unknown: conservative 512 KB
+  // Continuous BDP-driven adaptive backpressure window (hotspot-safe):
+  //   - Direct P2P: 2 MB base, scaling up to 4 MB only on higher-RTT links (prevents mobile hotspot UDP drops).
+  //   - Custom TURN: 1.5 MB base, scaling up to 4 MB on higher-RTT links.
+  //   - Public WS relay or unknown: conservative 512 KB.
   const roundUpHalfMb = (bytes: number): number => {
     const step = 512 * 1024;
     return Math.ceil(bytes / step) * step;
@@ -575,7 +575,7 @@ export async function sendFile(
   ): { high: number; low: number } => {
     const hasRtt = typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs > 0;
     const bdpHigh =
-      hasRtt && typeof throughputBps === 'number' && throughputBps > 0
+      hasRtt && typeof throughputBps === 'number' && throughputBps >= 5 * 1024 * 1024
         ? roundUpHalfMb(2 * throughputBps * (rttMs / 1000))
         : 0;
     if (relayed === false) {
@@ -584,8 +584,8 @@ export async function sendFile(
         high = Math.min(DIRECT_MAX_HIGH_WATER_MARK, Math.max(DIRECT_HIGH_WATER_MARK, bdpHigh));
       } else if (hasRtt) {
         if (rttMs >= 150) high = DIRECT_MAX_HIGH_WATER_MARK;
-        else if (rttMs >= 100) high = 8 * 1024 * 1024;
-        else if (rttMs >= 60) high = 6 * 1024 * 1024;
+        else if (rttMs >= 100) high = 3 * 1024 * 1024;
+        else if (rttMs >= 60) high = 2560 * 1024;
       }
       return { high, low: Math.floor(high / 4) };
     }
@@ -595,8 +595,8 @@ export async function sendFile(
         high = Math.min(TURN_MAX_HIGH_WATER_MARK, Math.max(TURN_HIGH_WATER_MARK, bdpHigh));
       } else if (hasRtt) {
         if (rttMs >= 200) high = TURN_MAX_HIGH_WATER_MARK;
-        else if (rttMs >= 140) high = 6 * 1024 * 1024;
-        else if (rttMs >= 80) high = 4 * 1024 * 1024;
+        else if (rttMs >= 140) high = 3 * 1024 * 1024;
+        else if (rttMs >= 80) high = 2 * 1024 * 1024;
       }
       return { high, low: Math.floor(high / 4) };
     }
@@ -616,6 +616,7 @@ export async function sendFile(
     smoothedThroughputBps,
   );
   let didShrinkForQueueFull = false;
+  let lowThroughputSamples = 0;
 
   // Configure low-water mark once on the binary channel
   try {
@@ -1041,6 +1042,32 @@ export async function sendFile(
           lastProgressTime = now;
           const remaining = Math.max(0, file.size - bytesSent);
           const { speedBps, etaSeconds } = speedEstimator.getEstimate(remaining, now);
+          // Anti-bufferbloat guard: if a direct link collapses (< 1.5 MB/s) after warm-up,
+          // step down to 1 MB / 256 KB so mobile hotspot SCTP queues recover cleanly.
+          if (
+            !didShrinkForQueueFull &&
+            currentIsRelayed === false &&
+            effectiveHighWaterMark > 1024 * 1024 &&
+            now - startedAtMs > 2500 &&
+            bytesSent >= 2 * 1024 * 1024 &&
+            speedBps > 0 &&
+            speedBps < 1.5 * 1024 * 1024
+          ) {
+            lowThroughputSamples += 1;
+            if (lowThroughputSamples >= 6) {
+              didShrinkForQueueFull = true;
+              effectiveHighWaterMark = 1024 * 1024;
+              effectiveLowWaterMark = 256 * 1024;
+              for (const ch of openChannels) {
+                try {
+                  ch.bufferedAmountLowThreshold = effectiveLowWaterMark;
+                  configuredLowTargets.set(ch, effectiveLowWaterMark);
+                } catch {}
+              }
+            }
+          } else {
+            lowThroughputSamples = 0;
+          }
           onProgress({
             bytesSent,
             bytesTotal: file.size,

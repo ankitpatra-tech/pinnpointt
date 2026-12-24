@@ -335,7 +335,19 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Simple notes on what is new and what we fixed, from v1.2.4 back through our early beta builds.</p>
+        <p>Simple notes on what is new and what we fixed, from v1.2.5 back through our early beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.2.5</span>
+            <span class="changelog-date">Hotspot Speed Fix &amp; Layout Glitch Fix</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Restored Fast Phone Hotspot Speeds:</strong> Stopped opening multiple competing links at once and returned direct buffers to a safer 2 MB baseline with automatic step-down on congested networks. Prevents stalls that could slow large video transfers down to under 200 KB/s.</li>
+            <li><strong>Lighter Mobile Sending:</strong> Uses the leaner direct file reader by default so phones avoid extra memory copies when sending big videos.</li>
+            <li><strong>Fixed Screen Shift After Connecting:</strong> Moved the reconnect notice above the two-column workspace so a quick connection blip never pushes the panels off-screen or shifts the layout.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

@@ -182,7 +182,7 @@ const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const EMPTY_ROOM_GRACE_MS = 60_000; // 60s grace window so backgrounded mobile devices can resume cleanly
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.2.4';
+const SERVER_VERSION = 'v1.2.5';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -1255,7 +1255,7 @@ const server = http.createServer(async (req, res) => {
         status: 'healthy',
         service: 'pinnpointt',
         version: SERVER_VERSION,
-        appVersion: '1.2.4',
+        appVersion: '1.2.5',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       });
@@ -1292,7 +1292,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.2.4',
+        version: '1.2.5',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })

@@ -128,7 +128,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
       animate={{ opacity: 1, scale: 1 }}
       exit={tier === 'full' && !reduceMotion ? { opacity: 0, scale: 0.99 } : undefined}
       transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-      className="w-full flex-1 min-h-0 h-full flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 lg:p-4 overflow-hidden bg-[var(--ds-canvas)]"
+      className="w-full flex-1 min-h-0 h-full flex flex-col overflow-hidden bg-[var(--ds-canvas)]"
     >
       {/* Hidden File & Folder Inputs */}
       <input
@@ -158,7 +158,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         }}
       />
 
-      {/* Calm Non-Destructive Reconnect Strip (keeps chat & active transfers intact) */}
+      {/* Calm Non-Destructive Reconnect Strip (outside the 12-col grid so it never shifts layout) */}
       {isReconnecting && (
         <div
           role="status"
@@ -169,7 +169,7 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
             borderColor: 'var(--ds-border)',
             color: 'var(--ds-warning)',
           }}
-          className="px-4 py-2 border-b text-[12.5px] font-semibold flex items-center justify-center gap-2 shrink-0"
+          className="w-full px-4 py-2 border-b text-[12.5px] font-semibold flex items-center justify-center gap-2 shrink-0"
         >
           <span
             className="w-2 h-2 rounded-full animate-pulse shrink-0"
@@ -250,7 +250,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         </div>
       </div>
 
-      <TransferPane
+      <div className="w-full flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 lg:p-4 overflow-hidden">
+        <TransferPane
         tier={tier}
         visible={mobileTab === 'transfers'}
         connectionType={connectionType}
@@ -281,8 +282,9 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
         onSendClipboard={onSendClipboard}
         onAttachFilesClick={handlePickFiles}
         onShowToast={onShowToast}
-        textareaRef={textareaRef}
-      />
+          textareaRef={textareaRef}
+        />
+      </div>
     </motion.div>
   );
 };
