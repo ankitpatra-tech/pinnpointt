@@ -31,6 +31,7 @@ interface EcJwkPublicKey {
 interface PendingRelayKex {
   publicKey: EcJwkPublicKey;
   linkSecretBound?: boolean;
+  binaryRelay?: boolean;
 }
 
 interface Room {
@@ -61,6 +62,7 @@ interface IncomingMessage {
   candidate?: object;
   publicKey?: EcJwkPublicKey;
   linkSecretBound?: boolean;
+  binaryRelay?: boolean;
   lane?: string;
   seq?: number;
   iv?: string;
@@ -139,7 +141,10 @@ function isWsOriginAllowed(origin: string | undefined, hostHeader: string | unde
 }
 
 const MAX_RELAY_PACKET_CHARS = 262_144; // 256 KB ceiling per encrypted relay frame
-const MAX_RELAY_BYTES_PER_MINUTE = 16 * 1024 * 1024;
+const BINARY_RELAY_MAGIC = 0xb1;
+const BINARY_RELAY_HEADER_BYTES = 18; // 1B magic + 1B lane + 4B seq + 12B IV
+const MAX_BINARY_RELAY_BYTES = 192 * 1024; // 192 KB raw ciphertext frame cap
+const MAX_RELAY_BYTES_PER_MINUTE = parseNonNegativeIntEnv('RELAY_MINUTE_QUOTA_BYTES', 16 * 1024 * 1024);
 const MAX_RELAY_BYTES_PER_ROOM = parseNonNegativeIntEnv('RELAY_ROOM_QUOTA_BYTES', 64 * 1024 * 1024);
 const MAX_RELAY_IP_DAILY_BYTES = parseNonNegativeIntEnv('RELAY_IP_DAILY_BYTES', 32 * 1024 * 1024);
 const MAX_RELAY_GLOBAL_DAILY_BYTES = parseNonNegativeIntEnv('RELAY_GLOBAL_DAILY_BYTES', 150 * 1024 * 1024);
@@ -169,7 +174,7 @@ const BASE64_IV_PATTERN = /^[A-Za-z0-9+/]{16}$/;
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.2.2';
+const SERVER_VERSION = 'v1.2.3';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -645,6 +650,7 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
             ...(typeof pending.linkSecretBound === 'boolean'
               ? { linkSecretBound: pending.linkSecretBound }
               : {}),
+            ...(pending.binaryRelay === true ? { binaryRelay: true } : {}),
           });
         }
       }
@@ -769,6 +775,7 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
       const pendingPayload: PendingRelayKex = {
         publicKey: sanitizedPk,
         ...(typeof msg.linkSecretBound === 'boolean' ? { linkSecretBound: msg.linkSecretBound } : {}),
+        ...(msg.binaryRelay === true ? { binaryRelay: true } : {}),
       };
 
       const other = getOtherPeer(room, ws);
@@ -782,6 +789,7 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
           ...(typeof pendingPayload.linkSecretBound === 'boolean'
             ? { linkSecretBound: pendingPayload.linkSecretBound }
             : {}),
+          ...(pendingPayload.binaryRelay === true ? { binaryRelay: true } : {}),
         });
       } else {
         // Peer is temporarily absent (e.g. 15s reconnect grace window); stash for replay on rejoin.
@@ -1115,7 +1123,7 @@ const server = http.createServer(async (req, res) => {
           status: 'healthy',
           service: 'pinnpointt',
           version: SERVER_VERSION,
-          appVersion: '1.2.2',
+          appVersion: '1.2.3',
           activeRooms: rooms.size,
           uptimeSeconds: Math.floor(process.uptime()),
         })
@@ -1142,7 +1150,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.2.2',
+        version: '1.2.3',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })
@@ -1199,15 +1207,116 @@ wss.on('connection', (ws: AliveWebSocket, req: http.IncomingMessage) => {
     ws.isAlive = true;
   });
 
-  ws.on('message', (data: Buffer) => {
+function handleBinaryRelayFrame(ws: WebSocket, buf: Buffer): void {
+  if (
+    buf.byteLength <= BINARY_RELAY_HEADER_BYTES ||
+    buf.byteLength > MAX_BINARY_RELAY_BYTES ||
+    buf[0] !== BINARY_RELAY_MAGIC
+  ) {
+    sendJSON(ws, { type: 'error', message: 'Relay frame invalid or exceeds maximum frame size' });
+    return;
+  }
+  const laneByte = buf[1];
+  if (laneByte !== 0x00 && laneByte !== 0x01) {
+    sendJSON(ws, { type: 'error', message: 'Relay frame invalid lane identifier' });
+    return;
+  }
+  if (laneByte === 0x01 && !isRelayFileLaneAllowed()) {
+    sendJSON(ws, {
+      type: 'error',
+      message: 'File transfers are disabled on the public WebSocket relay. Please use direct WebRTC or a TURN server.',
+    });
+    return;
+  }
+
+  const code = peerRooms.get(ws);
+  if (!code) {
+    sendJSON(ws, { type: 'error', message: 'Not in a room' });
+    return;
+  }
+  const room = rooms.get(code);
+  if (!room) return;
+  resetRoomExpiry(code);
+
+  const now = Date.now();
+  const today = getUtcDayKey(now);
+  if (relayGlobalDailyCounter.dayKey !== today) {
+    relayGlobalDailyCounter = { dayKey: today, bytes: 0 };
+  }
+  const ipHash = peerIpHashes.get(ws) || 'unknown';
+  const existingIpDaily = relayDailyBytesByIp.get(ipHash);
+  const ipDaily: DailyByteCounter =
+    existingIpDaily && existingIpDaily.dayKey === today
+      ? existingIpDaily
+      : { dayKey: today, bytes: 0 };
+
+  if (now - room.relayWindowStart >= RATE_WINDOW_MS) {
+    room.relayWindowStart = now;
+    room.relayWindowBytes = 0;
+  }
+  const packetWireBytes = buf.byteLength;
+  if (
+    room.relayWindowBytes + packetWireBytes > MAX_RELAY_BYTES_PER_MINUTE ||
+    room.relayBytesTotal + packetWireBytes > MAX_RELAY_BYTES_PER_ROOM
+  ) {
+    sendJSON(ws, { type: 'error', message: 'Public relay bandwidth limit reached for this room.' });
+    return;
+  }
+  if (ipDaily.bytes + packetWireBytes > MAX_RELAY_IP_DAILY_BYTES) {
+    sendJSON(ws, {
+      type: 'error',
+      message: 'Daily WebSocket relay limit reached for your IP address. Please try again tomorrow or use direct WebRTC.',
+    });
+    return;
+  }
+  if (relayGlobalDailyCounter.bytes + packetWireBytes > MAX_RELAY_GLOBAL_DAILY_BYTES) {
+    sendJSON(ws, {
+      type: 'error',
+      message: 'Global daily WebSocket relay limit reached. Please try again tomorrow or use direct WebRTC.',
+    });
+    return;
+  }
+
+  const other = getOtherPeer(room, ws);
+  if (!other || other.readyState !== WebSocket.OPEN) {
+    return;
+  }
+
+  if (!relayDailyBytesByIp.has(ipHash) && relayDailyBytesByIp.size >= MAX_RATE_MAP_ENTRIES) {
+    sweepDailyRelayCounters(now);
+    if (relayDailyBytesByIp.size >= MAX_RATE_MAP_ENTRIES) {
+      const oldestKey = relayDailyBytesByIp.keys().next().value;
+      if (oldestKey !== undefined) relayDailyBytesByIp.delete(oldestKey);
+    }
+  }
+  room.relayWindowBytes += packetWireBytes;
+  room.relayBytesTotal += packetWireBytes;
+  ipDaily.bytes += packetWireBytes;
+  relayDailyBytesByIp.set(ipHash, ipDaily);
+  relayGlobalDailyCounter.bytes += packetWireBytes;
+
+  other.send(buf, { binary: true });
+}
+
+  ws.on('message', (data: Buffer, isBinary: boolean) => {
     ws.isAlive = true;
-    const raw = data.toString('utf-8');
     const now = Date.now();
     if (now - msgWindowStart >= SOCKET_MSG_WINDOW_MS) {
       msgWindowStart = now;
       controlMsgsInWindow = 0;
       relayMsgsInWindow = 0;
     }
+    if (isBinary) {
+      relayMsgsInWindow += 1;
+      if (relayMsgsInWindow > MAX_RELAY_MSGS_PER_WINDOW) {
+        sendJSON(ws, { type: 'error', message: 'Relay packet rate limit exceeded' });
+        return;
+      }
+      const frame = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      handleBinaryRelayFrame(ws, frame);
+      return;
+    }
+    const raw = data.toString('utf-8');
     let parsedMsg: IncomingMessage;
     try {
       parsedMsg = JSON.parse(raw) as IncomingMessage;

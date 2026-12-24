@@ -88,8 +88,8 @@ const pendingByTransfer = new Map<number, PendingChunk[]>();
 const unsupportedTransfers = new Set<number>();
 
 const HEADER_SIZE = 16;
-const MAX_STAGED_BLOCKS = 8; // <= 8 MB bounded staging RAM regardless of file size
-const MAX_INFLIGHT_BLOCK_HASHES = 4; // <= 4 MB bounded WebCrypto hashing RAM
+const MAX_STAGED_BLOCKS = 16; // <= 16 MB bounded staging RAM regardless of file size
+const MAX_INFLIGHT_BLOCK_HASHES = 8; // <= 8 MB bounded WebCrypto hashing RAM
 
 function writeRawChunkSync(
   entry: ActiveOpfsEntry,

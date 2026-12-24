@@ -335,7 +335,20 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Simple notes on what is new and what we fixed, from v1.2.2 back through our early beta builds.</p>
+        <p>Simple notes on what is new and what we fixed, from v1.2.3 back through our early beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.2.3</span>
+            <span class="changelog-date">Faster Transfers &amp; Live Speed</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Faster Direct Transfers:</strong> Bigger send buffers, smoother read-ahead, and automatic tuning for slower or longer-distance connections keep direct transfers moving quickly.</li>
+            <li><strong>Faster Backup Relay:</strong> Relayed connections now send compact encrypted packets with much less overhead, making backup transfers faster and lighter.</li>
+            <li><strong>Smoother Large File Saving:</strong> Larger staging buffers help big files finish cleanly without extra disk re-reads on phones and laptops.</li>
+            <li><strong>Live Speed in Status Pill:</strong> The connection pill at the top of Transfers now shows your live transfer speed while files are moving.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

@@ -516,6 +516,20 @@ export function usePinnPointtEngine(
                     ? false
                     : undefined,
               usingCustomRelay: Boolean(peerRef.current?.isUsingCustomRelay()) && !peerRef.current?.isWsRelayActive(),
+              getIsRelayed: () =>
+                peerRef.current?.isWsRelayActive()
+                  ? true
+                  : connectionTypeRef.current === 'relayed'
+                    ? true
+                    : connectionTypeRef.current === 'direct'
+                      ? false
+                      : undefined,
+              getUsingCustomRelay: () =>
+                Boolean(peerRef.current?.isUsingCustomRelay()) && !peerRef.current?.isWsRelayActive(),
+              getRttMs: () => {
+                peerRef.current?.refreshLinkMetrics();
+                return peerRef.current?.getEstimatedRttMs() ?? null;
+              },
               supportsTreeHash: peerSupportsTreeHashRef.current && isWebCryptoDigestAvailable(),
               fileId,
               controller,

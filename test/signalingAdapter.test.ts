@@ -728,7 +728,8 @@ async function run() {
       reject: (e: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     }> = [];
-    ws.on('message', (data) => {
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) return;
       const msg = JSON.parse(data.toString()) as Record<string, unknown>;
       if (msg.type === 'pong') return;
       const idx = waiters.findIndex((w) => w.pred(msg));
@@ -1138,6 +1139,159 @@ async function run() {
     hybridCheck.close();
 
     console.log('✓ TURN-to-WS 20s fallback timer, WS backpressure & safety code meta verified');
+  }
+
+  // 12. Binary WebSocket relay fast path (zero base64/JSON, security guards & tamper reject)
+  console.log('Test 12: Binary WebSocket relay fast path & server guards');
+  {
+    // 12a. End-to-end PeerManager binary frame negotiation, chat + binary file + tamper reject
+    let binHostOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let binGuestOnMsg: ((m: SignalingMessage) => void) | null = null;
+    let binHostOnBin: ((b: ArrayBuffer) => void) | null = null;
+    let binGuestOnBin: ((b: ArrayBuffer) => void) | null = null;
+    let binaryFramesSent = 0;
+    let jsonPacketsSent = 0;
+    let capturedBinFrame: ArrayBuffer | null = null;
+
+    const makeBinPeer = (
+      side: 'host' | 'guest',
+    ) =>
+      new PeerManager(
+        'ws://mock',
+        {},
+        {
+          mode: 'websocket',
+          connect: async () => {},
+          send: (m) => {
+            if (m.type === 'relay-packet') jsonPacketsSent += 1;
+            setTimeout(() => {
+              if (side === 'host') binGuestOnMsg?.(m);
+              else binHostOnMsg?.(m);
+            }, 2);
+          },
+          sendBinary: (frame) => {
+            binaryFramesSent += 1;
+            const ab = frame instanceof ArrayBuffer ? frame.slice(0) : frame.slice().buffer;
+            capturedBinFrame = ab;
+            setTimeout(() => {
+              if (side === 'host') binGuestOnBin?.(ab);
+              else binHostOnBin?.(ab);
+            }, 2);
+            return true;
+          },
+          getBufferedAmount: () => 0,
+          close: () => {},
+        },
+      );
+
+    const bHost = makeBinPeer('host');
+    const bGuest = makeBinPeer('guest');
+    const bhAny = bHost as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      handleIncomingBinaryRelayFrame: (b: ArrayBuffer, g: number) => Promise<void>;
+      activateWsRelayFallback: (g: number) => Promise<void>;
+    };
+    const bgAny = bGuest as unknown as {
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+      handleIncomingBinaryRelayFrame: (b: ArrayBuffer, g: number) => Promise<void>;
+    };
+
+    void bHost.createRoom('BIN001', 'AbCdEfGhIjKlMnOpQrStUv');
+    void bGuest.joinRoom('BIN001', 'AbCdEfGhIjKlMnOpQrStUv');
+    binHostOnMsg = (m) => bhAny.handleSignalingMessage(m, () => {}, () => {}, bhAny.sessionGeneration);
+    binGuestOnMsg = (m) => bgAny.handleSignalingMessage(m, () => {}, () => {}, bgAny.sessionGeneration);
+    binHostOnBin = (b) => { void bhAny.handleIncomingBinaryRelayFrame(b, bhAny.sessionGeneration); };
+    binGuestOnBin = (b) => { void bgAny.handleIncomingBinaryRelayFrame(b, bgAny.sessionGeneration); };
+
+    await bhAny.activateWsRelayFallback(bhAny.sessionGeneration);
+    await new Promise((r) => setTimeout(r, 120));
+
+    let gotBinChat = '';
+    bGuest.getControlChannel()!.addEventListener('message', (ev: Event) => {
+      const msg = (ev as MessageEvent).data;
+      if (typeof msg === 'string') gotBinChat = msg;
+    });
+    let gotBinPayload: ArrayBuffer | null = null;
+    bGuest.getFileChannel()!.addEventListener('message', (ev: Event) => {
+      const msg = (ev as MessageEvent).data;
+      if (msg instanceof ArrayBuffer) gotBinPayload = msg;
+    });
+
+    const samplePayload = new Uint8Array(65_520);
+    for (let i = 0; i < samplePayload.length; i++) samplePayload[i] = (i * 13 + 7) & 0xff;
+    bHost.getControlChannel()!.send('binary-relay-hello');
+    bHost.getFileChannel()!.send(samplePayload);
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert(binaryFramesSent === 2 && jsonPacketsSent === 0, `Expected 2 binary frames & 0 JSON relay packets, got bin=${binaryFramesSent}, json=${jsonPacketsSent}`);
+    assert(gotBinChat === 'binary-relay-hello', `Expected binary relay chat match, got "${gotBinChat}"`);
+    assert(gotBinPayload !== null && (gotBinPayload as ArrayBuffer).byteLength === samplePayload.byteLength, 'Expected intact 64 KB binary relay payload');
+    const gotArr = new Uint8Array(gotBinPayload!);
+    for (let i = 0; i < 64; i++) assert(gotArr[i] === samplePayload[i], `Binary payload byte mismatch at ${i}`);
+    // Verify frame magic byte 0xB1 and compact overhead (18B header + 1B tag + 16B GCM tag = 35B vs ~33% base64+JSON bloat)
+    const wireLen = capturedBinFrame ? (capturedBinFrame as ArrayBuffer).byteLength : 0;
+    assert(wireLen === 18 + 1 + samplePayload.byteLength + 16, `Expected compact binary wire size ${18 + 1 + samplePayload.byteLength + 16}, got ${wireLen}`);
+
+    bHost.close();
+    bGuest.close();
+
+    // 12b. Server binary frame forwarding, invalid-magic reject & RELAY_ALLOW_FILE_LANE=false enforcement
+    const srvBin = await startServer({
+      NODE_ENV: 'development',
+      RELAY_ALLOW_FILE_LANE: 'false',
+    });
+    const wsUrlBin = `ws://127.0.0.1:${srvBin.port}`;
+    try {
+      const wsA = await connectWs(wsUrlBin);
+      const wsB = await connectWs(wsUrlBin);
+      const qA = createMsgQueue(wsA);
+      const qB = createMsgQueue(wsB);
+      wsA.send(JSON.stringify({ type: 'create', room: 'BINSRV' }));
+      await qA.waitFor((m) => m.type === 'room-created', 'room-created BINSRV');
+      wsB.send(JSON.stringify({ type: 'join', room: 'BINSRV' }));
+      await qB.waitFor((m) => m.type === 'room-joined', 'room-joined BINSRV');
+      await qA.waitFor((m) => m.type === 'peer-joined', 'peer-joined BINSRV');
+
+      // Invalid magic must return error
+      const badMagic = Buffer.alloc(24, 0xaa);
+      wsA.send(badMagic, { binary: true });
+      const badErr = await qA.waitFor((m) => m.type === 'error', 'invalid magic error');
+      assert(String(badErr.message).toLowerCase().includes('invalid'), `Expected invalid frame error, got ${JSON.stringify(badErr)}`);
+
+      // File lane (0x01) blocked when RELAY_ALLOW_FILE_LANE=false
+      const fileFrame = Buffer.alloc(24, 0x11);
+      fileFrame[0] = 0xb1;
+      fileFrame[1] = 0x01;
+      wsA.send(fileFrame, { binary: true });
+      const laneErr = await qA.waitFor((m) => m.type === 'error', 'binary file lane blocked error');
+      assert(String(laneErr.message).toLowerCase().includes('file transfers are disabled'), `Expected file lane disabled error, got ${JSON.stringify(laneErr)}`);
+
+      // Valid control binary frame (0x00) forwards raw binary unchanged
+      const ctrlFrame = Buffer.alloc(32, 0x42);
+      ctrlFrame[0] = 0xb1;
+      ctrlFrame[1] = 0x00;
+      const gotFwd = new Promise<Buffer>((resolve, reject) => {
+        const tm = setTimeout(() => reject(new Error('timeout waiting for forwarded binary frame')), 3000);
+        wsB.on('message', (data: Buffer, isBinary: boolean) => {
+          if (isBinary) {
+            clearTimeout(tm);
+            resolve(Buffer.from(data));
+          }
+        });
+      });
+      wsA.send(ctrlFrame, { binary: true });
+      const fwd = await gotFwd;
+      assert(fwd.equals(ctrlFrame), 'Forwarded binary frame must match byte-for-byte');
+
+      wsA.close();
+      wsB.close();
+    } finally {
+      await stopServer(srvBin.child);
+    }
+
+    console.log('✓ Binary WebSocket relay fast path (E2E + compact wire + server guards) verified');
   }
 
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');

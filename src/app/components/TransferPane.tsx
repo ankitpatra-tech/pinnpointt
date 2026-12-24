@@ -460,6 +460,14 @@ export const TransferPane = React.memo<TransferPaneProps>(
         ).length,
       [visibleTransfers],
     );
+    const activeSpeedBps = useMemo(
+      () =>
+        visibleTransfers.reduce(
+          (sum, t) => (t.status === 'transferring' && t.speedBps > 0 ? sum + t.speedBps : sum),
+          0,
+        ),
+      [visibleTransfers],
+    );
 
     const isRelayed = connectionType === 'relayed';
     const hasPopoverDetails = isRelayed || Boolean(safetyCode);
@@ -577,7 +585,10 @@ export const TransferPane = React.memo<TransferPaneProps>(
                 style={{ backgroundColor: isRelayed ? 'var(--ds-warning)' : 'var(--ds-success)' }}
                 aria-hidden="true"
               />
-              <span>{isRelayed ? 'Encrypted · Relayed' : 'Encrypted · Direct'}</span>
+              <span>
+                {isRelayed ? 'Encrypted · Relayed' : 'Encrypted · Direct'}
+                {activeSpeedBps > 0 ? ` · ${formatSpeed(activeSpeedBps)}` : ''}
+              </span>
               {hasPopoverDetails && (
                 <ChevronDown
                   size={11}

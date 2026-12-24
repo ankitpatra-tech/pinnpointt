@@ -259,23 +259,38 @@ const FILE_CHANNEL_LABEL = 'file';
 export const WS_RELAY_FALLBACK_MS = 12000;
 export const WS_RELAY_FALLBACK_TURN_MS = 20000;
 export const WS_RELAY_BACKPRESSURE_HIGH_WATER = 512 * 1024;
-const WS_RELAY_BACKPRESSURE_POLL_MS = 25;
+const WS_RELAY_BACKPRESSURE_POLL_MS = 5;
+const BINARY_RELAY_MAGIC = 0xb1;
+const BINARY_RELAY_HEADER_BYTES = 18; // 1B magic + 1B lane + 4B seq + 12B IV
+const MAX_BINARY_RELAY_BYTES = 192 * 1024;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const MAX_RELAY_CIPHERTEXT_CHARS = 250_000;
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x2000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const slice = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...slice);
+  const len = bytes.length;
+  let out = '';
+  let i = 0;
+  for (; i + 2 < len; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out +=
+      B64_ALPHABET[(n >>> 18) & 63] +
+      B64_ALPHABET[(n >>> 12) & 63] +
+      B64_ALPHABET[(n >>> 6) & 63] +
+      B64_ALPHABET[n & 63];
   }
-  return btoa(binary);
+  if (i < len) {
+    const rem = len - i;
+    const n = (bytes[i] << 16) | (rem === 2 ? bytes[i + 1] << 8 : 0);
+    out += B64_ALPHABET[(n >>> 18) & 63] + B64_ALPHABET[(n >>> 12) & 63];
+    out += rem === 2 ? `${B64_ALPHABET[(n >>> 6) & 63]}=` : '==';
+  }
+  return out;
 }
 
-function base64ToBytes(b64: string): Uint8Array {
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) {
     out[i] = binary.charCodeAt(i);
   }
@@ -299,7 +314,7 @@ class RelayedDataChannel {
     label: 'control' | 'file',
     private readonly dispatchEncrypted: (
       lane: 'control' | 'file',
-      payload: Uint8Array,
+      payload: Uint8Array<ArrayBuffer>,
       byteSize: number,
       onFlushed: () => void,
     ) => Promise<void>,
@@ -364,10 +379,10 @@ class RelayedDataChannel {
       throw new Error(`RelayedDataChannel "${this.label}" is not open`);
     }
 
-    let tagged: Uint8Array;
+    let tagged: Uint8Array<ArrayBuffer>;
     if (typeof data === 'string') {
       const encoded = new TextEncoder().encode(data);
-      tagged = new Uint8Array(1 + encoded.length);
+      tagged = new Uint8Array(new ArrayBuffer(1 + encoded.length));
       tagged[0] = 0x01;
       tagged.set(encoded, 1);
     } else {
@@ -375,7 +390,7 @@ class RelayedDataChannel {
         data instanceof ArrayBuffer
           ? new Uint8Array(data)
           : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-      tagged = new Uint8Array(1 + raw.length);
+      tagged = new Uint8Array(new ArrayBuffer(1 + raw.length));
       tagged[0] = 0x02;
       tagged.set(raw, 1);
     }
@@ -456,6 +471,8 @@ export class PeerManager {
   private usingCustomRelay = false;
   private hasTurnConfigured = false;
   private connectionType: ActiveConnectionType = 'unknown';
+  private currentRttMs: number | null = null;
+  private lastMetricsRefreshAt = 0;
   private localCandidateTypes = new Set<string>();
   private remoteCandidateTypes = new Set<string>();
 
@@ -471,9 +488,11 @@ export class PeerManager {
   private relayRecvSeen = new Set<number>();
   private relaySafetyCode: string | null = null;
   private relayLinkSecretBound = false;
+  private remoteSupportsBinaryRelay = false;
   private pendingRemoteRelayKey: JsonWebKey | null = null;
   private remoteLinkSecretBound: boolean | null = null;
   private pendingRelayPackets: Array<{ lane: 'control' | 'file'; seq: number; ivB64: string; dataB64: string }> = [];
+  private pendingBinaryRelayFrames: ArrayBuffer[] = [];
   private relayControlChannel: RelayedDataChannel | null = null;
   private relayFileChannel: RelayedDataChannel | null = null;
   private relayRecvChain: Promise<void> = Promise.resolve();
@@ -506,6 +525,20 @@ export class PeerManager {
 
   getConnectionType(): ActiveConnectionType {
     return this.connectionType;
+  }
+
+  getEstimatedRttMs(): number | null {
+    return this.currentRttMs;
+  }
+
+  /** Refreshes active candidate-pair RTT stats non-blockingly (throttled to <= once per 2s). */
+  refreshLinkMetrics(): void {
+    const pc = this.pc;
+    if (!pc || this.isRelayFallbackActive || this.isClosedManually) return;
+    const now = Date.now();
+    if (now - this.lastMetricsRefreshAt < 2000) return;
+    this.lastMetricsRefreshAt = now;
+    void this.inspectActiveCandidatePair(pc, this.sessionGeneration);
   }
 
   /**
@@ -747,6 +780,16 @@ export class PeerManager {
           if (!this.isActiveGeneration(gen)) return;
           this.handleSignalingMessage(msg, onRoomReady, onFail, gen);
         },
+        onBinaryMessage: (buf: ArrayBuffer) => {
+          if (!this.isActiveGeneration(gen)) return;
+          if (this.relayPeerLeftTimer) {
+            clearTimeout(this.relayPeerLeftTimer);
+            this.relayPeerLeftTimer = null;
+          }
+          this.relayRecvChain = this.relayRecvChain.then(async () => {
+            await this.handleIncomingBinaryRelayFrame(buf, gen);
+          });
+        },
         onError: (err: Error) => {
           if (!this.isActiveGeneration(gen)) return;
           if (this.controlChannel && this.controlChannel.readyState === 'open') {
@@ -915,6 +958,7 @@ export class PeerManager {
         if (msg.publicKey && !this.pendingRemoteRelayKey && !this.relaySendKey) {
           this.pendingRemoteRelayKey = msg.publicKey;
           this.remoteLinkSecretBound = msg.linkSecretBound === true;
+          this.remoteSupportsBinaryRelay = msg.binaryRelay === true;
           if (!this.relayStarted) {
             void this.activateWsRelayFallback(gen, onRoomReady);
           } else {
@@ -1038,6 +1082,9 @@ export class PeerManager {
       }
 
       if (!nominatedPair) return;
+      if (typeof nominatedPair.currentRoundTripTime === 'number' && Number.isFinite(nominatedPair.currentRoundTripTime)) {
+        this.currentRttMs = Math.max(0, Math.round(nominatedPair.currentRoundTripTime * 1000));
+      }
       const localCand =
         typeof nominatedPair.localCandidateId === 'string'
           ? (stats.get(nominatedPair.localCandidateId) as Record<string, unknown> | undefined)
@@ -1093,9 +1140,13 @@ export class PeerManager {
     this.relayRecvSeen.clear();
     this.relaySafetyCode = null;
     this.relayLinkSecretBound = false;
+    this.remoteSupportsBinaryRelay = false;
+    this.currentRttMs = null;
+    this.lastMetricsRefreshAt = 0;
     this.pendingRemoteRelayKey = null;
     this.remoteLinkSecretBound = null;
     this.pendingRelayPackets = [];
+    this.pendingBinaryRelayFrames = [];
     this.relayRecvChain = Promise.resolve();
     if (this.relayPeerLeftTimer) {
       clearTimeout(this.relayPeerLeftTimer);
@@ -1183,6 +1234,7 @@ export class PeerManager {
         type: 'relay-kex',
         publicKey: this.relayLocalPublicJwk,
         linkSecretBound: Boolean(this.roomSecret),
+        binaryRelay: typeof this.adapter?.sendBinary === 'function',
       });
       await this.completeRelayKeyExchange(gen, onReady);
     } catch {
@@ -1334,7 +1386,7 @@ export class PeerManager {
 
     const encryptAndDispatch = async (
       lane: 'control' | 'file',
-      payload: Uint8Array,
+      payload: Uint8Array<ArrayBuffer>,
       _byteSize: number,
       onFlushed: () => void,
     ): Promise<void> => {
@@ -1344,27 +1396,41 @@ export class PeerManager {
       }
       const seq = this.relaySendSeq;
       this.relaySendSeq += 1;
-      const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-      const plainCopy = new Uint8Array(payload.byteLength);
-      plainCopy.set(payload);
+      const iv = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));
       const additionalData = this.buildRelayAad(sendDir, lane, seq);
+      // RelayedDataChannel.send() allocates a dedicated tagged buffer per frame (zero extra copy).
       const cipherBuf = await subtle.encrypt(
         { name: 'AES-GCM', iv, additionalData },
         this.relaySendKey,
-        plainCopy,
+        payload,
       );
-      const dataB64 = bytesToBase64(new Uint8Array(cipherBuf));
-      if (dataB64.length > MAX_RELAY_CIPHERTEXT_CHARS) {
-        onFlushed();
-        throw new Error('Encrypted relay frame exceeds maximum packet size');
+      const cipherBytes = new Uint8Array(cipherBuf);
+      const canUseBinary =
+        this.remoteSupportsBinaryRelay &&
+        typeof this.adapter?.sendBinary === 'function' &&
+        seq <= 0xffffffff;
+      if (canUseBinary && BINARY_RELAY_HEADER_BYTES + cipherBytes.byteLength <= MAX_BINARY_RELAY_BYTES) {
+        const frame = new Uint8Array(BINARY_RELAY_HEADER_BYTES + cipherBytes.byteLength);
+        frame[0] = BINARY_RELAY_MAGIC;
+        frame[1] = lane === 'file' ? 0x01 : 0x00;
+        new DataView(frame.buffer).setUint32(2, seq >>> 0, false);
+        frame.set(iv, 6);
+        frame.set(cipherBytes, BINARY_RELAY_HEADER_BYTES);
+        this.adapter!.sendBinary!(frame);
+      } else {
+        const dataB64 = bytesToBase64(cipherBytes);
+        if (dataB64.length > MAX_RELAY_CIPHERTEXT_CHARS) {
+          onFlushed();
+          throw new Error('Encrypted relay frame exceeds maximum packet size');
+        }
+        this.send({
+          type: 'relay-packet',
+          lane,
+          seq,
+          iv: bytesToBase64(iv),
+          data: dataB64,
+        });
       }
-      this.send({
-        type: 'relay-packet',
-        lane,
-        seq,
-        iv: bytesToBase64(iv),
-        data: dataB64,
-      });
       // Apply genuine backpressure when the underlying WebSocket send buffer is saturated.
       while (
         this.isActiveGeneration(gen) &&
@@ -1417,6 +1483,64 @@ export class PeerManager {
         });
       }
     }
+    if (this.pendingBinaryRelayFrames.length > 0) {
+      const earlyBin = this.pendingBinaryRelayFrames;
+      this.pendingBinaryRelayFrames = [];
+      for (const bin of earlyBin) {
+        this.relayRecvChain = this.relayRecvChain.then(async () => {
+          await this.handleIncomingBinaryRelayFrame(bin, gen);
+        });
+      }
+    }
+  }
+
+  private async handleIncomingBinaryRelayFrame(buf: ArrayBuffer, gen: number): Promise<void> {
+    if (!this.isActiveGeneration(gen)) return;
+    if (!this.relayRecvKey) {
+      if (this.pendingBinaryRelayFrames.length < 64) {
+        this.pendingBinaryRelayFrames.push(buf);
+      }
+      return;
+    }
+    if (buf.byteLength <= BINARY_RELAY_HEADER_BYTES || buf.byteLength > MAX_BINARY_RELAY_BYTES) return;
+    const view = new DataView(buf, 0, BINARY_RELAY_HEADER_BYTES);
+    if (view.getUint8(0) !== BINARY_RELAY_MAGIC) return;
+    const laneByte = view.getUint8(1);
+    if (laneByte !== 0x00 && laneByte !== 0x01) return;
+    const lane: 'control' | 'file' = laneByte === 0x01 ? 'file' : 'control';
+    const seq = view.getUint32(2, false);
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return;
+    try {
+      if (this.isSeqReplayOrTooOld(seq)) return;
+      const ivBytes = new Uint8Array(buf, 6, 12);
+      const cipherBytes = new Uint8Array(buf, BINARY_RELAY_HEADER_BYTES);
+      const recvDir: 'o2a' | 'a2o' = this.role === 'answerer' ? 'o2a' : 'a2o';
+      const additionalData = this.buildRelayAad(recvDir, lane, seq);
+      const plainBuf = await subtle.decrypt(
+        { name: 'AES-GCM', iv: ivBytes, additionalData },
+        this.relayRecvKey,
+        cipherBytes,
+      );
+      if (!this.isActiveGeneration(gen)) return;
+      if (!this.acceptRelaySeq(seq)) return;
+
+      const bytes = new Uint8Array(plainBuf);
+      if (bytes.length === 0) return;
+      const tag = bytes[0];
+      const body = bytes.subarray(1);
+      const target = lane === 'file' ? this.relayFileChannel : this.relayControlChannel;
+      if (!target) return;
+      if (tag === 0x01) {
+        target._emitMessage(new TextDecoder().decode(body));
+      } else if (tag === 0x02) {
+        const out = new ArrayBuffer(body.byteLength);
+        new Uint8Array(out).set(body);
+        target._emitMessage(out);
+      }
+    } catch {
+      // Ignore tampered, replayed, lane-swapped, or out-of-session binary relay frames
+    }
   }
 
   private async handleIncomingRelayPacket(
@@ -1442,16 +1566,12 @@ export class PeerManager {
       if (ivBytes.byteLength !== 12) return;
 
       const recvDir: 'o2a' | 'a2o' = this.role === 'answerer' ? 'o2a' : 'a2o';
-      const ivCopy = new Uint8Array(ivBytes.byteLength);
-      ivCopy.set(ivBytes);
       const cipherBytes = base64ToBytes(dataB64);
-      const cipherCopy = new Uint8Array(cipherBytes.byteLength);
-      cipherCopy.set(cipherBytes);
       const additionalData = this.buildRelayAad(recvDir, lane, seq);
       const plainBuf = await subtle.decrypt(
-        { name: 'AES-GCM', iv: ivCopy, additionalData },
+        { name: 'AES-GCM', iv: ivBytes, additionalData },
         this.relayRecvKey,
-        cipherCopy,
+        cipherBytes,
       );
       if (!this.isActiveGeneration(gen)) return;
       // Record sequence only after AES-GCM authentication succeeds.

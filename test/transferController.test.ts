@@ -1439,6 +1439,79 @@ async function runTests() {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Test 17: RTT-adaptive send-window scaling (direct P2P & custom TURN)
+  // -------------------------------------------------------------------------
+  console.log('Test 17: RTT-adaptive send-window scaling');
+  {
+    const {
+      DIRECT_HIGH_WATER_MARK,
+      DIRECT_MAX_HIGH_WATER_MARK,
+      TURN_MAX_HIGH_WATER_MARK,
+    } = await import('../src/lib/webrtc/BinaryStreamer');
+    let rttMs: number | null = 15;
+    const seenLow: number[] = [];
+    const sRtt = new MockDataChannel('file', 1, false);
+    const rRtt = new MockDataChannel('file', 1, false);
+    sRtt.pairedChannel = rRtt;
+    rRtt.pairedChannel = sRtt;
+    let currentLow = 0;
+    Object.defineProperty(sRtt, 'bufferedAmountLowThreshold', {
+      get: () => currentLow,
+      set: (v: number) => {
+        currentLow = v;
+        seenLow.push(v);
+      },
+    });
+    const origSend = sRtt.send.bind(sRtt);
+    let sentFrames = 0;
+    sRtt.send = (d) => {
+      if (d instanceof ArrayBuffer) {
+        sentFrames += 1;
+        if (sentFrames === 16) rttMs = 160; // Trigger 12 MB direct window (3 MB low)
+      }
+      origSend(d);
+    };
+    const rxRttP = receiveFile(rRtt as unknown as RTCDataChannel, undefined, undefined, { forceMemory: true });
+    await sendFile(
+      sRtt as unknown as RTCDataChannel,
+      new File([new Uint8Array(3 * 1024 * 1024)], 'rtt.bin'),
+      undefined,
+      {
+        fileId: 'tx-rtt-1',
+        isRelayed: false,
+        getRttMs: () => rttMs,
+        supportsTreeHash: true,
+      },
+    );
+    const rxRtt = await rxRttP;
+    if (
+      !rxRtt.verified ||
+      !seenLow.includes(Math.floor(DIRECT_HIGH_WATER_MARK / 4)) ||
+      !seenLow.includes(Math.floor(DIRECT_MAX_HIGH_WATER_MARK / 4))
+    ) {
+      throw new Error(`Expected RTT scaling low watermarks ${DIRECT_HIGH_WATER_MARK / 4} -> ${DIRECT_MAX_HIGH_WATER_MARK / 4}, got ${JSON.stringify(seenLow)}`);
+    }
+
+    // Custom TURN high RTT -> TURN_MAX_HIGH_WATER_MARK / 4
+    const sTurnRtt = new MockDataChannel('file', 1, false);
+    const rTurnRtt = new MockDataChannel('file', 1, false);
+    sTurnRtt.pairedChannel = rTurnRtt;
+    rTurnRtt.pairedChannel = sTurnRtt;
+    const rxTurnRttP = receiveFile(rTurnRtt as unknown as RTCDataChannel, undefined, undefined, { forceMemory: true });
+    await sendFile(
+      sTurnRtt as unknown as RTCDataChannel,
+      new File([new Uint8Array(128 * 1024)], 'turn-rtt.bin'),
+      undefined,
+      { fileId: 'tx-rtt-turn', isRelayed: true, usingCustomRelay: true, getRttMs: () => 220 },
+    );
+    await rxTurnRttP;
+    if (sTurnRtt.bufferedAmountLowThreshold !== Math.floor(TURN_MAX_HIGH_WATER_MARK / 4)) {
+      throw new Error(`Expected TURN high-RTT low watermark ${TURN_MAX_HIGH_WATER_MARK / 4}, got ${sTurnRtt.bufferedAmountLowThreshold}`);
+    }
+    console.log('✓ RTT-adaptive send-window scaling (direct 4->12 MB, custom TURN 3->8 MB) verified');
+  }
+
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');
 }
 

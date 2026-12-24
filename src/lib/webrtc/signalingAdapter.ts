@@ -24,6 +24,7 @@ export interface SignalingMessage {
   hasTurn?: boolean;
   publicKey?: JsonWebKey;
   linkSecretBound?: boolean;
+  binaryRelay?: boolean;
   lane?: 'control' | 'file';
   seq?: number;
   iv?: string;
@@ -34,6 +35,7 @@ export interface SignalingMessage {
 export interface SignalingAdapterEvents {
   onOpen?: () => void;
   onMessage?: (msg: SignalingMessage) => void;
+  onBinaryMessage?: (data: ArrayBuffer) => void;
   onError?: (err: Error) => void;
   onClose?: () => void;
   onFallback?: (reason: string, mode: SignalingMode) => void;
@@ -43,6 +45,7 @@ export interface SignalingAdapter {
   readonly mode: SignalingMode;
   connect(roomCode: string, isCreate: boolean, roomSecret?: string): Promise<void>;
   send(msg: SignalingMessage): void;
+  sendBinary?(frame: Uint8Array<ArrayBuffer> | ArrayBuffer): boolean;
   getBufferedAmount?(): number;
   close(): void;
 }
@@ -107,6 +110,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
     return new Promise<void>((resolve, reject) => {
       try {
         const ws = new WebSocket(this.url);
+        ws.binaryType = 'arraybuffer';
         this.ws = ws;
 
         const onOpen = () => {
@@ -139,8 +143,20 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
         ws.addEventListener('error', onError);
 
         ws.addEventListener('message', (event: MessageEvent) => {
+          if (event.data instanceof ArrayBuffer) {
+            this.events.onBinaryMessage?.(event.data);
+            return;
+          }
+          if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+            void event.data
+              .arrayBuffer()
+              .then((buf) => this.events.onBinaryMessage?.(buf))
+              .catch(() => {});
+            return;
+          }
+          if (typeof event.data !== 'string') return;
           try {
-            const msg = JSON.parse(event.data as string) as SignalingMessage;
+            const msg = JSON.parse(event.data) as SignalingMessage;
             if (msg.type === 'pong') return;
 
             if (msg.type === 'room-not-found' && !this.isCreateAction && !this.hasRetriedJoin) {
@@ -210,6 +226,14 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     }
+  }
+
+  sendBinary(frame: Uint8Array<ArrayBuffer> | ArrayBuffer): boolean {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(frame);
+      return true;
+    }
+    return false;
   }
 
   getBufferedAmount(): number {
@@ -477,6 +501,9 @@ export class HybridSignalingAdapter implements SignalingAdapter {
           }
           this.events.onMessage?.(msg);
         },
+        onBinaryMessage: (data) => {
+          this.events.onBinaryMessage?.(data);
+        },
         onError: (err) => {
           if (!this.hasConnected) {
             triggerFallback(`WebSocket connection failed (${err.message})`);
@@ -510,6 +537,10 @@ export class HybridSignalingAdapter implements SignalingAdapter {
     if (this.activeAdapter) {
       this.activeAdapter.send(msg);
     }
+  }
+
+  sendBinary(frame: Uint8Array<ArrayBuffer> | ArrayBuffer): boolean {
+    return this.activeAdapter?.sendBinary?.(frame) ?? false;
   }
 
   getBufferedAmount(): number {

@@ -2,6 +2,13 @@
 
 All notable changes to PinnPointt, explained in simple words.
 
+## v1.2.3 - Faster Transfers & Live Speed
+
+- **Faster Direct Transfers:** Bigger send buffers, smoother read-ahead, and automatic tuning for slower or longer-distance connections keep direct transfers moving quickly.
+- **Faster Backup Relay:** Relayed connections now send compact encrypted binary packets with much less overhead, making backup transfers faster and lighter.
+- **Smoother Large File Saving:** Larger staging buffers help big files finish cleanly without extra disk re-reads on phones and laptops.
+- **Live Speed in Status Pill:** The connection pill at the top of Transfers now shows your live transfer speed while files are moving.
+
 ## v1.2.2 - Smoother Transfers, Safer Rooms & Lighter App
 
 - **Smoother Transfers & Chat:** Split the room workspace so rapid file progress updates never slow down typing or scrolling in chat, and turned off jittery card resizing while files are actively moving.

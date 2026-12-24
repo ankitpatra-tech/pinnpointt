@@ -63,22 +63,24 @@ export const CHUNK_SIZE = FAST_CHUNK_SIZE;
 /** Backpressure watermarks: larger window on direct P2P & custom TURN; tightest on public WS relay. */
 export const HIGH_WATER_MARK = 512 * 1024; // 512 KB (default / public WS relay-safe)
 export const BUFFERED_AMOUNT_LOW = 128 * 1024; // 128 KB (default / public WS relay-safe)
-export const TURN_HIGH_WATER_MARK = 1536 * 1024; // 1.5 MB for custom TURN relays
-export const TURN_BUFFERED_AMOUNT_LOW = 384 * 1024; // 384 KB low threshold for custom TURN
-export const DIRECT_HIGH_WATER_MARK = 2 * 1024 * 1024; // 2 MB for direct WebRTC links
-export const DIRECT_BUFFERED_AMOUNT_LOW = 512 * 1024; // 512 KB low threshold for direct links
+export const TURN_HIGH_WATER_MARK = 3 * 1024 * 1024; // 3 MB for custom TURN relays
+export const TURN_BUFFERED_AMOUNT_LOW = 768 * 1024; // 768 KB low threshold for custom TURN
+export const TURN_MAX_HIGH_WATER_MARK = 8 * 1024 * 1024; // 8 MB RTT-scaled cap for custom TURN
+export const DIRECT_HIGH_WATER_MARK = 4 * 1024 * 1024; // 4 MB for direct WebRTC links
+export const DIRECT_BUFFERED_AMOUNT_LOW = 1024 * 1024; // 1 MB low threshold for direct links
+export const DIRECT_MAX_HIGH_WATER_MARK = 12 * 1024 * 1024; // 12 MB RTT-scaled cap for direct links
 export const BUFFERED_AMOUNT_HIGH = HIGH_WATER_MARK;
 export const BUFFERED_AMOUNT_THRESHOLD = HIGH_WATER_MARK;
 
 /** Read 16 frames (~1 MB) per file.slice().arrayBuffer() IPC call (exact match to TREE_BLOCK_SIZE). */
 const SUPER_CHUNK_SIZE = TREE_BLOCK_SIZE; // 1,048,320 bytes
-const MAX_INFLIGHT_BLOCK_HASHES = 4;
+const MAX_INFLIGHT_BLOCK_HASHES = 8;
 
 /** Files <= 256 KB compute upfront SHA-256; larger files stream-hash on the fly for instant start. */
 const UPFRONT_HASH_THRESHOLD = 256 * 1024;
 
-/** Safety race timeout so a missed bufferedamountlow event never deadlocks. */
-const BACKPRESSURE_SAFETY_MS = 30;
+/** Safety race timeout so a missed bufferedamountlow event never deadlocks or stalls throughput. */
+const BACKPRESSURE_SAFETY_MS = 10;
 
 /** Maximum allowed chunk payload (1 MB) and bitset chunk count (~130 GB at 64 KB chunks). */
 const MAX_CHUNK_SIZE = 1_048_576;
@@ -257,6 +259,11 @@ export interface SendFileOptions {
   isZeroTrace?: boolean;
   isRelayed?: boolean;
   usingCustomRelay?: boolean;
+  /** Optional live route getters so a transfer that started as 'unknown' upgrades mid-flight. */
+  getIsRelayed?: () => boolean | undefined;
+  getUsingCustomRelay?: () => boolean;
+  /** Optional RTT getter (ms) for BDP-aware send-window scaling on higher-latency links. */
+  getRttMs?: () => number | null;
   /** Only enable sha256-tree-1m after peer advertises support in peer-intro (keeps v1.1.0 compat). */
   supportsTreeHash?: boolean;
   controller?: TransferController;
@@ -530,20 +537,45 @@ export async function sendFile(
     await metaAckPromise;
   }
 
-  // Adaptive backpressure window: 2 MB confirmed direct P2P, 1.5 MB custom TURN,
+  // Adaptive backpressure window: 4..12 MB direct P2P (RTT-scaled), 3..8 MB custom TURN,
   // 512 KB public WS relay or unknown route (conservative safe default).
-  const isDirectPipe = options?.isRelayed === false;
-  const isCustomTurnPipe = Boolean(options?.isRelayed === true && options?.usingCustomRelay);
-  let effectiveHighWaterMark = isDirectPipe
-    ? DIRECT_HIGH_WATER_MARK
-    : isCustomTurnPipe
-      ? TURN_HIGH_WATER_MARK
-      : HIGH_WATER_MARK;
-  let effectiveLowWaterMark = isDirectPipe
-    ? DIRECT_BUFFERED_AMOUNT_LOW
-    : isCustomTurnPipe
-      ? TURN_BUFFERED_AMOUNT_LOW
-      : BUFFERED_AMOUNT_LOW;
+  const resolveWatermarks = (
+    relayed: boolean | undefined,
+    customRelay: boolean | undefined,
+    rttMs: number | null | undefined,
+  ): { high: number; low: number } => {
+    if (relayed === false) {
+      let high = DIRECT_HIGH_WATER_MARK;
+      if (typeof rttMs === 'number' && Number.isFinite(rttMs)) {
+        if (rttMs >= 150) high = DIRECT_MAX_HIGH_WATER_MARK;
+        else if (rttMs >= 100) high = 8 * 1024 * 1024;
+        else if (rttMs >= 60) high = 6 * 1024 * 1024;
+      }
+      return { high, low: Math.floor(high / 4) };
+    }
+    if (relayed === true && customRelay) {
+      let high = TURN_HIGH_WATER_MARK;
+      if (typeof rttMs === 'number' && Number.isFinite(rttMs)) {
+        if (rttMs >= 200) high = TURN_MAX_HIGH_WATER_MARK;
+        else if (rttMs >= 140) high = 6 * 1024 * 1024;
+        else if (rttMs >= 80) high = 4 * 1024 * 1024;
+      }
+      return { high, low: Math.floor(high / 4) };
+    }
+    return { high: HIGH_WATER_MARK, low: BUFFERED_AMOUNT_LOW };
+  };
+
+  let currentIsRelayed = options?.getIsRelayed ? options.getIsRelayed() : options?.isRelayed;
+  let currentUsingCustomRelay = options?.getUsingCustomRelay
+    ? options.getUsingCustomRelay()
+    : options?.usingCustomRelay;
+  let currentRttMs = options?.getRttMs ? options.getRttMs() : null;
+  let { high: effectiveHighWaterMark, low: effectiveLowWaterMark } = resolveWatermarks(
+    currentIsRelayed,
+    currentUsingCustomRelay,
+    currentRttMs,
+  );
+  let didShrinkForQueueFull = false;
 
   // Configure low-water mark once on the binary channel
   try {
@@ -567,6 +599,16 @@ export async function sendFile(
   const frameView = new DataView(frameBuf);
   const framePayload = new Uint8Array(frameBuf, HEADER_SIZE);
   frameView.setUint32(0, transferId >>> 0, false);
+
+  // Double-buffered 1 MB read-ahead pipeline (eliminates idle IPC gaps between blocks).
+  let prefetchedStart = -1;
+  let prefetchedEnd = -1;
+  let prefetchedBufferPromise: Promise<ArrayBuffer> | null = null;
+  const clearPrefetch = () => {
+    prefetchedStart = -1;
+    prefetchedEnd = -1;
+    prefetchedBufferPromise = null;
+  };
 
   try {
     // Handle empty (0-byte) files cleanly with one zero-length frame or direct completion
@@ -593,6 +635,7 @@ export async function sendFile(
 
       // Manual Pause ONLY (zero automatic pauses anywhere in the transfer engine)
       if (controller.isPaused()) {
+        clearPrefetch();
         await controller.waitForResume();
         if (controller.isCancelled()) {
           throw new Error('Transfer cancelled');
@@ -612,12 +655,56 @@ export async function sendFile(
         }
       }
 
+      // Upgrade/downgrade watermarks dynamically if route or RTT changes mid-transfer.
+      if (!didShrinkForQueueFull && (options?.getIsRelayed || options?.getUsingCustomRelay || options?.getRttMs)) {
+        const liveIsRelayed = options.getIsRelayed ? options.getIsRelayed() : currentIsRelayed;
+        const liveUsingCustomRelay = options.getUsingCustomRelay
+          ? options.getUsingCustomRelay()
+          : currentUsingCustomRelay;
+        const liveRttMs = options.getRttMs ? options.getRttMs() : currentRttMs;
+        if (
+          liveIsRelayed !== currentIsRelayed ||
+          liveUsingCustomRelay !== currentUsingCustomRelay ||
+          liveRttMs !== currentRttMs
+        ) {
+          currentIsRelayed = liveIsRelayed;
+          currentUsingCustomRelay = liveUsingCustomRelay;
+          currentRttMs = liveRttMs;
+          const next = resolveWatermarks(liveIsRelayed, liveUsingCustomRelay, liveRttMs);
+          if (next.high !== effectiveHighWaterMark || next.low !== effectiveLowWaterMark) {
+            effectiveHighWaterMark = next.high;
+            effectiveLowWaterMark = next.low;
+            try {
+              dataChannel.bufferedAmountLowThreshold = effectiveLowWaterMark;
+            } catch {}
+          }
+        }
+      }
+
       // Read up to the next ~1 MB block boundary per async File IPC call so block-tree hashing
-      // stays aligned even after pausing mid-super-chunk.
+      // stays aligned even after pausing mid-super-chunk. Reuse prefetched block when available.
       const superOffset = offset;
       const nextBlockBoundary = (Math.floor(superOffset / SUPER_CHUNK_SIZE) + 1) * SUPER_CHUNK_SIZE;
       const superEnd = Math.min(nextBlockBoundary, file.size);
-      const superBuffer = await file.slice(superOffset, superEnd).arrayBuffer();
+      let superBuffer: ArrayBuffer;
+      if (prefetchedBufferPromise && prefetchedStart === superOffset && prefetchedEnd === superEnd) {
+        superBuffer = await prefetchedBufferPromise;
+        clearPrefetch();
+      } else {
+        clearPrefetch();
+        superBuffer = await file.slice(superOffset, superEnd).arrayBuffer();
+      }
+
+      // Pipeline next 1 MB disk read concurrently while sending & hashing the current block.
+      if (superEnd < file.size) {
+        const nextEnd = Math.min(superEnd + SUPER_CHUNK_SIZE, file.size);
+        prefetchedStart = superEnd;
+        prefetchedEnd = nextEnd;
+        const nextRead = file.slice(superEnd, nextEnd).arrayBuffer();
+        nextRead.catch(() => {});
+        prefetchedBufferPromise = nextRead;
+      }
+
       const superBytes = new Uint8Array(superBuffer);
       let subOffset = 0;
 
@@ -695,6 +782,7 @@ export async function sendFile(
               throw sendErr;
             }
             // Adaptively shrink watermark for browsers with stricter SCTP queue caps (e.g. mobile Safari)
+            didShrinkForQueueFull = true;
             effectiveHighWaterMark = Math.max(128 * 1024, Math.floor(effectiveHighWaterMark / 2));
             effectiveLowWaterMark = Math.max(64 * 1024, Math.floor(effectiveLowWaterMark / 2));
             try {
@@ -763,6 +851,7 @@ export async function sendFile(
     logTransferSummary(file.size, startedAtMs, peerConnection, options?.isRelayed);
     return { success: true, sha256, integrityMode, bytesTransferred: bytesSent };
   } finally {
+    clearPrefetch();
     inFlightBlockHashes.clear();
     blockDigests.length = 0;
     await wakeLock.release(`send-${fileId}`).catch(() => {});
