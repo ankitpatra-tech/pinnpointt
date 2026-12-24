@@ -13,6 +13,8 @@ interface ActiveRoomWorkspaceProps {
   usingCustomRelay: boolean;
   safetyCode: string | null;
   linkSecretBound: boolean;
+  isReconnecting?: boolean;
+  reconnectingMessage?: string;
   relayLimitNotice: string | null;
   onDismissRelayLimitNotice: () => void;
   onOpenSettings: () => void;
@@ -39,6 +41,8 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
   usingCustomRelay,
   safetyCode,
   linkSecretBound,
+  isReconnecting = false,
+  reconnectingMessage = 'Connection paused. Reconnecting...',
   relayLimitNotice,
   onDismissRelayLimitNotice,
   onOpenSettings,
@@ -153,6 +157,28 @@ export const ActiveRoomWorkspace: React.FC<ActiveRoomWorkspaceProps> = ({
           e.target.value = '';
         }}
       />
+
+      {/* Calm Non-Destructive Reconnect Strip (keeps chat & active transfers intact) */}
+      {isReconnecting && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="reconnecting-banner"
+          style={{
+            backgroundColor: 'var(--ds-warning-soft)',
+            borderColor: 'var(--ds-border)',
+            color: 'var(--ds-warning)',
+          }}
+          className="px-4 py-2 border-b text-[12.5px] font-semibold flex items-center justify-center gap-2 shrink-0"
+        >
+          <span
+            className="w-2 h-2 rounded-full animate-pulse shrink-0"
+            style={{ backgroundColor: 'var(--ds-warning)' }}
+            aria-hidden="true"
+          />
+          <span>{reconnectingMessage}</span>
+        </div>
+      )}
 
       {/* Mobile & Tablet (< 1024px) Segmented Switcher */}
       <div className="lg:hidden px-4 py-2.5 bg-[var(--ds-bg)] border-b border-[var(--ds-border)] shrink-0">

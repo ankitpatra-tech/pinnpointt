@@ -406,6 +406,8 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                 usingCustomRelay={engine.usingCustomRelay}
                 safetyCode={engine.safetyCode}
                 linkSecretBound={engine.linkSecretBound}
+                isReconnecting={engine.isReconnecting}
+                reconnectingMessage={engine.reconnectingMessage}
                 relayLimitNotice={engine.relayLimitNotice}
                 onDismissRelayLimitNotice={engine.dismissRelayLimitNotice}
                 onOpenSettings={handleOpenSettings}
@@ -457,7 +459,7 @@ const AppContent: React.FC<AppShellProps> = ({ initialRoomFromUrl, initialSecret
                   <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[#52555C] dark:text-[#A1A3AA]">
                     <span className="footer-credit">Developed by Ankit Patra for the community</span>
                     <span aria-hidden="true">·</span>
-                    <span className="footer-version font-mono-data">v1.2.3</span>
+                    <span className="footer-version font-mono-data">v1.2.4</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4">

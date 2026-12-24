@@ -2,6 +2,14 @@
 
 All notable changes to PinnPointt, explained in simple words.
 
+## v1.2.4 - Faster Pairing, Stronger Connections & Hotspot Fixes
+
+- **Faster, More Reliable Pairing:** Retries brief hiccups automatically before switching to backup mode, waits cleanly for a waking server, and keeps retrying for a few seconds if a host is still creating a room. Also kept the pairing server warm and added a silent wake ping on app open so QR joins feel instant.
+- **Direct Hotspot Links Protected:** Stops a late backup relay timer from overriding a direct phone hotspot connection that just finished linking.
+- **Better Background Recovery:** Switching apps, locking your phone, or changing networks now tries to reconnect smoothly for up to 60 seconds instead of dropping the room right away. Protected empty rooms from being overwritten while both devices reconnect.
+- **QR Retry & Camera Fix:** Tapping Retry while joining now keeps your private invite key from the QR code, and the backup camera QR reader kicks in faster on phones.
+- **Smoother Large Files & Pause Safety:** Moves large-file reading and checking off the main screen, saves partial progress on app hide, adds direct save on desktop browsers for large safe files, supports parallel direct lanes on fast Wi-Fi, and fixes pause/resume file check safety.
+
 ## v1.2.3 - Faster Transfers & Live Speed
 
 - **Faster Direct Transfers:** Bigger send buffers, smoother read-ahead, and automatic tuning for slower or longer-distance connections keep direct transfers moving quickly.

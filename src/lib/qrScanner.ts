@@ -179,7 +179,7 @@ export async function startCameraQRScanner(
         const shouldUseJsQR =
           !barcodeDetector ||
           barcodeDetectorFailures >= 3 ||
-          (emptyNativeFrames >= 5 && (emptyNativeFrames - 5) % 3 === 0);
+          (emptyNativeFrames >= 3 && (emptyNativeFrames - 3) % 3 === 0);
         if (!detectedRaw && shouldUseJsQR && ctx && jsQRFailures < 5) {
           try {
             const decode = await loadJsQR();

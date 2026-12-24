@@ -7,7 +7,7 @@
  *    (derived deterministically from room code, e.g. `pinnpointt-v1-${roomCode}`).
  *
  * Automatically falls back to serverless mode if the WebSocket signaling server
- * does not respond within 6,000ms (leaving sufficient headroom inside the room join watchdog).
+ * remains unreachable after retries and the cold-start budget elapses.
  */
 
 import type { joinRoom as JoinRoomFn } from 'trystero/nostr';
@@ -18,6 +18,7 @@ export type SignalingMode = 'websocket' | 'serverless';
 export interface SignalingMessage {
   type: string;
   room?: string;
+  resumeToken?: string;
   sdp?: string;
   candidate?: RTCIceCandidateInit;
   iceServers?: RTCIceServer[];
@@ -47,6 +48,7 @@ export interface SignalingAdapter {
   send(msg: SignalingMessage): void;
   sendBinary?(frame: Uint8Array<ArrayBuffer> | ArrayBuffer): boolean;
   getBufferedAmount?(): number;
+  probeOrReconnect?(): void;
   close(): void;
 }
 
@@ -65,7 +67,9 @@ export function preloadServerlessSignaling(): void {
 }
 
 const APP_NAMESPACE = 'pinnpointt-v1';
-const FALLBACK_TIMEOUT_MS = 6_000;
+const FALLBACK_TIMEOUT_MS = 22_000;
+const WS_PRE_OPEN_RETRY_DELAYS_MS = [700, 1_500, 3_000];
+const ROOM_NOT_FOUND_RETRY_DELAYS_MS = [600, 900, 1_200, 1_500, 2_000, 2_000];
 const WS_RECONNECT_BASE_MS = 1_500;
 const WS_RECONNECT_MAX_MS = 24_000;
 const WS_RECONNECT_MAX_ATTEMPTS = 12;
@@ -81,10 +85,13 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private joinRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
-  private hasRetriedJoin = false;
+  private joinRetryCount = 0;
   private isClosedManually = false;
   private activeRoomCode = '';
   private isCreateAction = false;
+  private resumeToken = '';
+  private lastInboundAt = 0;
+  private wakeProbeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly url: string,
@@ -96,7 +103,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
     this.isClosedManually = false;
     this.activeRoomCode = cleanCode;
     this.isCreateAction = isCreate;
-    this.hasRetriedJoin = false;
+    this.joinRetryCount = 0;
 
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -116,6 +123,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
         const onOpen = () => {
           ws.removeEventListener('open', onOpen);
           ws.removeEventListener('error', onError);
+          if (this.ws !== ws || this.isClosedManually) return;
           this.reconnectAttempts = 0;
 
           // Client heartbeat ping every 20s
@@ -127,13 +135,18 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
           }, 20_000);
 
           this.events.onOpen?.();
-          this.send({ type: isCreate ? 'create' : 'join', room: cleanCode });
+          this.send({
+            type: isCreate ? 'create' : 'join',
+            room: cleanCode,
+            ...(this.resumeToken ? { resumeToken: this.resumeToken } : {}),
+          });
           resolve();
         };
 
         const onError = (e: Event) => {
           ws.removeEventListener('open', onOpen);
           ws.removeEventListener('error', onError);
+          if (this.ws !== ws) return;
           const err = new Error(`WebSocket connection to ${this.url} failed`);
           this.events.onError?.(err);
           reject(err);
@@ -143,6 +156,12 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
         ws.addEventListener('error', onError);
 
         ws.addEventListener('message', (event: MessageEvent) => {
+          if (this.ws !== ws) return;
+          this.lastInboundAt = Date.now();
+          if (this.wakeProbeTimer) {
+            clearTimeout(this.wakeProbeTimer);
+            this.wakeProbeTimer = null;
+          }
           if (event.data instanceof ArrayBuffer) {
             this.events.onBinaryMessage?.(event.data);
             return;
@@ -159,19 +178,38 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
             const msg = JSON.parse(event.data) as SignalingMessage;
             if (msg.type === 'pong') return;
 
-            if (msg.type === 'room-not-found' && !this.isCreateAction && !this.hasRetriedJoin) {
-              // Retry once after 700ms in case host is mid-reconnect or finishing room creation
-              this.hasRetriedJoin = true;
+            if (
+              (msg.type === 'room-created' || msg.type === 'room-joined') &&
+              typeof msg.resumeToken === 'string' &&
+              /^[a-f0-9]{32}$/.test(msg.resumeToken)
+            ) {
+              this.resumeToken = msg.resumeToken;
+            }
+
+            if (
+              msg.type === 'room-not-found' &&
+              !this.isCreateAction &&
+              this.joinRetryCount < ROOM_NOT_FOUND_RETRY_DELAYS_MS.length
+            ) {
+              // Retry across ~8.2s in case host is waking up, creating the room, or mid-reconnect
+              const retryDelayMs = ROOM_NOT_FOUND_RETRY_DELAYS_MS[this.joinRetryCount];
+              this.joinRetryCount += 1;
+              if (this.joinRetryTimer) clearTimeout(this.joinRetryTimer);
               this.joinRetryTimer = setTimeout(() => {
                 this.joinRetryTimer = null;
                 if (!this.isClosedManually && this.ws?.readyState === WebSocket.OPEN) {
-                  this.send({ type: 'join', room: cleanCode });
+                  this.send({
+                    type: 'join',
+                    room: cleanCode,
+                    ...(this.resumeToken ? { resumeToken: this.resumeToken } : {}),
+                  });
                 }
-              }, 700);
+              }, retryDelayMs);
               return;
             }
 
             if (msg.type === 'room-joined' || msg.type === 'peer-joined') {
+              this.joinRetryCount = 0;
               if (this.joinRetryTimer) {
                 clearTimeout(this.joinRetryTimer);
                 this.joinRetryTimer = null;
@@ -185,6 +223,7 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
         });
 
         ws.addEventListener('close', () => {
+          if (this.ws !== ws) return;
           if (this.heartbeatTimer) {
             clearInterval(this.heartbeatTimer);
             this.heartbeatTimer = null;
@@ -240,8 +279,48 @@ export class WebSocketSignalingAdapter implements SignalingAdapter {
     return this.ws && this.ws.readyState === WebSocket.OPEN ? this.ws.bufferedAmount : 0;
   }
 
+  /**
+   * Called on app wake / foreground / network change to detect half-open sockets
+   * left behind by OS sleep and reconnect immediately.
+   */
+  probeOrReconnect(): void {
+    if (this.isClosedManually || !this.activeRoomCode) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (!this.ws || this.ws.readyState >= WebSocket.CLOSING) {
+      this.reconnectAttempts = 0;
+      this.connect(this.activeRoomCode, this.isCreateAction).catch(() => {});
+      return;
+    }
+    if (this.ws.readyState !== WebSocket.OPEN) return;
+    const probeSentAt = Date.now();
+    this.send({ type: 'ping' });
+    if (this.wakeProbeTimer) clearTimeout(this.wakeProbeTimer);
+    this.wakeProbeTimer = setTimeout(() => {
+      this.wakeProbeTimer = null;
+      if (this.isClosedManually || !this.activeRoomCode) return;
+      if (this.lastInboundAt < probeSentAt) {
+        console.log('[WebSocketSignaling] Wake probe timed out (half-open socket); reconnecting...');
+        this.reconnectAttempts = 0;
+        const staleWs = this.ws;
+        this.ws = null;
+        try {
+          staleWs?.close();
+        } catch {}
+        this.connect(this.activeRoomCode, this.isCreateAction).catch(() => {});
+      }
+    }, 2000);
+  }
+
   close(): void {
     this.isClosedManually = true;
+    this.resumeToken = '';
+    if (this.wakeProbeTimer) {
+      clearTimeout(this.wakeProbeTimer);
+      this.wakeProbeTimer = null;
+    }
     if (this.joinRetryTimer) {
       clearTimeout(this.joinRetryTimer);
       this.joinRetryTimer = null;
@@ -409,6 +488,10 @@ export class HybridSignalingAdapter implements SignalingAdapter {
   private activeAdapter: SignalingAdapter | null = null;
   private currentMode: SignalingMode = 'websocket';
   private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private preOpenRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsAttemptId = 0;
+  private preOpenRetries = 0;
+  private connectStartedAt = 0;
   private hasConnected = false;
   private isClosed = false;
 
@@ -425,12 +508,27 @@ export class HybridSignalingAdapter implements SignalingAdapter {
   async connect(roomCode: string, isCreate: boolean, roomSecret?: string): Promise<void> {
     this.isClosed = false;
     this.hasConnected = false;
+    this.preOpenRetries = 0;
+    this.connectStartedAt = Date.now();
+    if (this.preOpenRetryTimer) {
+      clearTimeout(this.preOpenRetryTimer);
+      this.preOpenRetryTimer = null;
+    }
 
     return new Promise<void>((resolve, reject) => {
       let isResolved = false;
 
       const triggerFallback = (reason: string) => {
         if (this.hasConnected || this.isClosed || this.currentMode === 'serverless') return;
+        this.wsAttemptId += 1;
+        if (this.fallbackTimer) {
+          clearTimeout(this.fallbackTimer);
+          this.fallbackTimer = null;
+        }
+        if (this.preOpenRetryTimer) {
+          clearTimeout(this.preOpenRetryTimer);
+          this.preOpenRetryTimer = null;
+        }
 
         console.warn(`[HybridSignaling] ${reason}. Activating 100% serverless P2P fallback.`);
         this.currentMode = 'serverless';
@@ -474,62 +572,116 @@ export class HybridSignalingAdapter implements SignalingAdapter {
           });
       };
 
+      const retryOrFallback = (attempt: number, reason: string) => {
+        if (
+          attempt !== this.wsAttemptId ||
+          this.hasConnected ||
+          this.isClosed ||
+          this.currentMode === 'serverless'
+        ) {
+          return;
+        }
+        // In production timeout budgets (>= 2s), retry transient WS blips / waking servers
+        // before abandoning the primary server and risking host/guest Nostr split-brain.
+        const canRetry =
+          this.fallbackTimeoutMs >= 2_000 &&
+          this.preOpenRetries < WS_PRE_OPEN_RETRY_DELAYS_MS.length;
+        if (canRetry) {
+          const delayMs = WS_PRE_OPEN_RETRY_DELAYS_MS[this.preOpenRetries];
+          const remainingMs = this.fallbackTimeoutMs - (Date.now() - this.connectStartedAt);
+          if (remainingMs > delayMs + 500) {
+            this.preOpenRetries += 1;
+            this.wsAttemptId += 1;
+            if (this.activeAdapter) {
+              try {
+                this.activeAdapter.close();
+              } catch {}
+              this.activeAdapter = null;
+            }
+            this.preOpenRetryTimer = setTimeout(() => {
+              this.preOpenRetryTimer = null;
+              if (!this.hasConnected && !this.isClosed && this.currentMode === 'websocket') {
+                attemptWebSocket();
+              }
+            }, delayMs);
+            return;
+          }
+        }
+        triggerFallback(reason);
+      };
+
+      const attemptWebSocket = () => {
+        if (this.hasConnected || this.isClosed || this.currentMode !== 'websocket') return;
+        const attempt = ++this.wsAttemptId;
+        const wsAdapter = new WebSocketSignalingAdapter(this.primaryUrl, {
+          onOpen: () => {
+            if (attempt !== this.wsAttemptId && !this.hasConnected) return;
+            this.hasConnected = true;
+            if (this.fallbackTimer) {
+              clearTimeout(this.fallbackTimer);
+              this.fallbackTimer = null;
+            }
+            if (this.preOpenRetryTimer) {
+              clearTimeout(this.preOpenRetryTimer);
+              this.preOpenRetryTimer = null;
+            }
+            if (!isResolved) {
+              isResolved = true;
+              resolve();
+            }
+            this.events.onOpen?.();
+          },
+          onMessage: (msg) => {
+            if (attempt !== this.wsAttemptId && !this.hasConnected) return;
+            this.hasConnected = true;
+            if (this.fallbackTimer) {
+              clearTimeout(this.fallbackTimer);
+              this.fallbackTimer = null;
+            }
+            if (this.preOpenRetryTimer) {
+              clearTimeout(this.preOpenRetryTimer);
+              this.preOpenRetryTimer = null;
+            }
+            this.events.onMessage?.(msg);
+          },
+          onBinaryMessage: (data) => {
+            if (attempt !== this.wsAttemptId && !this.hasConnected) return;
+            this.events.onBinaryMessage?.(data);
+          },
+          onError: (err) => {
+            if (!this.hasConnected) {
+              retryOrFallback(attempt, `WebSocket connection failed (${err.message})`);
+            } else {
+              this.events.onError?.(err);
+            }
+          },
+          onClose: () => {
+            if (!this.hasConnected) {
+              retryOrFallback(attempt, 'WebSocket connection closed before establishing session');
+            } else {
+              this.events.onClose?.();
+            }
+          },
+        });
+
+        this.activeAdapter = wsAdapter;
+
+        wsAdapter
+          .connect(roomCode, isCreate)
+          .then(() => {
+            // connection initiated
+          })
+          .catch((err) => {
+            retryOrFallback(attempt, `WebSocket connect error: ${err.message}`);
+          });
+      };
+
       // Set fallback timer
       this.fallbackTimer = setTimeout(() => {
         triggerFallback(`Primary WebSocket server unresponsive after ${this.fallbackTimeoutMs}ms`);
       }, this.fallbackTimeoutMs);
 
-      // Attempt primary WebSocket connection
-      const wsAdapter = new WebSocketSignalingAdapter(this.primaryUrl, {
-        onOpen: () => {
-          this.hasConnected = true;
-          if (this.fallbackTimer) {
-            clearTimeout(this.fallbackTimer);
-            this.fallbackTimer = null;
-          }
-          if (!isResolved) {
-            isResolved = true;
-            resolve();
-          }
-          this.events.onOpen?.();
-        },
-        onMessage: (msg) => {
-          this.hasConnected = true;
-          if (this.fallbackTimer) {
-            clearTimeout(this.fallbackTimer);
-            this.fallbackTimer = null;
-          }
-          this.events.onMessage?.(msg);
-        },
-        onBinaryMessage: (data) => {
-          this.events.onBinaryMessage?.(data);
-        },
-        onError: (err) => {
-          if (!this.hasConnected) {
-            triggerFallback(`WebSocket connection failed (${err.message})`);
-          } else {
-            this.events.onError?.(err);
-          }
-        },
-        onClose: () => {
-          if (!this.hasConnected) {
-            triggerFallback('WebSocket connection closed before establishing session');
-          } else {
-            this.events.onClose?.();
-          }
-        },
-      });
-
-      this.activeAdapter = wsAdapter;
-
-      wsAdapter
-        .connect(roomCode, isCreate)
-        .then(() => {
-          // connection initiated
-        })
-        .catch((err) => {
-          triggerFallback(`WebSocket connect error: ${err.message}`);
-        });
+      attemptWebSocket();
     });
   }
 
@@ -547,11 +699,20 @@ export class HybridSignalingAdapter implements SignalingAdapter {
     return this.activeAdapter?.getBufferedAmount?.() ?? 0;
   }
 
+  probeOrReconnect(): void {
+    this.activeAdapter?.probeOrReconnect?.();
+  }
+
   close(): void {
     this.isClosed = true;
+    this.wsAttemptId += 1;
     if (this.fallbackTimer) {
       clearTimeout(this.fallbackTimer);
       this.fallbackTimer = null;
+    }
+    if (this.preOpenRetryTimer) {
+      clearTimeout(this.preOpenRetryTimer);
+      this.preOpenRetryTimer = null;
     }
     if (this.activeAdapter) {
       try {

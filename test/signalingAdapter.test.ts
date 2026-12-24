@@ -1294,6 +1294,253 @@ async function run() {
     console.log('✓ Binary WebSocket relay fast path (E2E + compact wire + server guards) verified');
   }
 
+  // 13. Background resilience: resumeToken room reclaim, post-connect reconnect & wake hooks
+  console.log('Test 13: Authenticated resumeToken reclaim, post-connect ICE restart & wake hooks');
+  {
+    const {
+      PRE_CONNECT_DISCONNECT_GRACE_MS,
+      POST_CONNECT_GRACE_MS,
+      WS_RELAY_PEER_LEFT_GRACE_MS,
+    } = await import('../src/lib/webrtc/PeerConnection');
+    assert(PRE_CONNECT_DISCONNECT_GRACE_MS === 8_000, `Expected PRE_CONNECT_DISCONNECT_GRACE_MS = 8s, got ${PRE_CONNECT_DISCONNECT_GRACE_MS}`);
+    assert(POST_CONNECT_GRACE_MS >= 60_000, `Expected POST_CONNECT_GRACE_MS >= 60s, got ${POST_CONNECT_GRACE_MS}`);
+    assert(WS_RELAY_PEER_LEFT_GRACE_MS >= 30_000, `Expected WS_RELAY_PEER_LEFT_GRACE_MS >= 30s, got ${WS_RELAY_PEER_LEFT_GRACE_MS}`);
+
+    // 13a. Server role-bound resumeToken & empty paired room hijack protection
+    const srvRes = await startServer({ NODE_ENV: 'development' });
+    const wsUrlRes = `ws://127.0.0.1:${srvRes.port}`;
+    try {
+      const wsA1 = await connectWs(wsUrlRes);
+      const wsB = await connectWs(wsUrlRes);
+      const qA1 = createMsgQueue(wsA1);
+      const qB = createMsgQueue(wsB);
+
+      wsA1.send(JSON.stringify({ type: 'create', room: 'RESM01' }));
+      const created = await qA1.waitFor((m) => m.type === 'room-created', 'room-created RESM01');
+      const hostToken = String(created.resumeToken || '');
+      assert(/^[a-f0-9]{32}$/.test(hostToken), `Expected 32-hex resumeToken, got "${hostToken}"`);
+
+      wsB.send(JSON.stringify({ type: 'join', room: 'RESM01' }));
+      const joined = await qB.waitFor((m) => m.type === 'room-joined', 'room-joined RESM01');
+      const guestToken = String(joined.resumeToken || '');
+      assert(/^[a-f0-9]{32}$/.test(guestToken), 'Expected guest resumeToken');
+      await qA1.waitFor((m) => m.type === 'peer-joined', 'peer-joined RESM01');
+
+      // Duplicate host socket with offerer token MUST replace wsA1 (never take guest slot!)
+      const wsAdup = await connectWs(wsUrlRes);
+      const qAdup = createMsgQueue(wsAdup);
+      const oldHostClosed = new Promise<boolean>((resolve) => {
+        const tm = setTimeout(() => resolve(false), 2000);
+        wsA1.once('close', () => { clearTimeout(tm); resolve(true); });
+      });
+      wsAdup.send(JSON.stringify({ type: 'create', room: 'RESM01', resumeToken: hostToken }));
+      await qAdup.waitFor((m) => m.type === 'room-created', 'duplicate host replaced old host');
+      assert(await oldHostClosed, 'Old host socket must be closed when replaced by resumed host');
+
+      // Guest token MUST NOT be accepted on 'create' to impersonate offerer
+      const wsImp = await connectWs(wsUrlRes);
+      const qImp = createMsgQueue(wsImp);
+      wsImp.send(JSON.stringify({ type: 'create', room: 'RESM01', resumeToken: guestToken }));
+      const impErr = await qImp.waitFor((m) => m.type === 'error', 'guest token rejected on create');
+      assert(String(impErr.message).toLowerCase().includes('already exists'), `Expected impersonation reject, got ${JSON.stringify(impErr)}`);
+      wsImp.close();
+
+      // Both peers disconnect -> empty previously-paired room MUST block unauthenticated overwrite!
+      wsAdup.close();
+      wsB.close();
+      await new Promise((r) => setTimeout(r, 80));
+
+      const wsStranger = await connectWs(wsUrlRes);
+      const qStranger = createMsgQueue(wsStranger);
+      wsStranger.send(JSON.stringify({ type: 'create', room: 'RESM01' }));
+      const hijacked = await qStranger.waitFor((m) => m.type === 'error', 'stranger rejected on empty paired room');
+      assert(String(hijacked.message).toLowerCase().includes('already exists'), `Expected room exists error, got ${JSON.stringify(hijacked)}`);
+      wsStranger.close();
+
+      // Real host and guest WITH their role-bound resumeTokens both reclaim cleanly
+      const wsA2 = await connectWs(wsUrlRes);
+      const qA2 = createMsgQueue(wsA2);
+      wsA2.send(JSON.stringify({ type: 'create', room: 'RESM01', resumeToken: hostToken }));
+      const reclaimed = await qA2.waitFor((m) => m.type === 'room-created', 'host reclaimed empty paired room');
+      assert(reclaimed.resumeToken === hostToken, 'Expected same resumeToken echoed on reclaim');
+
+      const wsB2 = await connectWs(wsUrlRes);
+      const qB2 = createMsgQueue(wsB2);
+      wsB2.send(JSON.stringify({ type: 'join', room: 'RESM01', resumeToken: guestToken }));
+      const bReclaimed = await qB2.waitFor((m) => m.type === 'room-joined', 'guest reclaimed paired room');
+      assert(bReclaimed.resumeToken === guestToken, 'Expected guest resumeToken echoed');
+      await qA2.waitFor((m) => m.type === 'peer-joined', 'host notified peer-joined on guest reclaim');
+
+      wsA2.close();
+      wsB2.close();
+    } finally {
+      await stopServer(srvRes.child);
+    }
+
+    // 13c. Inbound relay-packet during peer-left grace must clear reconnecting banner & fire onReconnected
+    let relayReconnecting = false;
+    let relayReconnected = false;
+    const relayWakePeer = new PeerManager(
+      'ws://mock',
+      {
+        onReconnecting: () => { relayReconnecting = true; },
+        onReconnected: () => { relayReconnected = true; },
+      },
+      { mode: 'websocket', connect: async () => {}, send: () => {}, close: () => {} },
+    );
+    const rwAny = relayWakePeer as unknown as {
+      isRelayFallbackActive: boolean;
+      sessionGeneration: number;
+      handleSignalingMessage: (m: SignalingMessage, r: (s: string) => void, f: (e: Error) => void, g: number) => void;
+    };
+    rwAny.isRelayFallbackActive = true;
+    rwAny.handleSignalingMessage({ type: 'peer-left' }, () => {}, () => {}, rwAny.sessionGeneration);
+    assert(relayReconnecting, 'Expected onReconnecting on WS relay peer-left');
+    rwAny.handleSignalingMessage(
+      { type: 'relay-packet', lane: 'control', seq: 0, iv: 'AAAAAAAAAAAAAAAA', data: 'AAAA' },
+      () => {},
+      () => {},
+      rwAny.sessionGeneration,
+    );
+    assert(relayReconnected, 'Expected inbound relay-packet to clear reconnecting state and emit onReconnected');
+    relayWakePeer.close();
+
+    // 13b. PeerManager post-connect wake recovery fires onReconnecting + ice-restart-request (never immediate onDisconnected)
+    let reconnectingFired = false;
+    let reconnectedFired = false;
+    let disconnectedFired = false;
+    const sentSignals: SignalingMessage[] = [];
+    const wakePeer = new PeerManager(
+      'ws://mock',
+      {
+        onReconnecting: () => { reconnectingFired = true; },
+        onReconnected: () => { reconnectedFired = true; },
+        onDisconnected: () => { disconnectedFired = true; },
+      },
+      {
+        mode: 'websocket',
+        connect: async () => {},
+        send: (m) => { sentSignals.push(m); },
+        probeOrReconnect: () => {},
+        close: () => {},
+      },
+    );
+    const wpAny = wakePeer as unknown as {
+      role: 'offerer' | 'answerer';
+      hasNotifiedChannels: boolean;
+      pc: { connectionState: string; iceConnectionState: string; signalingState: string; close: () => void } | null;
+      isInReconnectState: boolean;
+      events: { onReconnected?: () => void };
+      clearDisconnectTimers: () => void;
+    };
+    wpAny.role = 'answerer';
+    wpAny.hasNotifiedChannels = true;
+    wpAny.pc = { connectionState: 'disconnected', iceConnectionState: 'disconnected', signalingState: 'stable', close: () => {} };
+    wakePeer.handleAppWake();
+    assert(reconnectingFired && !disconnectedFired, 'handleAppWake on disconnected link must enter reconnecting, not disconnect');
+    assert(sentSignals.some((m) => m.type === 'ice-restart-request'), 'Answerer wake recovery must request ICE restart');
+
+    // Simulate recovery clearing reconnecting state cleanly
+    wpAny.isInReconnectState = false;
+    wpAny.clearDisconnectTimers();
+    wpAny.events.onReconnected?.();
+    assert(reconnectedFired, 'Expected onReconnected callback after recovery');
+    wakePeer.close();
+
+    console.log('✓ Authenticated resumeToken reclaim, post-connect ICE restart & wake hooks verified');
+  }
+
+  // 14. Connection-first resilience: WS pre-open retry (no split-brain) & multi-retry room-not-found
+  console.log('Test 14: Hybrid WS pre-open retry & extended room-not-found retry');
+  {
+    const { WebSocketSignalingAdapter } = await import('../src/lib/webrtc/signalingAdapter');
+
+    // 14a. HybridSignalingAdapter must retry a transiently failing WS server before falling back to Nostr
+    const srvRetry = await startServer({ NODE_ENV: 'development' });
+    const wsUrlRetry = `ws://127.0.0.1:${srvRetry.port}`;
+    try {
+      // Proxy server that rejects the very first WS upgrade with 503, then accepts all subsequent upgrades
+      let upgradeHits = 0;
+      const proxyPort = await getFreePort();
+      const proxy = http.createServer();
+      proxy.on('upgrade', (req, socket, head) => {
+        upgradeHits += 1;
+        if (upgradeHits === 1) {
+          socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        const upstream = net.connect(srvRetry.port, '127.0.0.1', () => {
+          const reqLines = [`GET ${req.url || '/'} HTTP/1.1`, `Host: 127.0.0.1:${srvRetry.port}`];
+          for (let i = 0; i < req.rawHeaders.length; i += 2) {
+            const k = req.rawHeaders[i];
+            if (k.toLowerCase() === 'host') continue;
+            reqLines.push(`${k}: ${req.rawHeaders[i + 1]}`);
+          }
+          reqLines.push('', '');
+          upstream.write(reqLines.join('\r\n'));
+          if (head && head.length > 0) upstream.write(head);
+          socket.pipe(upstream);
+          upstream.pipe(socket);
+        });
+        upstream.on('error', () => socket.destroy());
+        socket.on('error', () => upstream.destroy());
+      });
+      await new Promise<void>((resolve) => proxy.listen(proxyPort, '127.0.0.1', () => resolve()));
+
+      try {
+        let didFallback = false;
+        let gotCreated = false;
+        const retryHybrid = new HybridSignalingAdapter(
+          `ws://127.0.0.1:${proxyPort}`,
+          {
+            onFallback: () => {
+              didFallback = true;
+            },
+            onMessage: (m) => {
+              if (m.type === 'room-created') gotCreated = true;
+            },
+          },
+          5_000,
+        );
+        await retryHybrid.connect('RTRY01', true);
+        await new Promise((r) => setTimeout(r, 300));
+        assert(upgradeHits >= 2, `Expected at least 2 WS upgrade attempts, got ${upgradeHits}`);
+        assert(retryHybrid.mode === 'websocket' && !didFallback, `Expected retry to stay on websocket (mode=${retryHybrid.mode}, fallback=${didFallback})`);
+        assert(gotCreated, 'Expected room-created after transient 503 retry');
+        retryHybrid.close();
+      } finally {
+        await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      }
+
+      // 14b. WebSocketSignalingAdapter retries room-not-found multiple times until host finishes creating room
+      const hostWs = await connectWs(wsUrlRetry);
+      const qHost = createMsgQueue(hostWs);
+      let guestJoinedLate = false;
+      let guestNotFoundErr = false;
+      const guestAdapter = new WebSocketSignalingAdapter(wsUrlRetry, {
+        onMessage: (m) => {
+          if (m.type === 'room-joined') guestJoinedLate = true;
+          if (m.type === 'room-not-found') guestNotFoundErr = true;
+        },
+      });
+      await guestAdapter.connect('LATE01', false);
+      // Host creates the room ~1.9s later (past the old single 700ms retry!)
+      await new Promise((r) => setTimeout(r, 1_900));
+      hostWs.send(JSON.stringify({ type: 'create', room: 'LATE01' }));
+      await qHost.waitFor((m) => m.type === 'room-created', 'host late room-created');
+      await qHost.waitFor((m) => m.type === 'peer-joined', 'host saw late guest join', 5000);
+      await new Promise((r) => setTimeout(r, 200));
+      assert(guestJoinedLate && !guestNotFoundErr, `Expected guest to join late host after multiple retries (joined=${guestJoinedLate}, err=${guestNotFoundErr})`);
+      guestAdapter.close();
+      hostWs.close();
+    } finally {
+      await stopServer(srvRetry.child);
+    }
+
+    console.log('✓ Hybrid WS pre-open retry & extended room-not-found retry verified');
+  }
+
   console.log('\nALL SIGNALING ADAPTER TESTS PASSED!');
   process.exit(0);
 }

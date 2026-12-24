@@ -335,7 +335,21 @@ function renderTabContent(tab: DocTab): HTMLElement {
     case 'changelog':
       container.innerHTML = `
         <h3>Changelog</h3>
-        <p>Simple notes on what is new and what we fixed, from v1.2.3 back through our early beta builds.</p>
+        <p>Simple notes on what is new and what we fixed, from v1.2.4 back through our early beta builds.</p>
+
+        <div class="changelog-release">
+          <div class="changelog-badge-row">
+            <span class="changelog-version">v1.2.4</span>
+            <span class="changelog-date">Faster Pairing, Stronger Connections &amp; Hotspot Fixes</span>
+          </div>
+          <ul class="changelog-list">
+            <li><strong>Faster, More Reliable Pairing:</strong> Retries brief hiccups automatically before switching to backup mode, waits cleanly for a waking server, and keeps trying if the other device is still opening a room. The pairing server stays warm so QR joins feel quick.</li>
+            <li><strong>Direct Hotspot Links Protected:</strong> Keeps a late backup relay from taking over a direct phone hotspot connection that just finished linking.</li>
+            <li><strong>Better Background Recovery:</strong> Switching apps, locking your phone, or changing networks now tries to reconnect smoothly for up to 60 seconds instead of ending the room right away.</li>
+            <li><strong>QR Retry &amp; Camera Fix:</strong> Tapping Retry while joining keeps your private invite key from the QR code, and the backup camera reader kicks in faster on phones.</li>
+            <li><strong>Smoother Large Files:</strong> Moves heavy reading and checking to the background, saves progress when leaving the app, supports direct disk saves on desktop browsers for large safe files, and adds parallel direct lanes for fast Wi-Fi.</li>
+          </ul>
+        </div>
 
         <div class="changelog-release">
           <div class="changelog-badge-row">

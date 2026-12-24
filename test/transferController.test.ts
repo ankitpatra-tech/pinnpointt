@@ -1512,6 +1512,205 @@ async function runTests() {
     console.log('✓ RTT-adaptive send-window scaling (direct 4->12 MB, custom TURN 3->8 MB) verified');
   }
 
+  // -------------------------------------------------------------------------
+  // Test 18: flushActiveOpfsTransfers() notifies active OPFS workers on background hide
+  // -------------------------------------------------------------------------
+  console.log('Test 18: OPFS background flush trigger');
+  {
+    const {
+      createFileReceiveSession,
+      flushActiveOpfsTransfers,
+      OPFS_WORKER_THRESHOLD,
+      CHUNK_SIZE,
+    } = await import('../src/lib/webrtc/BinaryStreamer');
+    let flushMsgs = 0;
+    class FlushTestWorker {
+      private listeners = new Set<(ev: { data: unknown }) => void>();
+      addEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+        if (type === 'message') this.listeners.add(cb);
+      }
+      removeEventListener(type: string, cb: (ev: { data: unknown }) => void) {
+        if (type === 'message') this.listeners.delete(cb);
+      }
+      postMessage(msg: { type: string; transferId: number }) {
+        if (msg.type === 'init') {
+          queueMicrotask(() => {
+            for (const cb of this.listeners) {
+              cb({ data: { type: 'ready', transferId: msg.transferId, supported: true } });
+            }
+          });
+        } else if (msg.type === 'flush') {
+          flushMsgs += 1;
+        } else if (msg.type === 'cleanup') {
+          queueMicrotask(() => {
+            for (const cb of this.listeners) {
+              cb({ data: { type: 'cleaned', transferId: msg.transferId } });
+            }
+          });
+        }
+      }
+      terminate() {}
+    }
+
+    const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+    (globalThis as { Worker?: unknown }).Worker = FlushTestWorker;
+    try {
+      const ch = new MockDataChannel('control', 0, true);
+      const size = OPFS_WORKER_THRESHOLD + 4096;
+      const session = createFileReceiveSession(
+        {
+          type: 'file-meta',
+          fileId: 'tx-opfs-flush-1',
+          transferId: 98001,
+          name: 'flush.mp4',
+          size,
+          chunkSize: CHUNK_SIZE,
+          totalChunks: Math.ceil(size / CHUNK_SIZE),
+          sha256: 'stream-flush',
+        },
+        ch as unknown as RTCDataChannel,
+      );
+      flushActiveOpfsTransfers();
+      if (flushMsgs !== 1) {
+        throw new Error(`Expected 1 OPFS flush message while active, got ${flushMsgs}`);
+      }
+      await session.abort('test cleanup').catch(() => {});
+      await session.promise.catch(() => {});
+      flushActiveOpfsTransfers();
+      if (flushMsgs !== 1) {
+        throw new Error(`Expected flush listener to unregister on abort, got ${flushMsgs}`);
+      }
+      console.log('✓ OPFS background flush trigger & cleanup verified');
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = prevWorker;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 19: Multi-peer work-stealing, signal guards & direct save helper
+  // -------------------------------------------------------------------------
+  console.log('Test 19: Multi-peer work-stealing, signal guards & direct save helper');
+  {
+    const {
+      registerIncomingFileReceiver,
+      saveLargeFileDirect,
+    } = await import('../src/lib/webrtc/BinaryStreamer');
+    const { isMultiPeerSignalMessage } = await import('../src/lib/webrtc/multiPeerPool');
+
+    // 19a. Signal validation rejects malformed laneId / bindFp
+    if (
+      !isMultiPeerSignalMessage({ type: 'mp-offer', laneId: 1, sdp: 'v=0', bindFp: 'a'.repeat(64) }) ||
+      isMultiPeerSignalMessage({ type: 'mp-offer', laneId: 0, sdp: 'v=0', bindFp: 'a'.repeat(64) }) ||
+      isMultiPeerSignalMessage({ type: 'mp-offer', laneId: 9, sdp: 'v=0', bindFp: 'a'.repeat(64) }) ||
+      isMultiPeerSignalMessage({ type: 'mp-offer', laneId: 1, sdp: 'v=0', bindFp: 'short' }) ||
+      !isMultiPeerSignalMessage({ type: 'mp-close', laneId: 2 })
+    ) {
+      throw new Error('isMultiPeerSignalMessage validation failed');
+    }
+
+    // 19b. Least-buffered work-stealing across 3 independent channels into 1 FileReceiveSession
+    const ctrlS = new MockDataChannel('control', 0, true);
+    const ctrlR = new MockDataChannel('control', 0, true);
+    ctrlS.pairedChannel = ctrlR;
+    ctrlR.pairedChannel = ctrlS;
+
+    const lanesS = [new MockDataChannel('f0', 1, false), new MockDataChannel('f1', 2, false), new MockDataChannel('f2', 3, false)];
+    const lanesR = [new MockDataChannel('f0', 1, false), new MockDataChannel('f1', 2, false), new MockDataChannel('f2', 3, false)];
+    for (let i = 0; i < 3; i++) {
+      lanesS[i].pairedChannel = lanesR[i];
+      lanesR[i].pairedChannel = lanesS[i];
+    }
+    // Simulate lane 0 congested with high bufferedAmount so lanes 1 & 2 steal work!
+    lanesS[0].bufferedAmount = 3 * 1024 * 1024;
+    lanesS[1].bufferedAmount = 0;
+    lanesS[2].bufferedAmount = 1024;
+
+    let attachFn: ((ch: RTCDataChannel) => () => void) | null = null;
+    const rxDone = new Promise<{ verified: boolean; size: number }>((resolve, reject) => {
+      const dispose = registerIncomingFileReceiver(
+        ctrlR as unknown as RTCDataChannel,
+        lanesR[0] as unknown as RTCDataChannel,
+        {
+          options: { forceMemory: true },
+          onAttachExtraChannel: (fn) => { attachFn = fn; },
+          onComplete: (_id, file) => {
+            dispose();
+            resolve({ verified: file.verified, size: file.size });
+          },
+          onError: (_id, err) => {
+            dispose();
+            reject(err);
+          },
+        },
+      );
+    });
+    const d1 = attachFn!(lanesR[1] as unknown as RTCDataChannel);
+    const d2 = attachFn!(lanesR[2] as unknown as RTCDataChannel);
+
+    const mpPayload = new Uint8Array(2 * 1024 * 1024);
+    for (let i = 0; i < mpPayload.length; i++) mpPayload[i] = (i * 31 + 5) & 0xff;
+    const txRes = await sendFile(
+      ctrlS as unknown as RTCDataChannel,
+      new File([mpPayload], 'multipath.bin'),
+      undefined,
+      {
+        fileId: 'tx-mp-1',
+        isRelayed: false,
+        supportsTreeHash: true,
+        getFileChannels: () => lanesS.slice(1) as unknown as RTCDataChannel[],
+      },
+      lanesS[0] as unknown as RTCDataChannel,
+    );
+    const rxRes = await rxDone;
+    d1();
+    d2();
+
+    if (!txRes.success || !rxRes.verified || rxRes.size !== mpPayload.length) {
+      throw new Error('Multi-peer work-stealing transfer failed verification');
+    }
+    if (lanesS[0].sentMessages.length !== 0 || lanesS[1].sentMessages.length === 0) {
+      throw new Error(
+        `Expected least-buffered lane 1 to steal frames away from congested lane 0 (counts=${lanesS.map((l) => l.sentMessages.length).join(',')})`,
+      );
+    }
+
+    // 19c. saveLargeFileDirect streams cleanly, returns 'cancelled' on AbortError & 'unsupported' when absent
+    const prevWin = (globalThis as { window?: unknown }).window;
+    try {
+      (globalThis as { window?: unknown }).window = {};
+      if ((await saveLargeFileDirect(new Blob(['abc']), 'a.bin')) !== 'unsupported') {
+        throw new Error('Expected unsupported when showSaveFilePicker is absent');
+      }
+      (globalThis as { window?: unknown }).window = {
+        showSaveFilePicker: async () => {
+          throw new DOMException('User cancelled', 'AbortError');
+        },
+      };
+      if ((await saveLargeFileDirect(new Blob(['abc']), 'a.bin')) !== 'cancelled') {
+        throw new Error('Expected cancelled on AbortError');
+      }
+      let writtenBytes = 0;
+      (globalThis as { window?: unknown }).window = {
+        showSaveFilePicker: async () => ({
+          createWritable: async () =>
+            new WritableStream<Uint8Array>({
+              write(chunk) {
+                writtenBytes += chunk.byteLength;
+              },
+            }),
+        }),
+      };
+      const saved = await saveLargeFileDirect(new Blob([new Uint8Array(4096)]), 'ok.bin');
+      if (saved !== 'saved' || writtenBytes !== 4096) {
+        throw new Error(`Expected saved 4096 bytes, got ${saved} (${writtenBytes})`);
+      }
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+
+    console.log('✓ Multi-peer work-stealing, signal guards & direct save helper verified');
+  }
+
   console.log('\nALL TRANSFER CONTROLLER & PAUSE/RESUME TESTS PASSED!');
 }
 

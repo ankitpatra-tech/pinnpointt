@@ -10,13 +10,18 @@ import {
 } from '../lib/webrtc/PeerConnection';
 import {
   CHUNK_SIZE,
+  OPFS_WORKER_THRESHOLD,
   sendFile,
   registerIncomingFileReceiver,
   downloadFile,
+  isDirectSavePickerSupported,
+  saveLargeFileDirect,
   cleanupOrphanedOpfsTempFiles,
+  flushActiveOpfsTransfers,
   type TransferProgress,
   type ReceivedFile,
 } from '../lib/webrtc/BinaryStreamer';
+import { MultiPeerPool, isMultiPeerSignalMessage } from '../lib/webrtc/multiPeerPool';
 import { HASH_ALGO_TREE_1M, isWebCryptoDigestAvailable } from '../lib/hashTree';
 import { preloadServerlessSignaling } from '../lib/webrtc/signalingAdapter';
 import {
@@ -160,6 +165,8 @@ export function usePinnPointtEngine(
   const [relayLimitNotice, setRelayLimitNotice] = useState<string | null>(null);
   const [safetyCode, setSafetyCode] = useState<string | null>(null);
   const [linkSecretBound, setLinkSecretBound] = useState<boolean>(false);
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
+  const [reconnectingMessage, setReconnectingMessage] = useState<string>('Connection paused. Reconnecting...');
 
   const stateRef = useRef<AppConnectionState>('creating');
   const connectionTypeRef = useRef<ActiveConnectionType>('unknown');
@@ -167,6 +174,10 @@ export function usePinnPointtEngine(
   const lastActionRef = useRef<{ mode: 'host' } | { mode: 'join'; code: string; secret?: string }>({ mode: 'host' });
   const peerRef = useRef<PeerManager | null>(null);
   const peerSupportsTreeHashRef = useRef<boolean>(false);
+  const peerSupportsMultiPeerRef = useRef<boolean>(false);
+  const multiPeerPoolRef = useRef<MultiPeerPool | null>(null);
+  const attachExtraChannelRef = useRef<((ch: RTCDataChannel) => () => void) | null>(null);
+  const extraChannelDisposersRef = useRef<Map<number, () => void>>(new Map());
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
   const fileChannelRef = useRef<RTCDataChannel | null>(null);
   const disposeFileReceiverRef = useRef<(() => void) | null>(null);
@@ -247,8 +258,8 @@ export function usePinnPointtEngine(
       coldStartTimerRef.current = null;
       if (
         isCurrent() &&
-        stateRef.current === 'joining' &&
-        joiningStageRef.current === 'connecting-server'
+        ((stateRef.current === 'joining' && joiningStageRef.current === 'connecting-server') ||
+          (stateRef.current === 'creating' && !roomCodeRef.current))
       ) {
         setJoiningStageText('Waking pairing server. This can take a few seconds...');
       }
@@ -297,9 +308,19 @@ export function usePinnPointtEngine(
       qrScannerRef.current.stop();
       qrScannerRef.current = null;
     }
+    for (const disposeCh of extraChannelDisposersRef.current.values()) {
+      disposeCh();
+    }
+    extraChannelDisposersRef.current.clear();
+    attachExtraChannelRef.current = null;
+    if (multiPeerPoolRef.current) {
+      multiPeerPoolRef.current.close();
+      multiPeerPoolRef.current = null;
+    }
     dataChannelRef.current = null;
     fileChannelRef.current = null;
     peerSupportsTreeHashRef.current = false;
+    peerSupportsMultiPeerRef.current = false;
     roomCodeRef.current = '';
     roomSecretRef.current = '';
     setRoomCode('');
@@ -314,6 +335,8 @@ export function usePinnPointtEngine(
     setRelayLimitNotice(null);
     setSafetyCode(null);
     setLinkSecretBound(false);
+    setIsReconnecting(false);
+    setReconnectingMessage('Connection paused. Reconnecting...');
   }, [clearColdStartTimer]);
 
   const patchTransfer = useCallback((id: string, updater: (prev: TransferItemState) => TransferItemState) => {
@@ -327,7 +350,11 @@ export function usePinnPointtEngine(
     }
     const isNegotiatingStage =
       joiningStageRef.current === 'negotiating' || joiningStageRef.current === 'opening-channels';
-    const timeoutMs = isNegotiatingStage ? 32_000 : 18_000;
+    const timeoutMs = isNegotiatingStage
+      ? 32_000
+      : joiningStageRef.current === 'connecting-server'
+        ? 35_000
+        : 18_000;
     joinTimeoutRef.current = setTimeout(() => {
       joinTimeoutRef.current = null;
       if (stateRef.current !== 'joining') return;
@@ -377,6 +404,48 @@ export function usePinnPointtEngine(
     [appendSystemNotice, showToast],
   );
 
+  const ensureMultiPeerPool = useCallback((allowUnknown = false) => {
+    const peer = peerRef.current;
+    if (
+      !peer ||
+      peer.isWsRelayActive() ||
+      (!allowUnknown && (!peerSupportsMultiPeerRef.current || connectionTypeRef.current !== 'direct')) ||
+      (allowUnknown && connectionTypeRef.current === 'relayed') ||
+      !peer.role
+    ) {
+      return null;
+    }
+    if (!multiPeerPoolRef.current) {
+      multiPeerPoolRef.current = new MultiPeerPool({
+        role: peer.role,
+        getRtcConfig: () => peer.getActiveRtcConfiguration(),
+        getPrimaryFingerprints: () => peer.getPrimaryDtlsFingerprints(),
+        sendSignal: (msg) => {
+          sendJSON(msg);
+        },
+        onLaneOpen: (laneId, ch) => {
+          const existing = extraChannelDisposersRef.current.get(laneId);
+          if (existing) existing();
+          const attach = attachExtraChannelRef.current;
+          if (attach) {
+            extraChannelDisposersRef.current.set(laneId, attach(ch));
+          }
+        },
+        onLaneClose: (laneId) => {
+          const dispose = extraChannelDisposersRef.current.get(laneId);
+          if (dispose) {
+            extraChannelDisposersRef.current.delete(laneId);
+            dispose();
+          }
+        },
+      });
+    }
+    if (!allowUnknown) {
+      multiPeerPoolRef.current.ensureStarted();
+    }
+    return multiPeerPoolRef.current;
+  }, [sendJSON]);
+
   const sendFilesInternal = useCallback(async (files: File[]) => {
     if (!dataChannelRef.current || dataChannelRef.current.readyState !== 'open') return;
     if (files.length === 0) return;
@@ -397,6 +466,9 @@ export function usePinnPointtEngine(
     }
     const allowedFiles = filterFilesForRelayLimit(files);
     if (allowedFiles.length === 0) return;
+    if (allowedFiles.some((f) => f.size >= 5 * 1024 * 1024)) {
+      ensureMultiPeerPool(false);
+    }
     if (isSendingRef.current) {
       pendingSendQueueRef.current.push(...allowedFiles);
       showToast(
@@ -530,6 +602,8 @@ export function usePinnPointtEngine(
                 peerRef.current?.refreshLinkMetrics();
                 return peerRef.current?.getEstimatedRttMs() ?? null;
               },
+              getFileChannels: () => multiPeerPoolRef.current?.getOpenChannels() ?? [],
+              useSenderWorker: true,
               supportsTreeHash: peerSupportsTreeHashRef.current && isWebCryptoDigestAvailable(),
               fileId,
               controller,
@@ -586,7 +660,7 @@ export function usePinnPointtEngine(
       isSendingRef.current = false;
       void wakeLock.release('transfer');
     }
-  }, [appendSystemNotice, filterFilesForRelayLimit, patchTransfer, sendJSON, showToast]);
+  }, [appendSystemNotice, ensureMultiPeerPool, filterFilesForRelayLimit, patchTransfer, sendJSON, showToast]);
 
   const attachIncomingFiles = useCallback((controlChannel: RTCDataChannel, fileChannel: RTCDataChannel | null) => {
     if (disposeFileReceiverRef.current) disposeFileReceiverRef.current();
@@ -597,6 +671,9 @@ export function usePinnPointtEngine(
       {
         options: {
           isRelayed: Boolean(peerRef.current?.isWsRelayActive()),
+        },
+        onAttachExtraChannel: (attach) => {
+          attachExtraChannelRef.current = attach;
         },
         onMeta: (meta) => {
           const isPublicRelayed =
@@ -694,6 +771,27 @@ export function usePinnPointtEngine(
                   },
                 }),
               );
+              return;
+            }
+            if (
+              received.size > OPFS_WORKER_THRESHOLD &&
+              finalSafety.riskLevel === 'safe' &&
+              !finalSafety.isBlockedHash &&
+              isDirectSavePickerSupported()
+            ) {
+              void saveLargeFileDirect(received.blob, received.name)
+                .then((outcome) => {
+                  if (outcome === 'saved') {
+                    showToast(`Saved "${received.name}" directly to disk`, 3000);
+                  } else if (outcome === 'unsupported') {
+                    const url = downloadFile(received.blob, received.name);
+                    if (url) objectUrlsByIdRef.current.set(fileId, url);
+                  }
+                })
+                .catch(() => {
+                  const url = downloadFile(received.blob, received.name);
+                  if (url) objectUrlsByIdRef.current.set(fileId, url);
+                });
               return;
             }
             const cachedUrl = objectUrlsByIdRef.current.get(fileId);
@@ -797,10 +895,12 @@ export function usePinnPointtEngine(
     void wakeLock.acquire('webrtc');
 
     peerSupportsTreeHashRef.current = false;
+    peerSupportsMultiPeerRef.current = false;
     sendJSON({
       type: 'peer-intro',
       username: myUsernameRef.current,
       hashAlgos: isWebCryptoDigestAvailable() ? ['sha256', HASH_ALGO_TREE_1M] : ['sha256'],
+      multiPeer: true,
     });
 
     channel.addEventListener('message', (event: MessageEvent) => {
@@ -808,6 +908,11 @@ export function usePinnPointtEngine(
       try {
         const msg = JSON.parse(event.data) as Record<string, unknown>;
         if (transferManagerRef.current.handleControlMessage(msg)) return;
+        if (isMultiPeerSignalMessage(msg)) {
+          const pool = ensureMultiPeerPool(true);
+          if (pool) void pool.handleSignal(msg);
+          return;
+        }
 
         if (isClipboardSyncMessage(msg)) {
           const safeId =
@@ -841,6 +946,7 @@ export function usePinnPointtEngine(
           const name = sanitizeDisplayName(msg.username, 'Other Device');
           peerSupportsTreeHashRef.current =
             Array.isArray(msg.hashAlgos) && msg.hashAlgos.includes(HASH_ALGO_TREE_1M);
+          peerSupportsMultiPeerRef.current = msg.multiPeer === true;
           peerUsernameRef.current = name;
           setPeerUsername(name);
           appendSystemNotice(`${name} connected`);
@@ -924,7 +1030,7 @@ export function usePinnPointtEngine(
         void sendFilesInternal(pending);
       });
     }
-  }, [appendSystemNotice, attachIncomingFiles, sendFilesInternal, sendJSON, updateAppState]);
+  }, [appendSystemNotice, attachIncomingFiles, ensureMultiPeerPool, sendFilesInternal, sendJSON, showToast, updateAppState]);
 
   const handleConnectedSignalingError = useCallback(
     (err: Error) => {
@@ -980,6 +1086,7 @@ export function usePinnPointtEngine(
       peerRef.current = peer;
 
       const isCurrent = () => myGen === sessionGenRef.current && peerRef.current === peer;
+      armColdStartTimer(isCurrent);
       const events: PeerEvents = {
         onStageChange: (stage, label) => {
           if (!isCurrent()) return;
@@ -1014,6 +1121,7 @@ export function usePinnPointtEngine(
         onConnected: () => {
           if (!isCurrent()) return;
           clearColdStartTimer();
+          setIsReconnecting(false);
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -1021,6 +1129,18 @@ export function usePinnPointtEngine(
           if (stateRef.current !== 'connected') {
             updateAppState('connected');
           }
+        },
+        onReconnecting: (reason) => {
+          if (!isCurrent()) return;
+          if (stateRef.current === 'connected') {
+            setIsReconnecting(true);
+            setReconnectingMessage(reason || 'Connection paused. Reconnecting...');
+          }
+        },
+        onReconnected: () => {
+          if (!isCurrent()) return;
+          setIsReconnecting(false);
+          showToast('Connection restored', 2200);
         },
         onDisconnected: () => {
           if (!isCurrent()) return;
@@ -1052,6 +1172,7 @@ export function usePinnPointtEngine(
       roomSecretRef.current = secret;
       const code = await peer.createRoom(undefined, secret);
       if (!isCurrent()) return;
+      clearColdStartTimer();
       roomCodeRef.current = code;
       setRoomCode(code);
 
@@ -1061,10 +1182,11 @@ export function usePinnPointtEngine(
       });
     } catch (e) {
       if (myGen !== sessionGenRef.current) return;
+      clearColdStartTimer();
       setErrorMessage(e instanceof Error ? e.message : 'Failed to create room.');
       updateAppState('error');
     }
-  }, [appendSystemNotice, armJoinWatchdog, attachDataChannel, cleanup, clearColdStartTimer, handleConnectedSignalingError, updateAppState]);
+  }, [appendSystemNotice, armColdStartTimer, armJoinWatchdog, attachDataChannel, cleanup, clearColdStartTimer, handleConnectedSignalingError, updateAppState]);
 
   const joinRoom = useCallback(async (rawCode: string, secret?: string) => {
     cleanup();
@@ -1124,6 +1246,7 @@ export function usePinnPointtEngine(
         onConnected: () => {
           if (!isCurrent()) return;
           clearColdStartTimer();
+          setIsReconnecting(false);
           if (joinTimeoutRef.current) {
             clearTimeout(joinTimeoutRef.current);
             joinTimeoutRef.current = null;
@@ -1131,6 +1254,18 @@ export function usePinnPointtEngine(
           if (stateRef.current !== 'connected') {
             updateAppState('connected');
           }
+        },
+        onReconnecting: (reason) => {
+          if (!isCurrent()) return;
+          if (stateRef.current === 'connected') {
+            setIsReconnecting(true);
+            setReconnectingMessage(reason || 'Connection paused. Reconnecting...');
+          }
+        },
+        onReconnected: () => {
+          if (!isCurrent()) return;
+          setIsReconnecting(false);
+          showToast('Connection restored', 2200);
         },
         onDisconnected: () => {
           if (!isCurrent()) return;
@@ -1482,6 +1617,17 @@ export function usePinnPointtEngine(
     if (didInitRef.current) return;
     didInitRef.current = true;
     void cleanupOrphanedOpfsTempFiles();
+    // Pre-warm a cross-origin signaling server immediately on mount so cold-start containers begin waking right away.
+    try {
+      const parsed = new URL(SIGNAL_URL, window.location.href);
+      const healthProtocol = parsed.protocol === 'wss:' ? 'https:' : 'http:';
+      const healthOrigin = `${healthProtocol}//${parsed.host}`;
+      if (healthOrigin !== window.location.origin) {
+        void fetch(`${healthOrigin}/health`, { method: 'HEAD', mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+      }
+    } catch {
+      // Ignore malformed URLs in isolated environments
+    }
     const idleTimer = setTimeout(() => {
       preloadServerlessSignaling();
     }, 4000);
@@ -1502,6 +1648,45 @@ export function usePinnPointtEngine(
       if (onboardingTimer) clearTimeout(onboardingTimer);
     };
   }, [createRoom, initialRoomFromUrl, initialSecretFromUrl, joinRoom]);
+
+  // Background/wake & network-roaming resilience: flush OPFS blocks on hide, probe & heal on wake/roam
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveOpfsTransfers();
+      } else if (document.visibilityState === 'visible') {
+        peerRef.current?.handleAppWake();
+        if (dataChannelRef.current && dataChannelRef.current.readyState === 'open') {
+          sendJSON({ type: 'dc-ping' });
+        }
+      }
+    };
+    const onPageHide = () => {
+      flushActiveOpfsTransfers();
+    };
+    const onPageShow = () => {
+      peerRef.current?.handleAppWake();
+    };
+    const onNetworkChange = () => {
+      peerRef.current?.handleNetworkChange();
+    };
+    const netConn = (navigator as Navigator & {
+      connection?: { addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void };
+    }).connection;
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onNetworkChange);
+    netConn?.addEventListener?.('change', onNetworkChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onNetworkChange);
+      netConn?.removeEventListener?.('change', onNetworkChange);
+    };
+  }, [sendJSON]);
 
   // Warn before closing or refreshing tab while a file transfer is actively streaming
   useEffect(() => {
@@ -1632,6 +1817,8 @@ export function usePinnPointtEngine(
     relayLimitNotice,
     safetyCode,
     linkSecretBound,
+    isReconnecting,
+    reconnectingMessage,
     dismissRelayLimitNotice,
     refreshCustomRelayStatus,
     clearUnreadChat,

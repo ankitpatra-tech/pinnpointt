@@ -45,9 +45,15 @@ interface WorkerCleanupMsg {
   transferId: number;
 }
 
+interface WorkerFlushMsg {
+  type: 'flush';
+  transferId?: number;
+}
+
 type WorkerInboundMsg =
   | WorkerInitMsg
   | WorkerChunkMsg
+  | WorkerFlushMsg
   | WorkerFinalizeMsg
   | WorkerCleanupMsg;
 
@@ -342,6 +348,26 @@ self.onmessage = async (event: MessageEvent<WorkerInboundMsg>) => {
         transferId,
         error: err instanceof Error ? err.message : 'OPFS write failed',
       });
+    }
+    return;
+  }
+
+  if (msg.type === 'flush') {
+    const targets =
+      typeof msg.transferId === 'number'
+        ? entries.has(msg.transferId)
+          ? [entries.get(msg.transferId)!]
+          : []
+        : Array.from(entries.values());
+    for (const entry of targets) {
+      try {
+        while (entry.activeBlocks.size > 0) {
+          evictOldestPartialBlock(entry);
+        }
+        entry.syncHandle.flush();
+      } catch {
+        // Non-fatal best-effort flush before OS freezes tab
+      }
     }
     return;
   }

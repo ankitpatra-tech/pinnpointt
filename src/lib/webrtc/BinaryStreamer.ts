@@ -116,6 +116,22 @@ export function getActiveInMemoryReceiveBytes(): number {
   return activeInMemoryReceiveBytes;
 }
 
+const activeOpfsFlushers = new Set<() => void>();
+
+/**
+ * Best-effort synchronous flush trigger for all active OPFS receive workers.
+ * Call on `visibilitychange === 'hidden'` / `pagehide` so staged RAM blocks survive OS tab kills.
+ */
+export function flushActiveOpfsTransfers(): void {
+  for (const flushFn of activeOpfsFlushers) {
+    try {
+      flushFn();
+    } catch {
+      // Ignore individual worker flush failures
+    }
+  }
+}
+
 const MAX_PENDING_FRAME_TRANSFERS = 16;
 const MAX_PENDING_FRAMES_PER_TRANSFER = 512;
 const MAX_GLOBAL_PRE_META_BYTES = 16 * 1024 * 1024;
@@ -264,6 +280,10 @@ export interface SendFileOptions {
   getUsingCustomRelay?: () => boolean;
   /** Optional RTT getter (ms) for BDP-aware send-window scaling on higher-latency links. */
   getRttMs?: () => number | null;
+  /** Optional parallel file DataChannels from independent RTCPeerConnections (Step 4 work-stealing). */
+  getFileChannels?: () => RTCDataChannel[];
+  /** Offload file slicing & hashing for >= 4 MB files to senderHasher.worker.ts (keeps UI smooth). */
+  useSenderWorker?: boolean;
   /** Only enable sha256-tree-1m after peer advertises support in peer-intro (keeps v1.1.0 compat). */
   supportsTreeHash?: boolean;
   controller?: TransferController;
@@ -287,6 +307,8 @@ export interface IncomingTransferCallbacks {
   onProgress?: (fileId: string, progress: TransferProgress) => void;
   onComplete?: (fileId: string, received: ReceivedFile) => void;
   onError?: (fileId: string, error: Error) => void;
+  /** Provides an attach() function so auxiliary multi-peer DataChannels feed into active sessions. */
+  onAttachExtraChannel?: (attach: (ch: RTCDataChannel) => () => void) => void;
   options?: ReceiveSessionOptions;
 }
 
@@ -537,16 +559,30 @@ export async function sendFile(
     await metaAckPromise;
   }
 
-  // Adaptive backpressure window: 4..12 MB direct P2P (RTT-scaled), 3..8 MB custom TURN,
-  // 512 KB public WS relay or unknown route (conservative safe default).
+  // Continuous BDP-driven adaptive backpressure window:
+  //   - Direct P2P: clamp(4 MB, 2 * BDP, 12 MB) (falls back to RTT tiers before speed warms up)
+  //   - Custom TURN: clamp(3 MB, 2 * BDP, 8 MB)
+  //   - Public WS relay or unknown: conservative 512 KB
+  const roundUpHalfMb = (bytes: number): number => {
+    const step = 512 * 1024;
+    return Math.ceil(bytes / step) * step;
+  };
   const resolveWatermarks = (
     relayed: boolean | undefined,
     customRelay: boolean | undefined,
     rttMs: number | null | undefined,
+    throughputBps?: number,
   ): { high: number; low: number } => {
+    const hasRtt = typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs > 0;
+    const bdpHigh =
+      hasRtt && typeof throughputBps === 'number' && throughputBps > 0
+        ? roundUpHalfMb(2 * throughputBps * (rttMs / 1000))
+        : 0;
     if (relayed === false) {
       let high = DIRECT_HIGH_WATER_MARK;
-      if (typeof rttMs === 'number' && Number.isFinite(rttMs)) {
+      if (bdpHigh > 0) {
+        high = Math.min(DIRECT_MAX_HIGH_WATER_MARK, Math.max(DIRECT_HIGH_WATER_MARK, bdpHigh));
+      } else if (hasRtt) {
         if (rttMs >= 150) high = DIRECT_MAX_HIGH_WATER_MARK;
         else if (rttMs >= 100) high = 8 * 1024 * 1024;
         else if (rttMs >= 60) high = 6 * 1024 * 1024;
@@ -555,7 +591,9 @@ export async function sendFile(
     }
     if (relayed === true && customRelay) {
       let high = TURN_HIGH_WATER_MARK;
-      if (typeof rttMs === 'number' && Number.isFinite(rttMs)) {
+      if (bdpHigh > 0) {
+        high = Math.min(TURN_MAX_HIGH_WATER_MARK, Math.max(TURN_HIGH_WATER_MARK, bdpHigh));
+      } else if (hasRtt) {
         if (rttMs >= 200) high = TURN_MAX_HIGH_WATER_MARK;
         else if (rttMs >= 140) high = 6 * 1024 * 1024;
         else if (rttMs >= 80) high = 4 * 1024 * 1024;
@@ -565,6 +603,7 @@ export async function sendFile(
     return { high: HIGH_WATER_MARK, low: BUFFERED_AMOUNT_LOW };
   };
 
+  let smoothedThroughputBps = 0;
   let currentIsRelayed = options?.getIsRelayed ? options.getIsRelayed() : options?.isRelayed;
   let currentUsingCustomRelay = options?.getUsingCustomRelay
     ? options.getUsingCustomRelay()
@@ -574,6 +613,7 @@ export async function sendFile(
     currentIsRelayed,
     currentUsingCustomRelay,
     currentRttMs,
+    smoothedThroughputBps,
   );
   let didShrinkForQueueFull = false;
 
@@ -610,6 +650,136 @@ export async function sendFile(
     prefetchedBufferPromise = null;
   };
 
+  // Optional background read + hash worker (used for >= 4 MB files when Worker is available).
+  // Falls back cleanly to the main-thread loop on pause/seek, errors, or non-Worker environments.
+  const SENDER_WORKER_THRESHOLD = 4 * 1024 * 1024;
+  const SENDER_WORKER_CREDITS = 4;
+  let senderWorker: Worker | null = null;
+  let senderWorkerJobId = 0;
+  let workerBlockQueue: Array<{ offset: number; buffer: ArrayBuffer }> = [];
+  let workerWaiters: Array<() => void> = [];
+  let workerDone = false;
+  let workerFailed = false;
+  let workerStreamHex: string | undefined;
+  const wakeWorkerWaiters = () => {
+    const fns = workerWaiters.splice(0);
+    for (const fn of fns) fn();
+  };
+  const stopSenderWorker = () => {
+    if (!senderWorker) return;
+    const w = senderWorker;
+    senderWorker = null;
+    try {
+      w.postMessage({ type: 'cancel', jobId: senderWorkerJobId });
+    } catch {}
+    try {
+      w.terminate();
+    } catch {}
+    workerBlockQueue = [];
+    wakeWorkerWaiters();
+  };
+  if (
+    options?.useSenderWorker &&
+    file.size >= SENDER_WORKER_THRESHOLD &&
+    typeof Worker !== 'undefined'
+  ) {
+    try {
+      const w = new Worker(new URL('./senderHasher.worker.ts', import.meta.url), { type: 'module' });
+      senderWorker = w;
+      senderWorkerJobId = transferId;
+      w.addEventListener('message', (ev: MessageEvent) => {
+        const msg = ev.data as {
+          type?: string;
+          jobId?: number;
+          offset?: number;
+          buffer?: ArrayBuffer;
+          index?: number;
+          digest?: Uint8Array;
+          blockDigests?: Array<{ index: number; digest: Uint8Array }>;
+          streamHex?: string;
+        };
+        if (!msg || msg.jobId !== senderWorkerJobId) return;
+        if (msg.type === 'block' && msg.buffer && typeof msg.offset === 'number') {
+          workerBlockQueue.push({ offset: msg.offset, buffer: msg.buffer });
+          wakeWorkerWaiters();
+        } else if (msg.type === 'block-digest' && typeof msg.index === 'number' && msg.digest) {
+          if (treeMode) {
+            blockDigests[msg.index] = msg.digest;
+          }
+        } else if (msg.type === 'done') {
+          if (treeMode && Array.isArray(msg.blockDigests)) {
+            for (const item of msg.blockDigests) {
+              blockDigests[item.index] = item.digest;
+            }
+          }
+          if (typeof msg.streamHex === 'string') workerStreamHex = msg.streamHex;
+          workerDone = true;
+          wakeWorkerWaiters();
+        } else if (msg.type === 'error') {
+          workerFailed = true;
+          stopSenderWorker();
+        }
+      });
+      w.addEventListener('error', () => {
+        workerFailed = true;
+        stopSenderWorker();
+      });
+      w.postMessage({
+        type: 'start',
+        jobId: senderWorkerJobId,
+        file,
+        startOffset: 0,
+        blockSize: SUPER_CHUNK_SIZE,
+        treeMode,
+        // Keep sequential SHA-256 stream hashing on the main thread when !treeMode
+        // so pausing mid-file never loses already-hashed block state on worker terminate.
+        streamHash: false,
+        credits: SENDER_WORKER_CREDITS,
+      });
+    } catch {
+      senderWorker = null;
+    }
+  }
+
+  // Helper to return all open parallel binary lanes (always includes primary dataChannel when open).
+  const configuredLowTargets = new WeakMap<RTCDataChannel, number>();
+  const getOpenSendChannels = (): RTCDataChannel[] => {
+    const raw = options?.getFileChannels ? options.getFileChannels() : [];
+    const seen = new Set<RTCDataChannel>();
+    const open: RTCDataChannel[] = [];
+    if (dataChannel.readyState === 'open') {
+      seen.add(dataChannel);
+      open.push(dataChannel);
+    }
+    for (const ch of raw) {
+      if (ch && !seen.has(ch) && ch.readyState === 'open') {
+        seen.add(ch);
+        open.push(ch);
+      }
+    }
+    for (const ch of open) {
+      if (configuredLowTargets.get(ch) !== effectiveLowWaterMark) {
+        try {
+          ch.bufferedAmountLowThreshold = effectiveLowWaterMark;
+          configuredLowTargets.set(ch, effectiveLowWaterMark);
+        } catch {}
+      }
+    }
+    return open;
+  };
+  const pickLeastBufferedChannel = (channels: RTCDataChannel[]): RTCDataChannel => {
+    let best = channels[0];
+    let bestBuf = best.bufferedAmount;
+    for (let i = 1; i < channels.length; i++) {
+      const b = channels[i].bufferedAmount;
+      if (b < bestBuf) {
+        best = channels[i];
+        bestBuf = b;
+      }
+    }
+    return best;
+  };
+
   try {
     // Handle empty (0-byte) files cleanly with one zero-length frame or direct completion
     if (file.size === 0) {
@@ -636,6 +806,7 @@ export async function sendFile(
       // Manual Pause ONLY (zero automatic pauses anywhere in the transfer engine)
       if (controller.isPaused()) {
         clearPrefetch();
+        stopSenderWorker();
         await controller.waitForResume();
         if (controller.isCancelled()) {
           throw new Error('Transfer cancelled');
@@ -655,39 +826,79 @@ export async function sendFile(
         }
       }
 
-      // Upgrade/downgrade watermarks dynamically if route or RTT changes mid-transfer.
+      // Upgrade/downgrade watermarks dynamically using continuous EWMA BDP when route or RTT updates.
       if (!didShrinkForQueueFull && (options?.getIsRelayed || options?.getUsingCustomRelay || options?.getRttMs)) {
         const liveIsRelayed = options.getIsRelayed ? options.getIsRelayed() : currentIsRelayed;
         const liveUsingCustomRelay = options.getUsingCustomRelay
           ? options.getUsingCustomRelay()
           : currentUsingCustomRelay;
         const liveRttMs = options.getRttMs ? options.getRttMs() : currentRttMs;
-        if (
-          liveIsRelayed !== currentIsRelayed ||
-          liveUsingCustomRelay !== currentUsingCustomRelay ||
-          liveRttMs !== currentRttMs
-        ) {
-          currentIsRelayed = liveIsRelayed;
-          currentUsingCustomRelay = liveUsingCustomRelay;
-          currentRttMs = liveRttMs;
-          const next = resolveWatermarks(liveIsRelayed, liveUsingCustomRelay, liveRttMs);
-          if (next.high !== effectiveHighWaterMark || next.low !== effectiveLowWaterMark) {
-            effectiveHighWaterMark = next.high;
-            effectiveLowWaterMark = next.low;
-            try {
-              dataChannel.bufferedAmountLowThreshold = effectiveLowWaterMark;
-            } catch {}
-          }
+        const instantEstimate = speedEstimator.getEstimate(Math.max(0, file.size - bytesSent)).speedBps;
+        if (instantEstimate > 0) {
+          smoothedThroughputBps =
+            smoothedThroughputBps === 0
+              ? instantEstimate
+              : smoothedThroughputBps * 0.7 + instantEstimate * 0.3;
+        }
+        const next = resolveWatermarks(
+          liveIsRelayed,
+          liveUsingCustomRelay,
+          liveRttMs,
+          smoothedThroughputBps,
+        );
+        const routeChanged =
+          liveIsRelayed !== currentIsRelayed || liveUsingCustomRelay !== currentUsingCustomRelay;
+        currentIsRelayed = liveIsRelayed;
+        currentUsingCustomRelay = liveUsingCustomRelay;
+        currentRttMs = liveRttMs;
+        // Hysteresis: always apply route changes & upward growth immediately, but only shrink
+        // on noisy RTT/EWMA jitter when the target drops by >= 2 MB.
+        const shouldApply =
+          routeChanged ||
+          next.high > effectiveHighWaterMark ||
+          effectiveHighWaterMark - next.high >= 2 * 1024 * 1024;
+        if (shouldApply && (next.high !== effectiveHighWaterMark || next.low !== effectiveLowWaterMark)) {
+          effectiveHighWaterMark = next.high;
+          effectiveLowWaterMark = next.low;
+          try {
+            dataChannel.bufferedAmountLowThreshold = effectiveLowWaterMark;
+          } catch {}
         }
       }
 
-      // Read up to the next ~1 MB block boundary per async File IPC call so block-tree hashing
-      // stays aligned even after pausing mid-super-chunk. Reuse prefetched block when available.
+      // Read up to the next ~1 MB block boundary.
+      // Fast path: consume zero-copy block pre-read & pre-hashed by senderHasher.worker.ts.
       const superOffset = offset;
       const nextBlockBoundary = (Math.floor(superOffset / SUPER_CHUNK_SIZE) + 1) * SUPER_CHUNK_SIZE;
       const superEnd = Math.min(nextBlockBoundary, file.size);
       let superBuffer: ArrayBuffer;
-      if (prefetchedBufferPromise && prefetchedStart === superOffset && prefetchedEnd === superEnd) {
+      let blockHandledByWorker = false;
+      if (senderWorker && !workerFailed) {
+        while (workerBlockQueue.length === 0 && !workerDone && !workerFailed && senderWorker) {
+          if (controller.isCancelled() || controller.isPaused()) break;
+          await new Promise<void>((resolve) => {
+            workerWaiters.push(resolve);
+          });
+        }
+        if (controller.isCancelled()) {
+          throw new Error('Transfer cancelled');
+        }
+        if (controller.isPaused()) {
+          continue;
+        }
+        const nextBlock = workerBlockQueue.shift();
+        if (nextBlock && nextBlock.offset === superOffset) {
+          superBuffer = nextBlock.buffer;
+          blockHandledByWorker = true;
+          try {
+            senderWorker.postMessage({ type: 'credit', jobId: senderWorkerJobId, count: 1 });
+          } catch {}
+        } else {
+          stopSenderWorker();
+          clearPrefetch();
+          superBuffer = await file.slice(superOffset, superEnd).arrayBuffer();
+        }
+      } else if (prefetchedBufferPromise && prefetchedStart === superOffset && prefetchedEnd === superEnd) {
         superBuffer = await prefetchedBufferPromise;
         clearPrefetch();
       } else {
@@ -695,8 +906,8 @@ export async function sendFile(
         superBuffer = await file.slice(superOffset, superEnd).arrayBuffer();
       }
 
-      // Pipeline next 1 MB disk read concurrently while sending & hashing the current block.
-      if (superEnd < file.size) {
+      // Pipeline next 1 MB disk read concurrently when running on main-thread fallback.
+      if (!blockHandledByWorker && superEnd < file.size) {
         const nextEnd = Math.min(superEnd + SUPER_CHUNK_SIZE, file.size);
         prefetchedStart = superEnd;
         prefetchedEnd = nextEnd;
@@ -708,8 +919,8 @@ export async function sendFile(
       const superBytes = new Uint8Array(superBuffer);
       let subOffset = 0;
 
-      // Kick off hardware WebCrypto SHA-256 on this 1 MB block concurrently while framing sends!
-      if (treeMode && superOffset % SUPER_CHUNK_SIZE === 0) {
+      // Kick off hardware WebCrypto SHA-256 on this 1 MB block when not already hashed by worker!
+      if (treeMode && !blockHandledByWorker && superOffset % SUPER_CHUNK_SIZE === 0) {
         if (inFlightBlockHashes.size >= MAX_INFLIGHT_BLOCK_HASHES) {
           await Promise.race(inFlightBlockHashes);
         }
@@ -735,16 +946,36 @@ export async function sendFile(
         if (controller.isPaused()) {
           break; // Re-enter outer loop to await resume cleanly from exact offset
         }
-        if (dataChannel.readyState !== 'open') {
+        let openChannels = getOpenSendChannels();
+        if (openChannels.length === 0) {
           throw new Error('DataChannel closed unexpectedly during file transfer');
         }
-        if (dataChannel.bufferedAmount >= effectiveHighWaterMark) {
-          await waitForBufferDrain(dataChannel, effectiveHighWaterMark);
+        let targetChannel = pickLeastBufferedChannel(openChannels);
+        if (targetChannel.bufferedAmount >= effectiveHighWaterMark) {
+          await Promise.race(
+            openChannels.map((ch) =>
+              waitOnceForDrainOrTimeout(ch, effectiveHighWaterMark, BACKPRESSURE_SAFETY_MS),
+            ),
+          );
           if (controller.isCancelled()) {
             throw new Error('Transfer cancelled');
           }
           if (controller.isPaused()) {
             break;
+          }
+          openChannels = getOpenSendChannels();
+          if (openChannels.length === 0) {
+            throw new Error('DataChannel closed unexpectedly during file transfer');
+          }
+          targetChannel = pickLeastBufferedChannel(openChannels);
+          if (targetChannel.bufferedAmount >= effectiveHighWaterMark) {
+            await waitForBufferDrain(targetChannel, effectiveHighWaterMark);
+            if (controller.isCancelled()) {
+              throw new Error('Transfer cancelled');
+            }
+            if (controller.isPaused()) {
+              break;
+            }
           }
         }
 
@@ -765,11 +996,13 @@ export async function sendFile(
           if (controller.isCancelled()) {
             throw new Error('Transfer cancelled');
           }
-          if (dataChannel.readyState !== 'open') {
+          openChannels = getOpenSendChannels();
+          if (openChannels.length === 0) {
             throw new Error('DataChannel closed unexpectedly during file transfer');
           }
+          targetChannel = pickLeastBufferedChannel(openChannels);
           try {
-            dataChannel.send(payloadToSend);
+            targetChannel.send(payloadToSend);
             sentFrame = true;
           } catch (sendErr) {
             const msg = sendErr instanceof Error ? sendErr.message.toLowerCase() : String(sendErr).toLowerCase();
@@ -785,10 +1018,13 @@ export async function sendFile(
             didShrinkForQueueFull = true;
             effectiveHighWaterMark = Math.max(128 * 1024, Math.floor(effectiveHighWaterMark / 2));
             effectiveLowWaterMark = Math.max(64 * 1024, Math.floor(effectiveLowWaterMark / 2));
-            try {
-              dataChannel.bufferedAmountLowThreshold = effectiveLowWaterMark;
-            } catch {}
-            await waitOnceForDrainOrTimeout(dataChannel, 0, BACKPRESSURE_SAFETY_MS);
+            for (const ch of openChannels) {
+              try {
+                ch.bufferedAmountLowThreshold = effectiveLowWaterMark;
+                configuredLowTargets.set(ch, effectiveLowWaterMark);
+              } catch {}
+            }
+            await waitOnceForDrainOrTimeout(targetChannel, 0, BACKPRESSURE_SAFETY_MS);
           }
         }
 
@@ -817,17 +1053,29 @@ export async function sendFile(
       }
     }
 
-    // Finalize streaming digest for > 256 KB files
+    // Finalize streaming digest for > 256 KB files (await worker if still finishing last block hashes)
+    if (senderWorker && !workerDone && !workerFailed) {
+      await new Promise<void>((resolve) => {
+        const tm = setTimeout(resolve, 10_000);
+        workerWaiters.push(() => {
+          clearTimeout(tm);
+          resolve();
+        });
+      });
+    }
     if (treeMode) {
       if (inFlightBlockHashes.size > 0) {
         await Promise.all(Array.from(inFlightBlockHashes));
       }
       const totalBlocks = Math.ceil(file.size / SUPER_CHUNK_SIZE);
-      if (treeMode && blockDigests.length === totalBlocks) {
+      if (treeMode && blockDigests.length === totalBlocks && blockDigests.every(Boolean)) {
         sha256 = await computeTreeRootFromDigests(blockDigests, file.size);
       } else {
         sha256 = `stream-resumed-${file.name}-${file.size}`;
       }
+    } else if (workerStreamHex) {
+      sha256 = workerStreamHex;
+      streamHasher = null;
     } else if (streamHasher) {
       sha256 = streamHasher.digestHex();
       streamHasher = null;
@@ -851,6 +1099,7 @@ export async function sendFile(
     logTransferSummary(file.size, startedAtMs, peerConnection, options?.isRelayed);
     return { success: true, sha256, integrityMode, bytesTransferred: bytesSent };
   } finally {
+    stopSenderWorker();
     clearPrefetch();
     inFlightBlockHashes.clear();
     blockDigests.length = 0;
@@ -964,6 +1213,7 @@ export function createFileReceiveSession(
     return memoryBuffer;
   };
 
+  let flushOpfsHandle: (() => void) | null = null;
   if (!useWorkerOpfs) {
     try {
       allocateMemoryBuffer();
@@ -981,6 +1231,13 @@ export function createFileReceiveSession(
       worker = new Worker(new URL('./opfsReceiver.worker.ts', import.meta.url), {
         type: 'module',
       });
+      const activeWorker = worker;
+      flushOpfsHandle = () => {
+        try {
+          activeWorker.postMessage({ type: 'flush', transferId });
+        } catch {}
+      };
+      activeOpfsFlushers.add(flushOpfsHandle);
     } catch {
       opfsState = 'fallback';
       allocateMemoryBuffer();
@@ -990,6 +1247,10 @@ export function createFileReceiveSession(
   void wakeLock.acquire(`recv-${fileId}`).catch(() => {});
 
   const cleanupWorker = async () => {
+    if (flushOpfsHandle) {
+      activeOpfsFlushers.delete(flushOpfsHandle);
+      flushOpfsHandle = null;
+    }
     if (!worker) return;
     const w = worker;
     worker = null;
@@ -1653,14 +1914,33 @@ export function registerIncomingFileReceiver(
     }
   };
 
+  const extraChannels = new Set<RTCDataChannel>();
+  const attachExtraChannel = (extraCh: RTCDataChannel): (() => void) => {
+    if (disposed || extraCh === controlChannel || extraCh === binaryChannel) {
+      return () => {};
+    }
+    extraCh.binaryType = 'arraybuffer';
+    extraChannels.add(extraCh);
+    extraCh.addEventListener('message', handleBinaryMessage);
+    return () => {
+      extraChannels.delete(extraCh);
+      extraCh.removeEventListener('message', handleBinaryMessage);
+    };
+  };
+
   controlChannel.addEventListener('message', handleControlMessage);
   const binaryChannel = fileChannel && fileChannel !== controlChannel ? fileChannel : controlChannel;
   binaryChannel.addEventListener('message', handleBinaryMessage);
+  callbacks.onAttachExtraChannel?.(attachExtraChannel);
 
   return () => {
     disposed = true;
     controlChannel.removeEventListener('message', handleControlMessage);
     binaryChannel.removeEventListener('message', handleBinaryMessage);
+    for (const extraCh of extraChannels) {
+      extraCh.removeEventListener('message', handleBinaryMessage);
+    }
+    extraChannels.clear();
     pendingFramesByTransferId.clear();
     globalPendingBytes = 0;
     for (const session of sessionsByTransferId.values()) {
@@ -1742,6 +2022,56 @@ export function receiveFile(
 // ---------------------------------------------------------------------------
 // Download helper
 // ---------------------------------------------------------------------------
+
+/** Returns true when Chromium's File System Access direct save picker is available. */
+export function isDirectSavePickerSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker === 'function'
+  );
+}
+
+/**
+ * Streams a large verified Blob/OPFS File directly to a user-chosen disk path via
+ * `showSaveFilePicker()`, avoiding a second full-file browser copy or RAM spike.
+ */
+export async function saveLargeFileDirect(
+  blob: Blob | File,
+  filename: string,
+): Promise<'saved' | 'cancelled' | 'unsupported'> {
+  const picker = (
+    typeof window !== 'undefined'
+      ? (window as unknown as {
+          showSaveFilePicker?: (opts?: { suggestedName?: string }) => Promise<{
+            createWritable: () => Promise<WritableStream<Uint8Array>>;
+          }>;
+        }).showSaveFilePicker
+      : undefined
+  );
+  if (typeof picker !== 'function' || typeof blob.stream !== 'function') {
+    return 'unsupported';
+  }
+  const safeName = sanitizeFileName(filename);
+  let handle: { createWritable: () => Promise<WritableStream<Uint8Array>> };
+  try {
+    handle = await picker({ suggestedName: safeName });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return 'cancelled';
+    }
+    return 'unsupported';
+  }
+  const writable = await handle.createWritable();
+  try {
+    await blob.stream().pipeTo(writable);
+    return 'saved';
+  } catch (err) {
+    try {
+      await writable.abort(err);
+    } catch {}
+    throw err;
+  }
+}
 
 /**
  * Triggers a browser file download from a Blob or OPFS File handle.

@@ -40,6 +40,12 @@ interface Room {
   relayKexSent: Set<WebSocket>;
   /** Holds a peer's single relay-kex JWK when the other peer is temporarily absent (e.g. reconnect grace). */
   pendingRelayKex: Map<WebSocket, PendingRelayKex>;
+  /** Role-bound resume tokens so sleeping peers reclaim only their own role slot. */
+  resumeRoles: Map<string, 'offerer' | 'answerer'>;
+  /** Active WebSocket currently assigned to each role inside this room. */
+  roleSockets: Map<'offerer' | 'answerer', WebSocket>;
+  /** True once at least two peers have been paired (enables protected 60s empty-room grace). */
+  wasPaired: boolean;
   /** Timer handle for the auto-expiry timeout. */
   expiryTimer: ReturnType<typeof setTimeout>;
   /** Total ciphertext characters relayed in this room session. */
@@ -58,6 +64,7 @@ interface DailyByteCounter {
 interface IncomingMessage {
   type: string;
   room?: string;
+  resumeToken?: string;
   sdp?: string;
   candidate?: object;
   publicKey?: EcJwkPublicKey;
@@ -173,8 +180,9 @@ const BASE64_IV_PATTERN = /^[A-Za-z0-9+/]{16}$/;
 
 const PORT = parseInt(process.env['PORT'] ?? '8787', 10);
 const ROOM_EXPIRY_MS = 600_000; // 10 minutes of waiting inactivity (prevents premature timeouts)
+const EMPTY_ROOM_GRACE_MS = 60_000; // 60s grace window so backgrounded mobile devices can resume cleanly
 const HEARTBEAT_INTERVAL_MS = 20_000; // 20 seconds ping-pong to keep Render reverse proxy alive
-const SERVER_VERSION = 'v1.2.3';
+const SERVER_VERSION = 'v1.2.4';
 const MAX_PEERS_PER_ROOM = 2;
 
 interface CachedTurnResponse {
@@ -462,6 +470,11 @@ function removePeer(ws: WebSocket): void {
   if (!room) return;
 
   room.peers = room.peers.filter((p) => p !== ws);
+  for (const [role, sock] of room.roleSockets) {
+    if (sock === ws) {
+      room.roleSockets.delete(role);
+    }
+  }
   room.relayKexSent.clear();
   room.pendingRelayKex.delete(ws);
 
@@ -471,7 +484,7 @@ function removePeer(ws: WebSocket): void {
   }
 
   if (room.peers.length === 0) {
-    // Allow a 15-second grace window so brief mobile backgrounding / WS reconnects
+    // Allow a 60-second grace window so backgrounded mobile devices / WS reconnects
     // can re-claim the same room code before destroying it.
     clearTimeout(room.expiryTimer);
     room.expiryTimer = setTimeout(() => {
@@ -479,7 +492,7 @@ function removePeer(ws: WebSocket): void {
       if (current && current.peers.length === 0) {
         destroyRoom(code);
       }
-    }, 15_000);
+    }, EMPTY_ROOM_GRACE_MS);
   } else {
     resetRoomExpiry(code);
   }
@@ -522,11 +535,68 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         return;
       }
 
+      const providedToken =
+        typeof msg.resumeToken === 'string' && /^[a-f0-9]{32}$/.test(msg.resumeToken)
+          ? msg.resumeToken
+          : '';
+
       if (rooms.has(code)) {
         const existing = rooms.get(code)!;
         existing.peers = existing.peers.filter((p) => p.readyState === WebSocket.OPEN);
+        const tokenRole = providedToken ? existing.resumeRoles.get(providedToken) : undefined;
+        if (tokenRole === 'offerer') {
+          // Authenticated offerer reclaiming its own role slot (replacing any stale duplicate socket).
+          const currentRoom = peerRooms.get(ws);
+          if (currentRoom && currentRoom !== code) {
+            removePeer(ws);
+          }
+          const prevSocket = existing.roleSockets.get('offerer');
+          if (prevSocket && prevSocket !== ws) {
+            existing.peers = existing.peers.filter((p) => p !== prevSocket);
+            peerRooms.delete(prevSocket);
+            existing.pendingRelayKex.delete(prevSocket);
+            existing.relayKexSent.clear();
+            try {
+              prevSocket.close(1000, 'Replaced by resumed session');
+            } catch {}
+          }
+          existing.roleSockets.set('offerer', ws);
+          if (!existing.peers.includes(ws)) {
+            existing.peers.push(ws);
+          }
+          peerRooms.set(ws, code);
+          resetRoomExpiry(code);
+          const hasTurn = Boolean(turnCache && Date.now() < turnCache.expiresAt && turnCache.hasTurn);
+          sendJSON(ws, { type: 'room-created', room: code, hasTurn, resumeToken: providedToken });
+          for (const peer of existing.peers) {
+            if (peer !== ws) {
+              sendJSON(peer, { type: 'peer-joined', room: code, hasTurn });
+            }
+          }
+          // Replay any pending relay-kex queued while this peer was sleeping.
+          for (const [sender, pending] of Array.from(existing.pendingRelayKex.entries())) {
+            if (sender !== ws && sender.readyState === WebSocket.OPEN) {
+              existing.pendingRelayKex.delete(sender);
+              existing.relayKexSent.add(sender);
+              sendJSON(ws, {
+                type: 'relay-kex',
+                publicKey: pending.publicKey,
+                ...(typeof pending.linkSecretBound === 'boolean'
+                  ? { linkSecretBound: pending.linkSecretBound }
+                  : {}),
+                ...(pending.binaryRelay === true ? { binaryRelay: true } : {}),
+              });
+            }
+          }
+          break;
+        }
+        // Block unauthenticated overwrites of empty previously-paired rooms during their 60s grace window.
+        if (existing.wasPaired && existing.peers.length === 0) {
+          sendJSON(ws, { type: 'error', message: 'Room already exists' });
+          return;
+        }
         if (existing.peers.length === 0 || (existing.peers.length === 1 && existing.peers[0] === ws)) {
-          // Re-claiming an empty or sole-self room (e.g. after mobile background/network reconnect).
+          // Re-claiming an empty unpaired or sole-self room (e.g. before second peer ever joined).
           // Never destroy a room while another active peer is inside it.
           clearTimeout(existing.expiryTimer);
           rooms.delete(code);
@@ -551,10 +621,16 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         destroyRoom(code);
       }, ROOM_EXPIRY_MS);
 
+      const newResumeToken = crypto.randomBytes(16).toString('hex');
+      const resumeRoles = new Map<string, 'offerer' | 'answerer'>([[newResumeToken, 'offerer']]);
+      const roleSockets = new Map<'offerer' | 'answerer', WebSocket>([['offerer', ws]]);
       rooms.set(code, {
         peers: [ws],
         relayKexSent: new Set<WebSocket>(),
         pendingRelayKex: new Map<WebSocket, PendingRelayKex>(),
+        resumeRoles,
+        roleSockets,
+        wasPaired: false,
         expiryTimer,
         relayBytesTotal: 0,
         relayWindowStart: Date.now(),
@@ -565,7 +641,7 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
       log(`Room ${formatRoomForLog(code)} created`);
       // Use cached TURN availability on create without blocking or exposing credentials.
       const hasTurn = Boolean(turnCache && Date.now() < turnCache.expiresAt && turnCache.hasTurn);
-      sendJSON(ws, { type: 'room-created', room: code, hasTurn });
+      sendJSON(ws, { type: 'room-created', room: code, hasTurn, resumeToken: newResumeToken });
       break;
     }
 
@@ -601,6 +677,26 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         return;
       }
 
+      const providedJoinToken =
+        typeof msg.resumeToken === 'string' && /^[a-f0-9]{32}$/.test(msg.resumeToken)
+          ? msg.resumeToken
+          : '';
+      const isAnswererResume =
+        Boolean(providedJoinToken) && room.resumeRoles.get(providedJoinToken) === 'answerer';
+
+      if (isAnswererResume) {
+        const prevAnswerer = room.roleSockets.get('answerer');
+        if (prevAnswerer && prevAnswerer !== ws) {
+          room.peers = room.peers.filter((p) => p !== prevAnswerer);
+          peerRooms.delete(prevAnswerer);
+          room.pendingRelayKex.delete(prevAnswerer);
+          room.relayKexSent.clear();
+          try {
+            prevAnswerer.close(1000, 'Replaced by resumed session');
+          } catch {}
+        }
+      }
+
       if (room.peers.length >= MAX_PEERS_PER_ROOM && !room.peers.includes(ws)) {
         sendJSON(ws, { type: 'error', message: 'Room is full' });
         return;
@@ -611,23 +707,59 @@ async function handleMessage(ws: WebSocket, raw: string, preParsed?: IncomingMes
         removePeer(ws);
       }
 
+      let joinResumeToken: string;
+      if (isAnswererResume) {
+        joinResumeToken = providedJoinToken;
+      } else {
+        // Keep strictly one active token per role (replace any prior answerer token cleanly).
+        for (const [tok, role] of room.resumeRoles) {
+          if (role === 'answerer') room.resumeRoles.delete(tok);
+        }
+        joinResumeToken = crypto.randomBytes(16).toString('hex');
+        room.resumeRoles.set(joinResumeToken, 'answerer');
+      }
+      room.roleSockets.set('answerer', ws);
+
       if (!room.peers.includes(ws)) {
         room.peers.push(ws);
+      }
+      if (room.peers.length >= 2) {
+        room.wasPaired = true;
       }
       peerRooms.set(ws, code);
       resetRoomExpiry(code);
 
       log(`Peer joined room ${formatRoomForLog(code)} (total peers: ${room.peers.length})`);
 
-      // Explicit join ACK (with any configured TURN relays, rate-limited per IP) + peer-joined signal.
-      const turn = await resolveServerTurnServers();
+      // Explicit join ACK (with any configured TURN relays, bounded wait so slow TURN APIs never stall pairing).
+      let turnTimer: ReturnType<typeof setTimeout> | null = null;
+      const turn = await Promise.race([
+        resolveServerTurnServers(),
+        new Promise<CachedTurnResponse>((resolve) => {
+          turnTimer = setTimeout(() => {
+            turnTimer = null;
+            resolve(
+              turnCache && Date.now() < turnCache.expiresAt
+                ? turnCache
+                : { iceServers: [], hasTurn: false, expiresAt: 0 },
+            );
+          }, 750);
+        }),
+      ]);
+      if (turnTimer) clearTimeout(turnTimer);
       if (rooms.get(code) !== room || ws.readyState !== WebSocket.OPEN) {
         return;
       }
       const canIssueTurn =
         turn.hasTurn && !isRateLimited(turnIssueRateMap, ipHash, MAX_TURN_ISSUES_PER_HOUR, TURN_ISSUE_WINDOW_MS);
       const issuedServers = canIssueTurn ? turn.iceServers : [];
-      sendJSON(ws, { type: 'room-joined', room: code, iceServers: issuedServers, hasTurn: turn.hasTurn });
+      sendJSON(ws, {
+        type: 'room-joined',
+        room: code,
+        iceServers: issuedServers,
+        hasTurn: turn.hasTurn,
+        resumeToken: joinResumeToken,
+      });
       for (const peer of room.peers) {
         if (room.peers.length >= 2 || peer !== ws) {
           sendJSON(peer, {
@@ -1117,17 +1249,27 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (reqPathname === '/health' || reqPathname === '/healthz') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          status: 'healthy',
-          service: 'pinnpointt',
-          version: SERVER_VERSION,
-          appVersion: '1.2.3',
-          activeRooms: rooms.size,
-          uptimeSeconds: Math.floor(process.uptime()),
-        })
-      );
+      // Allow cross-origin silent wake pings (e.g. Vercel frontend waking Render signaling)
+      // without triggering CORP NotSameOrigin console errors.
+      const body = JSON.stringify({
+        status: 'healthy',
+        service: 'pinnpointt',
+        version: SERVER_VERSION,
+        appVersion: '1.2.4',
+        activeRooms: rooms.size,
+        uptimeSeconds: Math.floor(process.uptime()),
+      });
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'Content-Length': Buffer.byteLength(body),
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(body);
+      }
       return;
     }
 
@@ -1150,7 +1292,7 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         status: 'healthy',
         service: 'pinnpointt-signaling',
-        version: '1.2.3',
+        version: '1.2.4',
         activeRooms: rooms.size,
         uptimeSeconds: Math.floor(process.uptime()),
       })

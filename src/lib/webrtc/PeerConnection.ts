@@ -58,6 +58,8 @@ export interface SafetyCodeMeta {
 
 export interface PeerEvents {
   onConnected?: () => void;
+  onReconnecting?: (reason: string) => void;
+  onReconnected?: () => void;
   onDisconnected?: () => void;
   onError?: (error: Error) => void;
   onStageChange?: (stage: PeerConnectionStage, label: string) => void;
@@ -259,6 +261,11 @@ const FILE_CHANNEL_LABEL = 'file';
 export const WS_RELAY_FALLBACK_MS = 12000;
 export const WS_RELAY_FALLBACK_TURN_MS = 20000;
 export const WS_RELAY_BACKPRESSURE_HIGH_WATER = 512 * 1024;
+export const PRE_CONNECT_DISCONNECT_GRACE_MS = 8_000;
+export const POST_CONNECT_GRACE_MS = 60_000;
+export const POST_CONNECT_RESTART_DELAY_MS = 2_500;
+export const WS_RELAY_PEER_LEFT_GRACE_MS = 30_000;
+const MAX_POST_CONNECT_ICE_RESTARTS = 4;
 const WS_RELAY_BACKPRESSURE_POLL_MS = 5;
 const BINARY_RELAY_MAGIC = 0xb1;
 const BINARY_RELAY_HEADER_BYTES = 18; // 1B magic + 1B lane + 4B seq + 12B IV
@@ -461,9 +468,12 @@ export class PeerManager {
   private sessionGeneration = 0;
   private signalingQueue: Promise<void> = Promise.resolve();
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private disconnectRestartTimer: ReturnType<typeof setTimeout> | null = null;
   private iceFailureTimer: ReturnType<typeof setTimeout> | null = null;
   private wsRelayFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private iceRestartAttempts = 0;
+  private postConnectRestartAttempts = 0;
+  private isInReconnectState = false;
   private lastRestartRequestedAt = 0;
   private runtimeTurnServers: RTCIceServer[] = [];
   private customTurnServers: RTCIceServer[] = [];
@@ -586,6 +596,23 @@ export class PeerManager {
     return this.relayLinkSecretBound;
   }
 
+  /** Returns the primary RTCPeerConnection DTLS fingerprints (used to cryptographically bind multi-peer lanes). */
+  getPrimaryDtlsFingerprints(): { local: string | null; remote: string | null } {
+    if (!this.pc || this.isRelayFallbackActive) return { local: null, remote: null };
+    return {
+      local: extractDtlsFingerprint(this.pc.localDescription?.sdp),
+      remote: extractDtlsFingerprint(this.pc.remoteDescription?.sdp),
+    };
+  }
+
+  /** Returns the active RTCConfiguration (STUN + optional user/server TURN) for auxiliary parallel lanes. */
+  getActiveRtcConfiguration(): RTCConfiguration {
+    const storedCustom = getCustomIceServersFromStorage();
+    const customServers =
+      this.customTurnServers.length > 0 ? this.customTurnServers : storedCustom.servers;
+    return getRtcConfiguration(this.runtimeTurnServers, customServers);
+  }
+
   /** Register a handler for when the control channel is established (legacy compat). */
   onDataChannel(callback: (channel: RTCDataChannel) => void): void {
     this.dataChannelCallback = callback;
@@ -686,6 +713,110 @@ export class PeerManager {
     });
   }
 
+  /**
+   * Called when the app returns to the foreground (visibilitychange / pageshow).
+   * Probes the signaling socket for half-open sleep disconnects and triggers an
+   * immediate ICE restart if the WebRTC link degraded while backgrounded.
+   */
+  handleAppWake(): void {
+    if (this.isClosedManually) return;
+    this.adapter?.probeOrReconnect?.();
+    if (this.isRelayFallbackActive || !this.pc) return;
+    const pc = this.pc;
+    const degraded =
+      pc.connectionState === 'disconnected' ||
+      pc.connectionState === 'failed' ||
+      pc.iceConnectionState === 'disconnected' ||
+      pc.iceConnectionState === 'failed';
+    if (degraded && pc.signalingState !== 'closed') {
+      this.enterReconnecting('Connection paused in background. Reconnecting...');
+      this.triggerIceRestartNow(this.sessionGeneration);
+    } else if (pc.connectionState === 'connected') {
+      this.refreshLinkMetrics();
+    }
+  }
+
+  /**
+   * Called when the device switches networks (online / Wi-Fi <-> 5G change).
+   * Re-probes signaling and restarts ICE immediately so active sessions roam smoothly.
+   */
+  handleNetworkChange(): void {
+    if (this.isClosedManually) return;
+    this.adapter?.probeOrReconnect?.();
+    if (this.isRelayFallbackActive || !this.pc) return;
+    const pc = this.pc;
+    if (this.hasNotifiedChannels && pc.signalingState !== 'closed') {
+      this.enterReconnecting('Network changed. Reconnecting...');
+      this.triggerIceRestartNow(this.sessionGeneration);
+    }
+  }
+
+  private markRelayPeerActive(): void {
+    if (this.relayPeerLeftTimer) {
+      clearTimeout(this.relayPeerLeftTimer);
+      this.relayPeerLeftTimer = null;
+    }
+    if (this.isInReconnectState) {
+      this.isInReconnectState = false;
+      this.clearDisconnectTimers();
+      this.events.onReconnected?.();
+    }
+  }
+
+  private clearDisconnectTimers(): void {
+    if (this.disconnectGraceTimer) {
+      clearTimeout(this.disconnectGraceTimer);
+      this.disconnectGraceTimer = null;
+    }
+    if (this.disconnectRestartTimer) {
+      clearTimeout(this.disconnectRestartTimer);
+      this.disconnectRestartTimer = null;
+    }
+  }
+
+  private enterReconnecting(reason: string): void {
+    if (this.isClosedManually) return;
+    if (!this.isInReconnectState) {
+      this.isInReconnectState = true;
+      this.events.onReconnecting?.(reason);
+    }
+    if (!this.disconnectGraceTimer) {
+      this.disconnectGraceTimer = setTimeout(() => {
+        this.disconnectGraceTimer = null;
+        if (this.isClosedManually) return;
+        const stillDown = this.isRelayFallbackActive
+          ? Boolean(this.relayPeerLeftTimer)
+          : !this.pc ||
+            this.pc.connectionState === 'disconnected' ||
+            this.pc.connectionState === 'failed' ||
+            this.pc.connectionState === 'connecting';
+        if (stillDown) {
+          console.log('[PeerConnection] Connection remained down after 60s grace window');
+          this.isInReconnectState = false;
+          this.events.onDisconnected?.();
+        }
+      }, POST_CONNECT_GRACE_MS);
+    }
+  }
+
+  private triggerIceRestartNow(gen: number): void {
+    if (!this.isActiveGeneration(gen) || !this.pc || this.pc.signalingState === 'closed') return;
+    const now = Date.now();
+    if (now - this.lastRestartRequestedAt < 1000) return;
+    this.lastRestartRequestedAt = now;
+    if (this.role === 'offerer') {
+      void this.enqueueSignaling(gen, () => this.performIceRestart(gen, this.hasNotifiedChannels));
+    } else {
+      if (this.hasNotifiedChannels) {
+        if (this.postConnectRestartAttempts >= MAX_POST_CONNECT_ICE_RESTARTS) return;
+        this.postConnectRestartAttempts += 1;
+      } else {
+        this.iceRestartAttempts += 1;
+      }
+      this.send({ type: 'ice-restart-request' });
+    }
+  }
+
   /** Tear down the connection and all resources. */
   close(): void {
     this.isClosedManually = true;
@@ -693,10 +824,9 @@ export class PeerManager {
     this.signalingQueue = Promise.resolve();
     this.events = {}; // Detach event callbacks to prevent error transitions on intentional closure
 
-    if (this.disconnectGraceTimer) {
-      clearTimeout(this.disconnectGraceTimer);
-      this.disconnectGraceTimer = null;
-    }
+    this.clearDisconnectTimers();
+    this.isInReconnectState = false;
+    this.postConnectRestartAttempts = 0;
     if (this.iceFailureTimer) {
       clearTimeout(this.iceFailureTimer);
       this.iceFailureTimer = null;
@@ -782,10 +912,7 @@ export class PeerManager {
         },
         onBinaryMessage: (buf: ArrayBuffer) => {
           if (!this.isActiveGeneration(gen)) return;
-          if (this.relayPeerLeftTimer) {
-            clearTimeout(this.relayPeerLeftTimer);
-            this.relayPeerLeftTimer = null;
-          }
+          this.markRelayPeerActive();
           this.relayRecvChain = this.relayRecvChain.then(async () => {
             await this.handleIncomingBinaryRelayFrame(buf, gen);
           });
@@ -876,8 +1003,23 @@ export class PeerManager {
         } else if (typeof msg.hasTurn === 'boolean') {
           this.hasTurnConfigured = Boolean(msg.hasTurn || this.hasBuildTimeTurn());
         }
-        // Avoid tearing down an active relay or WebRTC session if WS signaling reconnected mid-session.
-        if (this.isRelayFallbackActive || this.hasNotifiedChannels) {
+        // If already connected on WebRTC and signaling reconnected while media is degraded, heal immediately.
+        if (this.isRelayFallbackActive) {
+          this.markRelayPeerActive();
+          return;
+        }
+        if (this.hasNotifiedChannels) {
+          if (
+            this.role === 'offerer' &&
+            this.pc &&
+            this.pc.signalingState !== 'closed' &&
+            (this.pc.connectionState === 'disconnected' ||
+              this.pc.connectionState === 'failed' ||
+              this.pc.iceConnectionState === 'disconnected' ||
+              this.pc.iceConnectionState === 'failed')
+          ) {
+            this.triggerIceRestartNow(gen);
+          }
           return;
         }
         if (
@@ -928,7 +1070,7 @@ export class PeerManager {
 
       case 'ice-restart-request':
         if (this.role === 'offerer' && this.pc && this.pc.signalingState !== 'closed') {
-          void this.enqueueSignaling(gen, () => this.performIceRestart(gen));
+          void this.enqueueSignaling(gen, () => this.performIceRestart(gen, this.hasNotifiedChannels));
         }
         break;
 
@@ -955,6 +1097,10 @@ export class PeerManager {
         break;
 
       case 'relay-kex':
+        // Never let a late racing relay fallback hijack an already-connected direct link (e.g. phone hotspot).
+        if (this.hasNotifiedChannels && !this.isRelayFallbackActive && this.pc?.connectionState === 'connected') {
+          return;
+        }
         if (msg.publicKey && !this.pendingRemoteRelayKey && !this.relaySendKey) {
           this.pendingRemoteRelayKey = msg.publicKey;
           this.remoteLinkSecretBound = msg.linkSecretBound === true;
@@ -968,10 +1114,7 @@ export class PeerManager {
         break;
 
       case 'relay-packet':
-        if (this.relayPeerLeftTimer) {
-          clearTimeout(this.relayPeerLeftTimer);
-          this.relayPeerLeftTimer = null;
-        }
+        this.markRelayPeerActive();
         if (
           typeof msg.iv === 'string' &&
           typeof msg.data === 'string' &&
@@ -991,15 +1134,18 @@ export class PeerManager {
 
       case 'peer-left':
         if (this.isRelayFallbackActive) {
+          this.enterReconnecting('Other device stepped away. Waiting to reconnect...');
           if (!this.relayPeerLeftTimer) {
-            // Brief 4s grace window in case the peer's mobile WebSocket is auto-reconnecting.
+            // Allow 30s grace window so backgrounded mobile devices can auto-reconnect cleanly.
             this.relayPeerLeftTimer = setTimeout(() => {
               this.relayPeerLeftTimer = null;
               if (!this.isActiveGeneration(gen) || !this.isRelayFallbackActive) return;
+              this.clearDisconnectTimers();
+              this.isInReconnectState = false;
               this.relayControlChannel?.close();
               this.relayFileChannel?.close();
               this.events.onDisconnected?.();
-            }, 4000);
+            }, WS_RELAY_PEER_LEFT_GRACE_MS);
           }
           return;
         }
@@ -1179,7 +1325,13 @@ export class PeerManager {
       if (!this.isActiveGeneration(gen) || this.hasNotifiedChannels || this.isRelayFallbackActive) {
         return;
       }
-      if (this.pc?.connectionState === 'connected') return;
+      if (
+        this.pc?.connectionState === 'connected' ||
+        this.pc?.iceConnectionState === 'connected' ||
+        this.pc?.iceConnectionState === 'completed'
+      ) {
+        return;
+      }
       console.log(
         this.hasTurnConfigured
           ? '[PeerConnection] TURN relay timed out on this network. Engaging encrypted WebSocket relay fallback...'
@@ -1635,7 +1787,13 @@ export class PeerManager {
     };
 
     const handleIceFailureTransition = () => {
-      if (this.isRelayFallbackActive || this.hasNotifiedChannels) return;
+      if (this.isRelayFallbackActive) return;
+      // Post-connection failure: keep the room alive up to 60s and attempt ICE restarts!
+      if (this.hasNotifiedChannels) {
+        this.enterReconnecting('Connection interrupted. Reconnecting...');
+        this.triggerIceRestartNow(gen);
+        return;
+      }
       const now = Date.now();
       // Coalesce duplicate connectionstatechange + iceconnectionstatechange 'failed' events within 1s
       if (now - this.lastRestartRequestedAt < 1000) {
@@ -1686,9 +1844,11 @@ export class PeerManager {
         case 'connected':
           this.clearIceFailureTimer();
           this.clearWsRelayFallbackTimer();
-          if (this.disconnectGraceTimer) {
-            clearTimeout(this.disconnectGraceTimer);
-            this.disconnectGraceTimer = null;
+          this.clearDisconnectTimers();
+          this.postConnectRestartAttempts = 0;
+          if (this.isInReconnectState) {
+            this.isInReconnectState = false;
+            this.events.onReconnected?.();
           }
           this.emitTelemetry();
           void this.inspectActiveCandidatePair(pc, gen);
@@ -1696,7 +1856,19 @@ export class PeerManager {
           break;
         case 'disconnected':
           this.emitTelemetry();
-          if (!this.disconnectGraceTimer) {
+          if (this.hasNotifiedChannels) {
+            this.enterReconnecting('Connection paused. Reconnecting...');
+            // Attempt an automatic ICE restart after 2.5s if the link hasn't self-recovered.
+            if (!this.disconnectRestartTimer) {
+              this.disconnectRestartTimer = setTimeout(() => {
+                this.disconnectRestartTimer = null;
+                if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
+                if (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected') {
+                  this.triggerIceRestartNow(gen);
+                }
+              }, POST_CONNECT_RESTART_DELAY_MS);
+            }
+          } else if (!this.disconnectGraceTimer) {
             this.disconnectGraceTimer = setTimeout(() => {
               this.disconnectGraceTimer = null;
               if (!this.isActiveGeneration(gen) || this.pc !== pc) return;
@@ -1704,7 +1876,7 @@ export class PeerManager {
                 console.log('[PeerConnection] Connection remained disconnected after grace period');
                 this.events.onDisconnected?.();
               }
-            }, 8000);
+            }, PRE_CONNECT_DISCONNECT_GRACE_MS);
           }
           break;
         case 'failed':
@@ -1713,10 +1885,8 @@ export class PeerManager {
           break;
         case 'closed':
           this.clearIceFailureTimer();
-          if (this.disconnectGraceTimer) {
-            clearTimeout(this.disconnectGraceTimer);
-            this.disconnectGraceTimer = null;
-          }
+          this.clearDisconnectTimers();
+          this.isInReconnectState = false;
           this.events.onDisconnected?.();
           break;
       }
@@ -1747,14 +1917,20 @@ export class PeerManager {
     return pc;
   }
 
-  private async performIceRestart(gen: number): Promise<void> {
+  private async performIceRestart(gen: number, isPostConnect = false): Promise<void> {
     if (!this.isActiveGeneration(gen) || !this.pc) return;
     const pc = this.pc;
     if (pc.signalingState === 'closed' || pc.signalingState !== 'stable') return;
-    if (this.iceRestartAttempts >= 2) return;
+    if (isPostConnect) {
+      if (this.postConnectRestartAttempts >= MAX_POST_CONNECT_ICE_RESTARTS) return;
+      this.postConnectRestartAttempts += 1;
+      console.warn(`[PeerConnection] Attempting post-connect ICE restart (#${this.postConnectRestartAttempts})...`);
+    } else {
+      if (this.iceRestartAttempts >= 2) return;
+      this.iceRestartAttempts += 1;
+      console.warn(`[PeerConnection] Attempting ICE restart (#${this.iceRestartAttempts})...`);
+    }
     this.clearIceFailureTimer();
-    this.iceRestartAttempts += 1;
-    console.warn(`[PeerConnection] Attempting ICE restart (#${this.iceRestartAttempts})...`);
     try {
       pc.restartIce();
       const offer = await pc.createOffer({ iceRestart: true });

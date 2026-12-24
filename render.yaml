@@ -21,7 +21,7 @@ services:
       - key: ENABLE_HSTS
         value: "true"
       - key: ENABLE_SELF_KEEPALIVE
-        value: "false"
+        value: "true"
       - key: RELAY_GLOBAL_DAILY_BYTES
         value: "157286400"
       - key: RELAY_IP_DAILY_BYTES
